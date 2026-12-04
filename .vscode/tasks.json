@@ -1,0 +1,170 @@
+{
+  "version": "2.0.0",
+  // The agent/Tasks window cannot see launch.json's configurations or compounds, so start/stop
+  // are a pair of tasks over the scripts. Both return immediately, which is what makes them
+  // independently invokable -- there is no stop button out there to replace. "inAgents": true is
+  // what surfaces a task in that window's run menu; a task without it is VS Code-only.
+  // launch.json stays independent of these scripts on purpose: the debugger owns the processes
+  // it will later stop. The two paths are deliberate twins -- change one, change both.
+  "tasks": [
+    {
+      "label": "Chief of Staff: start",
+      "type": "process",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/start.ps1"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated"
+      },
+      "problemMatcher": [],
+      "inAgents": true
+    },
+    {
+      "label": "Chief of Staff: stop",
+      "type": "process",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/stop.ps1"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "silent"
+      },
+      "problemMatcher": [],
+      "inAgents": true
+    },
+    {
+      // Used by launch.json's compounds as their preLaunchTask, not by the scripts (start.ps1
+      // calls the same script itself, so it self-heals without depending on the task runner).
+      "label": "Chief of Staff: ensure Python environment",
+      "type": "process",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/scripts/ensure_dev_environment.ps1"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "silent"
+      },
+      "problemMatcher": []
+    },
+    {
+      // Destructive and prompts for confirmation, so deliberately not "inAgents".
+      "label": "Chief of Staff: purge user data",
+      "type": "process",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/scripts/purge_user_data.ps1"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "focus": true,
+        "panel": "dedicated"
+      },
+      "problemMatcher": []
+    },
+    {
+      // Projects and manual task moves to %TEMP%\cos-projects, for testing database changes. See README > Where the data lives.
+      "label": "Chief of Staff: projects backup",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": [
+        "${workspaceFolder}/scripts/projects_snapshot.py",
+        "backup"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": [],
+      "inAgents": true
+    },
+    {
+      "label": "Chief of Staff: projects list backups",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": [
+        "${workspaceFolder}/scripts/projects_snapshot.py",
+        "list"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": [],
+      "inAgents": true
+    },
+    {
+      // What `restore` would change, changing nothing.
+      "label": "Chief of Staff: projects restore preview",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": [
+        "${workspaceFolder}/scripts/projects_snapshot.py",
+        "restore",
+        "--dry-run"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": [],
+      "inAgents": true
+    },
+    {
+      // Writes to the app's database, so not "inAgents". Restores the newest backup; safe to repeat. After recreating the database: restore, sync, restore again.
+      "label": "Chief of Staff: projects restore",
+      "type": "process",
+      "command": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "args": [
+        "${workspaceFolder}/scripts/projects_snapshot.py",
+        "restore"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "shared"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

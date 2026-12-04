@@ -1,0 +1,482 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { screen, within } from "@testing-library/react";
+import { renderWithClient } from "../../test/renderWithClient";
+import { WorkerEndpoints } from "./WorkerEndpoints";
+import { useSyncState } from "../SyncListener";
+import { api } from "../../lib/api";
+
+vi.mock("../../lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/api")>();
+  return {
+    ...actual,
+    api: { ...actual.api, models: vi.fn(), usage: vi.fn(), assignModel: vi.fn() },
+  };
+});
+
+// `useSyncState` reads a context fed by the SSE stream, which this file has no
+// business standing up. Mocked to an idle run by default, so only the tests
+// that care about live traffic say anything about it.
+vi.mock("../SyncListener", () => ({ useSyncState: vi.fn() }));
+
+const models = vi.mocked(api.models);
+const usage = vi.mocked(api.usage);
+const assignModel = vi.mocked(api.assignModel);
+const syncState = vi.mocked(useSyncState);
+
+const IDLE = { running: false, skipped: false, lastOutcome: "", live: null };
+
+/** One in-flight stage, shaped as `stage_log.py` writes it: `duration_ms` is 0
+ * until exit and `tag` is blank until completion, so the stage NAME is what
+ * `runningTags` resolves it by (`tiers.ts: STAGE_TAG`). */
+function liveStage(name: string) {
+  return {
+    kind: "sync",
+    id: "run-1",
+    started_at: "2026-10-14T07:00:00Z",
+    duration_ms: 0,
+    thread_id: "",
+    stages: [
+      {
+        stage: name,
+        tag: "",
+        duration_ms: 0,
+        outcome: "ok",
+        model: "",
+        placement: "",
+        seq: 0,
+        started_at: "2026-10-14T07:00:00Z",
+        calls: 0,
+        cached_input_tokens: 0,
+        default_used: false,
+        error: "",
+        input_tokens: 0,
+        items_in: 0,
+        items_out: 0,
+        output_tokens: 0,
+      },
+    ],
+  };
+}
+
+/**
+ * The live config as shipped, which is deliberately NOT the illustrative
+ * table in issue #111: `summarize` runs on the on-prem box today and `rank`
+ * runs in the cloud. Eight tags, not the mockup's five -- `config.py:36-45`
+ * is the list, and `ModelPanel.tsx:12`'s "Six rows" comment is stale.
+ *
+ * This is also exactly the `balanced` profile's routing table (local,
+ * local, cloud, local, onprem, cloud, cloud, cloud), so most tests below see
+ * "Balanced" pressed.
+ */
+const STATUS = {
+  cloud_provider: "amdoai",
+  assignments: [
+    { tag: "classify", target: "Qwen3-8B-GGUF", model: "Qwen3-8B-GGUF", placement: "local", last_used: null },
+    { tag: "extract", target: "Qwen3-8B-GGUF", model: "Qwen3-8B-GGUF", placement: "local", last_used: null },
+    { tag: "associate", target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud", last_used: null },
+    { tag: "dictate", target: "whisper-base", model: "whisper-base", placement: "local", last_used: null },
+    { tag: "summarize", target: "amdonprem.GLM-5.3-Flash", model: "GLM-5.3-Flash", placement: "cloud", last_used: null },
+    { tag: "rank", target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud", last_used: null },
+    { tag: "code_review", target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud", last_used: null },
+    { tag: "chat", target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud", last_used: null },
+  ],
+  available: [
+    { model: "Qwen3-8B-GGUF", placement: "local", downloaded: true, recipe: "llamacpp" },
+    { model: "amdonprem.GLM-5.3-Flash", placement: "cloud", downloaded: true, recipe: "cloud" },
+    { model: "amdoai.gpt-6-sol", placement: "cloud", downloaded: true, recipe: "cloud" },
+  ],
+};
+
+function usageReport(byTag: unknown[]) {
+  return { days: 7, by_tag: byTag, by_day: [], by_model: [], runs: [] };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  models.mockResolvedValue(STATUS as never);
+  usage.mockResolvedValue(usageReport([]) as never);
+  syncState.mockReturnValue(IDLE as never);
+});
+
+describe("WorkerEndpoints", () => {
+  it("puts each job under the machine its current model runs on", async () => {
+    renderWithClient(<WorkerEndpoints />);
+
+    const laptop = within(await screen.findByRole("group", { name: "This laptop" }));
+    const onprem = within(await screen.findByRole("group", { name: "On-prem server" }));
+    const cloud = within(await screen.findByRole("group", { name: "Cloud" }));
+
+    // The columns no longer carry per-job rows -- just the load readout --
+    // so "which machine" is checked on the JOBS section below, not here.
+    expect(laptop.getByText("Active")).toBeTruthy();
+    expect(onprem.getByText("Active")).toBeTruthy();
+    expect(cloud.getByText("Active")).toBeTruthy();
+
+    const jobs = screen.getByText("Jobs").closest("div")!.parentElement!;
+    const jobsScope = within(jobs);
+    expect(jobsScope.getByText("Data ingestion")).toBeTruthy();
+    expect(jobsScope.getByText("Summarizing")).toBeTruthy();
+    expect(jobsScope.getByText("Ranking sources")).toBeTruthy();
+    expect(jobsScope.getByText("Chat")).toBeTruthy();
+  });
+
+  it("renders all eight tags, not the mockup's five, each with its machine and model", async () => {
+    renderWithClient(<WorkerEndpoints />);
+    await screen.findByRole("group", { name: "This laptop" });
+
+    // Four, not three: the live assignments match the Balanced profile
+    // (`STATUS`'s own doc comment above), and Balanced routes `extract` to
+    // Agent Hub, so all four columns carry at least one job.
+    expect(await screen.findByText("8 jobs · 4 endpoints")).toBeTruthy();
+    // The two tags with no entry in `ACTIVITY` fall back to sentence case
+    // rather than announcing themselves as the unhandled case.
+    expect(screen.getByText("Code review")).toBeTruthy();
+    // The exact registry name for a job, shown statically rather than in a
+    // dropdown now that the picker moved out of this list. Four tags share
+    // the cloud model, so this counts occurrences rather than asserting one.
+    expect(screen.getAllByText("amdoai.gpt-6-sol").length).toBe(4);
+    expect(screen.getByText("amdonprem.GLM-5.3-Flash")).toBeTruthy();
+  });
+
+  it("keeps an empty column instead of dropping it, and dims it", async () => {
+    models.mockResolvedValue({
+      ...STATUS,
+      assignments: STATUS.assignments.filter((row) => !row.target.startsWith("amdonprem")),
+    } as never);
+    renderWithClient(<WorkerEndpoints />);
+
+    const onprem = within(await screen.findByRole("group", { name: "On-prem server" }));
+    expect(onprem.getByText("Ready")).toBeTruthy();
+    expect(onprem.getByText("0 of 8 jobs · 0%")).toBeTruthy();
+  });
+
+  it("flickers only the column whose own job is executing", async () => {
+    // The strip was dropped entirely when the JOBS table landed (#129) and is
+    // back here. **It runs on live traffic, not on assignment:** `rank` runs
+    // on the cloud model in `STATUS`, so the cloud strip is the one that
+    // flickers while the laptop's -- equally "Active", with three jobs
+    // assigned to it -- stays dark. Driving it from assignment instead left
+    // every column flickering all day and was reported as such.
+    //
+    // Same `runningTags` set the JOBS squares read, which is the point: a
+    // column's strip is lit exactly when one of its own job squares is.
+    syncState.mockReturnValue({ ...IDLE, running: true, live: liveStage("rank") } as never);
+    renderWithClient(<WorkerEndpoints />);
+
+    const cloud = within(await screen.findByRole("group", { name: "Cloud" }));
+    const laptop = within(screen.getByRole("group", { name: "This laptop" }));
+    // The strip names its own state, so the word is the assertion rather than
+    // a count of lit sockets -- which is a coin flip at any single instant
+    // (`useFlicker`), and `ActivityLights.test.tsx` already pins the flicker.
+    expect(cloud.getByRole("status").getAttribute("aria-label")).toBe("Working");
+    expect(laptop.getByRole("status").getAttribute("aria-label")).toBe("Active");
+  });
+
+  it("leaves every strip dark while no job is running", async () => {
+    renderWithClient(<WorkerEndpoints />);
+    const column = await screen.findByRole("group", { name: "This laptop" });
+
+    const strip = within(column).getByRole("status");
+    expect(strip.getAttribute("aria-label")).toBe("Active");
+    // Genuinely dark, not merely labelled so: `bg-amd-orange` is this tier's
+    // lit-socket fill (`tiers.ts: TIER_FILL`). Scoped to the strip, because
+    // the same class marks the column's own state dot, which IS lit here.
+    expect(strip.querySelectorAll("span.bg-amd-orange").length).toBe(0);
+  });
+
+  it("names the silicon and nothing after a middot", async () => {
+    // The clause after the middot ("Ryzen AI · runs offline") truncated
+    // mid-word in a ~250px column and is gone; the strip sits in that space.
+    renderWithClient(<WorkerEndpoints />);
+    const laptop = within(await screen.findByRole("group", { name: "This laptop" }));
+    const cloud = within(screen.getByRole("group", { name: "Cloud" }));
+
+    expect(laptop.getByText("Ryzen AI")).toBeTruthy();
+    expect(cloud.getByText("AMD gateway")).toBeTruthy();
+    expect(screen.queryByText(/runs offline|leaves the machine/)).toBeNull();
+  });
+
+  it("renders four columns, including Agent Hub", async () => {
+    renderWithClient(<WorkerEndpoints />);
+    expect(await screen.findByRole("group", { name: "This laptop" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Agent Hub" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "On-prem server" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Cloud" })).toBeTruthy();
+  });
+
+  it("shows Searching under Agent Hub once Private is applied", async () => {
+    // `extract`'s target is the bare local model name, identical to
+    // `classify`'s -- `tierOf` alone would put it under "This laptop" forever
+    // (`tiers.ts`). `displayTier` is what lets it land under Agent Hub
+    // instead, once the Private profile (which routes `extract` there) is the
+    // one active.
+    let current = STATUS.assignments;
+    assignModel.mockImplementation((tag, model) => {
+      current = current.map((row) => (row.tag === tag ? { ...row, target: model, model } : row));
+      return Promise.resolve({ ...STATUS, assignments: current } as never);
+    });
+    renderWithClient(<WorkerEndpoints />);
+
+    const button = await screen.findByRole("button", { name: "Private" });
+    button.click();
+    await vi.waitFor(() =>
+      expect(screen.getByRole("button", { name: "Private" }).getAttribute("aria-pressed")).toBe(
+        "true",
+      ),
+    );
+
+    const agentHub = within(await screen.findByRole("group", { name: "Agent Hub" }));
+    expect(agentHub.getByText("Active")).toBeTruthy();
+
+    const jobs = screen.getByText("Jobs").closest("div")!.parentElement!;
+    const searching = within(jobs).getByText("Searching").closest("li")!;
+    expect(within(searching).getByText("Agent Hub")).toBeTruthy();
+  });
+
+  it("carries no token figure on the columns", async () => {
+    // The count lives in the bar's hover card, where it comes with a share
+    // of the window and the other jobs on the same machine beside it.
+    usage.mockResolvedValue(
+      usageReport([
+        { tag: "chat", placement: "cloud", input_tokens: 4000, output_tokens: 0, calls: 1, units: 1, cached_input_tokens: 0, fell_through: 0 },
+      ]) as never,
+    );
+    renderWithClient(<WorkerEndpoints />);
+
+    await screen.findByRole("group", { name: "Cloud" });
+    expect(screen.queryByText(/\(\s*(?:[\d.]+[KMB]?|--)\s*\)/)).toBeNull();
+  });
+
+  it("labels the usage window on the strip itself", async () => {
+    renderWithClient(<WorkerEndpoints />);
+    expect(await screen.findByText(/^Last \d+ days$/)).toBeTruthy();
+  });
+
+  describe("the profile row", () => {
+    it("presses Balanced when the live assignments match its table", async () => {
+      renderWithClient(<WorkerEndpoints />);
+      const balanced = await screen.findByRole("button", { name: "Balanced" });
+      expect(balanced.getAttribute("aria-pressed")).toBe("true");
+      expect(screen.getByRole("button", { name: "Private" }).getAttribute("aria-pressed")).toBe(
+        "false",
+      );
+      expect(screen.getByRole("button", { name: "Turbo" }).getAttribute("aria-pressed")).toBe(
+        "false",
+      );
+    });
+
+    it("shows the active profile's subtitle instead of the generic one", async () => {
+      renderWithClient(<WorkerEndpoints />);
+      expect(
+        await screen.findByText("Balanced splits work across all four endpoints"),
+      ).toBeTruthy();
+    });
+
+    it("applies Private by reassigning every tag that differs, sequentially", async () => {
+      // The real endpoint answers with the whole updated table, not a diff --
+      // `useAssignModel`'s `onSuccess` writes that reply straight into the
+      // cache (`useApi.ts`). A mock that patches a fresh copy of `STATUS` on
+      // every call would make each response undo the ones before it, so this
+      // carries the running table forward the same way the backend would.
+      let current = STATUS.assignments;
+      assignModel.mockImplementation((tag, model) => {
+        current = current.map((row) => (row.tag === tag ? { ...row, target: model, model } : row));
+        return Promise.resolve({ ...STATUS, assignments: current } as never);
+      });
+      renderWithClient(<WorkerEndpoints />);
+
+      const button = await screen.findByRole("button", { name: "Private" });
+      button.click();
+
+      // Private puts everything on this laptop except Searching (Agent Hub,
+      // which resolves to the same local model) and Summarizing (on-prem).
+      // So it moves rank, code_review and chat from cloud to local, and
+      // folds dictate onto the same local model classify/extract already use
+      // (`modelForTier` picks ANY row already on the target tier, not one
+      // keyed to this tag), and moves associate from cloud to on-prem -- five
+      // calls, not eight. summarize is already
+      // on-prem and classify/extract are already on the chosen local model,
+      // so none of those three are touched.
+      await vi.waitFor(() => expect(assignModel).toHaveBeenCalledTimes(5));
+      expect(assignModel).toHaveBeenCalledWith("dictate", "Qwen3-8B-GGUF");
+      expect(assignModel).toHaveBeenCalledWith("rank", "Qwen3-8B-GGUF");
+      expect(assignModel).toHaveBeenCalledWith("code_review", "Qwen3-8B-GGUF");
+      expect(assignModel).toHaveBeenCalledWith("chat", "Qwen3-8B-GGUF");
+      expect(assignModel).toHaveBeenCalledWith("associate", "amdonprem.GLM-5.3-Flash");
+      expect(assignModel).not.toHaveBeenCalledWith("summarize", expect.anything());
+
+      const button2 = await screen.findByRole("button", { name: "Private" });
+      await vi.waitFor(() => expect(button2.getAttribute("aria-pressed")).toBe("true"));
+    });
+
+    it("falls back to Balanced when the assignments match no profile", async () => {
+      // One tag moved off every table -- `summarize` on a local model is
+      // neither Private's on-prem nor Turbo's cloud -- so `activeProfile`
+      // answers null and the control has nothing derived to show. It must
+      // still press exactly one segment, and it must be Balanced.
+      models.mockResolvedValue({
+        ...STATUS,
+        assignments: STATUS.assignments.map((row) =>
+          row.tag === "summarize"
+            ? { ...row, target: "Qwen3-8B-GGUF", model: "Qwen3-8B-GGUF", placement: "local" }
+            : row,
+        ),
+      } as never);
+      renderWithClient(<WorkerEndpoints />);
+
+      const balanced = await screen.findByRole("button", { name: "Balanced" });
+      expect(balanced.getAttribute("aria-pressed")).toBe("true");
+      for (const name of ["Private", "Turbo"]) {
+        expect(screen.getByRole("button", { name }).getAttribute("aria-pressed")).toBe("false");
+      }
+    });
+
+    it("grays the columns the new profile leaves idle before any PUT answers", async () => {
+      // **The first thing a profile click must do.** `applyProfile` moves
+      // seven tags one request at a time and a model that has to load first
+      // makes a single one take seconds; until this, the columns were drawn
+      // from the live assignments, which still match the profile being left
+      // for the whole of that loop -- so clicking Turbo left the laptop,
+      // Agent Hub and on-prem columns lit and the user watched nothing
+      // happen. The first `PUT` is never resolved here, so what is asserted
+      // is strictly what is on screen BEFORE any assignment has landed.
+      let release!: (value: unknown) => void;
+      assignModel.mockImplementation(
+        () => new Promise((resolve) => { release = resolve; }) as never,
+      );
+      renderWithClient(<WorkerEndpoints />);
+
+      (await screen.findByRole("button", { name: "Turbo" })).click();
+
+      // `grayscale` is `MachineArt`'s own dimming class, so this is the
+      // artwork actually going grey rather than a label claiming it did.
+      for (const name of ["This laptop", "Agent Hub", "On-prem server"]) {
+        const column = await screen.findByRole("group", { name });
+        await vi.waitFor(() => expect(column.querySelector(".grayscale")).toBeTruthy());
+        expect(within(column).getByText("0 of 8 jobs · 0%")).toBeTruthy();
+      }
+
+      const cloud = await screen.findByRole("group", { name: "Cloud" });
+      expect(cloud.querySelector(".grayscale")).toBeNull();
+      expect(within(cloud).getByText("8 of 8 jobs · 100%")).toBeTruthy();
+      expect(within(cloud).getByText("Active")).toBeTruthy();
+
+      release(STATUS);
+    });
+
+    it("reverts the columns to the live assignments when a profile is refused", async () => {
+      // The optimistic draw above is for the length of the loop only. Every
+      // tag is refused here, so nothing moved -- and the columns must go back
+      // to reporting where the jobs actually are rather than leave Turbo's
+      // picture on screen. The warning beside the profile row is what says
+      // the apply failed; the columns stay honest.
+      assignModel.mockRejectedValue(new Error("This model cannot serve code_review."));
+      renderWithClient(<WorkerEndpoints />);
+
+      (await screen.findByRole("button", { name: "Turbo" })).click();
+      await screen.findByTitle(/stayed where they were/);
+
+      const laptop = await screen.findByRole("group", { name: "This laptop" });
+      expect(laptop.querySelector(".grayscale")).toBeNull();
+      expect(within(laptop).getByText("Active")).toBeTruthy();
+    });
+
+    it("shows the refusal reason once when an assignment is rejected", async () => {
+      assignModel.mockRejectedValue(new Error("This model cannot serve code_review."));
+      renderWithClient(<WorkerEndpoints />);
+
+      const button = await screen.findByRole("button", { name: "Turbo" });
+      button.click();
+
+      // Named jobs, not a bare server sentence: Turbo moves the four tags
+      // that are not already on the cloud, all four are refused by the same
+      // message, and the tooltip folds them into one sentence rather than
+      // repeating it four times (`describeApplyFailures`).
+      const warning = await screen.findByTitle(
+        "Data ingestion, Searching, Voice and Summarizing stayed where they were: " +
+          "This model cannot serve code_review.",
+      );
+      expect(warning).toBeTruthy();
+    });
+  });
+
+  describe("the per-job model picker", () => {
+    it("spins the clicked profile's own icon and disables the whole bar", async () => {
+      let release!: (value: unknown) => void;
+      assignModel.mockImplementation(
+        () => new Promise((resolve) => { release = resolve; }) as never,
+      );
+      renderWithClient(<WorkerEndpoints />);
+
+      const turbo = await screen.findByRole("button", { name: "Turbo" });
+      turbo.click();
+
+      // Every segment is unclickable for the length of the run -- a second
+      // profile landing mid-apply would interleave two sets of writes.
+      for (const name of ["Private", "Balanced", "Turbo"]) {
+        const seg = await screen.findByRole("button", { name });
+        expect(seg.hasAttribute("disabled")).toBe(true);
+      }
+      // And the spinner is on TURBO, the one clicked -- not on Balanced,
+      // which is what the live assignments still match at this moment.
+      expect(turbo.querySelector(".animate-spin")).toBeTruthy();
+      const balanced = screen.getByRole("button", { name: "Balanced" });
+      expect(balanced.querySelector(".animate-spin")).toBeNull();
+
+      release(STATUS);
+    });
+
+    it("spins on the job being moved while its PUT is in flight", async () => {
+      // A `PUT` that has to load a model before it answers takes seconds and
+      // the profile loop is sequential, so without a per-job marker the panel
+      // sits still for the length of up to seven of them. Resolved by hand so
+      // the in-flight state is observable rather than a race.
+      let release!: (value: unknown) => void;
+      assignModel.mockImplementation(
+        () => new Promise((resolve) => { release = resolve; }) as never,
+      );
+      renderWithClient(<WorkerEndpoints />);
+
+      (await screen.findByRole("button", { name: "Turbo" })).click();
+
+      // `classify` sorts first in JOB_ORDER, so it is the tag being awaited.
+      const spinner = await screen.findByTitle("Changing the model for Data ingestion...");
+      expect(spinner).toBeTruthy();
+      // And the picker for that row is disabled while it is in flight, so a
+      // second choice cannot land on the first one's rollback.
+      const picker = screen.getByRole("button", { name: "Model assigned to classify" });
+      expect(picker.hasAttribute("disabled")).toBe(true);
+
+      release(STATUS);
+    });
+
+
+    it("offers an endpoint's model even when the catalogue has dropped it", async () => {
+      // The one-way door. `available` carries an on-prem model only while a
+      // tag is assigned to it (`api/routes/models.py:103-122` merges config's
+      // assignments in as a floor; the provider itself discovers nothing
+      // here). Once a profile moves the last job off on-prem, both the
+      // assignment and the catalogue row are gone -- and a picker built from
+      // `available` alone would have no way to offer the endpoint back.
+      models.mockResolvedValue({
+        ...STATUS,
+        assignments: STATUS.assignments.map((row) =>
+          row.tag === "summarize"
+            ? { ...row, target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud" }
+            : row,
+        ),
+        available: STATUS.available.filter((row) => !row.model.startsWith("amdonprem.")),
+      } as never);
+      renderWithClient(<WorkerEndpoints />);
+
+      const picker = await screen.findByRole("button", { name: "Model assigned to summarize" });
+      picker.click();
+
+      const menu = within(await screen.findByRole("listbox", { name: "Model assigned to summarize" }));
+      expect(menu.getByRole("option", { name: /amdonprem\.GLM-5\.3-Flash/ })).toBeTruthy();
+    });
+  });
+});

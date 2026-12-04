@@ -1,0 +1,189 @@
+// Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+// SPDX-License-Identifier: MIT
+
+import { describe, it, expect, vi } from "vitest";
+import { render, screen, fireEvent, within } from "@testing-library/react";
+import { invoke } from "@tauri-apps/api/core";
+import pkg from "../../../package.json";
+import { DEMO_MODE_KEY } from "../../hooks/useDemoMode";
+import { api } from "../../lib/api";
+import { renderWithClient } from "../../test/renderWithClient";
+import { AboutSection, SettingsView } from "./SettingsView";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
+
+// No mocks and no query client: `AboutSection` reads nothing from the API,
+// which is the whole point of keeping it to one build-time constant.
+describe("AboutSection", () => {
+  // The reason the section exists: a release has to be identifiable from
+  // inside the app, by someone reading it back over a call.
+  it("names the app and the version it is running", () => {
+    render(<AboutSection />);
+
+    expect(screen.getByText(`Chief of Staff ${pkg.version}`)).toBeTruthy();
+  });
+
+  // Not a literal in the component: the release bumps five files, and a
+  // hand-written sixth is the one that would go stale.
+  it("takes the version from the build rather than a literal", () => {
+    render(<AboutSection />);
+
+    expect(screen.getByText(new RegExp(`\\b${pkg.version.replace(/\./g, "\\.")}\\b`))).toBeTruthy();
+  });
+});
+
+describe("SettingsView", () => {
+  it("shows the Choose folder action with its readable label in Files", async () => {
+    const scopes = vi.spyOn(api, "scopes").mockResolvedValue([]);
+    try {
+      renderWithClient(<SettingsView />);
+      fireEvent.click(screen.getByRole("button", { name: "Files" }));
+      expect(await screen.findByRole("button", { name: "Choose folder..." })).toBeTruthy();
+    } finally {
+      scopes.mockRestore();
+    }
+  });
+
+  it("does not offer a web search setting or model picker", () => {
+    renderWithClient(<SettingsView />);
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).queryByRole("button", { name: "Web search" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Search model" })).toBeNull();
+  });
+
+  it("places Demo under Appearance and preserves its choice across navigation", () => {
+    renderWithClient(<SettingsView />);
+
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(within(nav).queryByRole("button", { name: "Demo" })).toBeNull();
+    const appearance = screen.getByRole("region", { name: "Appearance" });
+    expect(within(appearance).getByRole("heading", { name: "Demo", level: 3 })).toBeTruthy();
+    const toggle = within(appearance).getByRole<HTMLInputElement>("checkbox", { name: "Demo" });
+    expect(toggle.checked).toBe(false);
+
+    fireEvent.click(screen.getByText("Off"));
+    expect(toggle.checked).toBe(true);
+    expect(window.localStorage.getItem(DEMO_MODE_KEY)).toBe("1");
+
+    fireEvent.click(within(nav).getByRole("button", { name: "About" }));
+    fireEvent.click(within(nav).getByRole("button", { name: "Appearance" }));
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Demo" }).checked).toBe(true);
+
+    fireEvent.click(screen.getByText("On"));
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Demo" }).checked).toBe(false);
+    expect(window.localStorage.getItem(DEMO_MODE_KEY)).toBeNull();
+  });
+
+  it("opens on Appearance and shows only the selected one", () => {
+    renderWithClient(<SettingsView />);
+
+    const nav = screen.getByRole("navigation", { name: "Settings sections" });
+    expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe("Appearance");
+    expect(screen.queryByText(`Chief of Staff ${pkg.version}`)).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "About" }));
+
+    expect(screen.getByRole("button", { name: "About" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByText(`Chief of Staff ${pkg.version}`)).toBeTruthy();
+  });
+
+  it("lists its sections alphabetically", () => {
+    renderWithClient(<SettingsView />);
+
+    const labels = Array.from(
+      screen.getByRole("navigation", { name: "Settings sections" }).querySelectorAll("button"),
+    ).map((b) => b.textContent ?? "");
+    expect(labels).toEqual([...labels].sort((a, b) => a.localeCompare(b)));
+    expect(labels).toContain("Onboarding");
+  });
+});
+
+
+it("shows the backend state and refreshes it after stopping the backend", async () => {
+  let running = true;
+  const bridge = vi.mocked(invoke);
+  bridge.mockImplementation(async (command) => {
+    if (command === "backend_controls") {
+      return { running, stopOnClose: false, development: false };
+    }
+    if (command === "stop_backend") {
+      running = false;
+      return undefined;
+    }
+    return undefined;
+  });
+
+  try {
+    renderWithClient(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    const setting = await screen.findByRole<HTMLInputElement>("checkbox", {
+      name: "Stop backend when the app closes",
+    });
+    expect(setting.checked).toBe(false);
+    expect(await screen.findByText("Running")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop backend" }));
+    expect(await screen.findByText("Stopped")).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Stop backend" }).disabled).toBe(true);
+  } finally {
+    bridge.mockReset();
+  }
+});
+
+
+it("lets development builds turn off stop on close", async () => {
+  const bridge = vi.mocked(invoke);
+  let stopOnClose = true;
+  bridge.mockImplementation(async (command, args) => {
+    if (command === "set_stop_backend_on_close") {
+      stopOnClose = (args as { enabled: boolean }).enabled;
+    }
+    return { running: true, stopOnClose, development: true };
+  });
+  try {
+    renderWithClient(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await screen.findByText("Running");
+    const setting = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Stop backend when the app closes",
+    });
+    expect(setting.checked).toBe(true);
+    expect(setting.disabled).toBe(false);
+    fireEvent.click(setting);
+    await screen.findByRole("checkbox", { name: "Stop backend when the app closes", checked: false });
+    expect(bridge).toHaveBeenCalledWith("set_stop_backend_on_close", { enabled: false });
+  } finally {
+    bridge.mockReset();
+  }
+});
+
+it("saves the installed release preference and reads it back", async () => {
+  let stopOnClose = false;
+  const bridge = vi.mocked(invoke);
+  bridge.mockImplementation(async (command, args) => {
+    if (command === "set_stop_backend_on_close") {
+      stopOnClose = (args as { enabled: boolean }).enabled;
+    }
+    return { running: true, stopOnClose, development: false };
+  });
+  try {
+    renderWithClient(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    await screen.findByText("Running");
+    const setting = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "Stop backend when the app closes",
+    });
+    expect(setting.checked).toBe(false);
+    fireEvent.click(setting);
+    await screen.findByRole("checkbox", { name: "Stop backend when the app closes", checked: true });
+    expect(stopOnClose).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "About" }));
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    expect(await screen.findByRole("checkbox", {
+      name: "Stop backend when the app closes",
+      checked: true,
+    })).toBeTruthy();
+  } finally {
+    bridge.mockReset();
+  }
+});

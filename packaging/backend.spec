@@ -1,0 +1,46 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+# Build both launchers against one collected dependency directory.
+# ruff: noqa: F821 -- these names are supplied by PyInstaller's spec interpreter.
+from pathlib import Path
+import sys
+
+from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
+
+root = Path(SPECPATH).parent
+datas, binaries, hiddenimports = [], [], []
+for package in (
+    "chief_of_staff", "deepagents", "langchain", "langchain_core",
+    "langchain_openai", "langchain_anthropic", "langchain_mcp_adapters",
+    "langgraph", "mcp", "keyring.backends", "uvicorn", "truststore",
+):
+    data, binary, hidden = collect_all(package)
+    datas += data
+    binaries += binary
+    hiddenimports += hidden
+# Keep the in-app manual available on a first launch without enterprise network access.
+for source, destination in (
+    ("docs/app_manual.md", "docs"),
+    ("docs/manual", "docs/manual"),
+    ("docs/images", "docs/images"),
+):
+    datas.append((str(root / source), destination))
+datas += copy_metadata("chief-of-staff", recursive=True)
+hiddenimports += collect_submodules("win32ctypes")
+hiddenimports += ["win32timezone", "win32cred", "win32crypt", "win32job", "win32process"]
+a = Analysis(
+    [str(root / "packaging" / "backend_entry.py")],
+    pathex=[str(root / "src")], datas=datas, binaries=binaries,
+    hiddenimports=hiddenimports, excludes=["pytest", "tkinter", "IPython"],
+)
+sys.path.insert(0, str(root / "scripts"))
+from backend_notices import write_backend_notices
+
+notice = Path(a.tocfilename).with_name("PYTHON-NOTICES.txt")
+write_backend_notices(a.scripts + a.pure + a.binaries + a.datas, notice)
+a.datas.append((notice.name, str(notice), "DATA"))
+pyz = PYZ(a.pure)
+console = EXE(pyz, a.scripts, [], exclude_binaries=True, name="cos", console=True)
+windowless = EXE(pyz, a.scripts, [], exclude_binaries=True, name="cosw", console=False)
+coll = COLLECT(console, windowless, a.binaries, a.datas, name="backend")

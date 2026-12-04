@@ -1,0 +1,324 @@
+/* Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+ * SPDX-License-Identifier: MIT */
+
+@import "tailwindcss";
+
+/* `mockup/shell.html` is a dead prototype -- a CDN Tailwind build, Segoe UI
+   rather than the app's real face, and 218 colour literals that stopped
+   matching the product some time ago. It is deliberately left unrestyled.
+   What is NOT obvious is that leaving it alone is not the same as it having
+   no effect: Tailwind v4 detects content automatically across the project, so
+   its six `emerald-*` / `amber-*` literals were still generating real utility
+   classes into the shipped bundle after every one of those hues had been
+   removed from `src/`. Measured -- `.text-emerald-500`, `.bg-amber-500` and
+   four more were present in `dist/assets/main-*.css` with no remaining
+   consumer in the app.
+
+   Scoping the scan out is what makes "no off-brand hue in the build" a thing
+   you can actually check, and it keeps the mockup untouched. */
+@source not "../../mockup";
+
+/* Class-based dark mode: Tailwind v4 defaults `dark:` to the
+   prefers-color-scheme media query, but the app has a manual toggle in
+   addition to following the system preference, so it needs to key off a
+   class instead. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+:root {
+  /* Keep the navigation, composer and token strip on one bottom baseline. */
+  --shell-footer-height: 5rem;
+}
+
+/* Mono only. The UI face is the OS face -- see `--font-sans` below -- so
+   nothing is bundled for body text. */
+@import "@fontsource/geist-mono/400.css";
+@import "@fontsource/geist-mono/500.css";
+
+@theme {
+  /* The system UI face, not a bundled one. This is a desktop app and should
+     look like one: Windows 11 resolves `system-ui` to Segoe UI Variable Text,
+     which is what every other window on the machine uses and what a Tauri
+     WebView2 window renders with when nothing overrides it. A bundled webfont
+     (Inter, and Geist Sans before it) made the app read as a web page in a
+     frame. `ui-sans-serif` precedes `system-ui` because it is the more
+     specific keyword where both are supported; the Segoe names are the
+     explicit fallback for a WebView2 build that maps `system-ui` to something
+     older. No weight is bundled -- the OS face supplies its own, including the
+     700 that `h1,h2,h3` ask for below. */
+  --font-sans:
+    ui-sans-serif, system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  /* Deliberately unchanged. The AMD guidelines name no monospace face, and
+     `font-mono` is functional typography here -- clock times, model ids,
+     inline `<code>` -- not brand expression. Substituting an unapproved face
+     would be a guess; flagged for a brand ruling instead. */
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
+  /* The brand gold, used wherever it is a *fill* -- a button, a badge, a
+     progress bar, a tint. Paired with black ink at 9.14:1. */
+  --color-accent: #c1a968; /* --amd-gold */
+
+  /* Gold where gold cannot legally go.
+
+     Measured, and this is the constraint the whole light theme turns on:
+
+         #C1A968 on #FFFFFF = 2.30:1
+         #C1A968 on #000000 = 9.14:1
+
+     On white that fails WCAG AA for text (4.5:1) AND fails the 3:1 floor for
+     graphics and control borders (1.4.11). So on a light field gold is not
+     usable as text, as a border, or as a small mark -- only as a *fill* with
+     black text on it, where the 9.14:1 pairing does the work. Dark mode has
+     no such problem.
+
+     This is not a quirk of gold. The whole AMD accent palette fails the text
+     bar on white:
+
+         AMD orange #F26522  L=0.2830  6.66:1 on black  3.15:1 on white
+         AMD gold   #C1A968  L=0.4071  9.14:1 on black  2.30:1 on white
+         AMD teal   #00C2DE  L=0.4386  9.77:1 on black  2.15:1 on white
+
+     Orange alone clears the 3:1 graphic bar on white, which is why it is
+     allowed as a bar or dot fill (see `lib/tone.ts`) and still not as text.
+
+     So this token is "the accent, resolved per appearance". In dark mode it is
+     the true brand gold. In light mode it is a **tint of black** -- and that
+     asymmetry is deliberate and is the whole lever: the brand sheet forbids
+     tinting a brand colour and explicitly permits tinting black and white. A
+     darker gold would have been the obvious fix and is exactly the forbidden
+     one. */
+  --color-accent-ink: #1f1f1f;
+  /* The completion check in the active task rail. */
+  --color-task-done: #166534;
+
+  /* Caution, and the one place this app deliberately leaves the AMD palette.
+     Resolved per appearance, like `--color-accent-ink` above.
+
+     The table above is the reason: in light mode **no AMD colour can legally
+     mark warning text** -- gold 2.30:1, orange 3.15:1, teal 2.15:1, all under
+     the 4.5:1 floor -- and red belongs to Radeon. Warnings had fallen back to
+     neutral ink with only the glyph carrying meaning. That is compliant, but a
+     warning that looks like body text has lost the thing that makes it a
+     warning.
+
+     Amber is the obvious substitute and is rejected on two independent
+     grounds. It sits at hue 26 degrees against AMD orange's 19 -- near enough
+     to read as a *tinted brand colour*, which is the one move the brand sheet
+     forbids. And orange is already load-bearing here: `PLACEMENT_FILL` uses it
+     for "runs locally on Ryzen AI", so a second orange meaning would collide
+     regardless of brand.
+
+     Violet is ~90 degrees from both the error rose (347) and AMD orange (19),
+     the furthest from anything already in use, and no silicon competitor owns
+     purple -- green is NVIDIA's and blue is Intel's. That it is an
+     unconventional caution hue is acceptable *because* the glyph already
+     carries the meaning: never-by-colour-alone is satisfied, so the hue's job
+     is distinctness, not convention.
+
+         light  violet-700 #6d28d9  7.10:1 on white   2.96:1 on black
+         dark   violet-400 #a78bfa  2.72:1 on white   7.72:1 on black
+
+     Neither value is legible on the other's ground, which is exactly why this
+     is a two-value token and not one. */
+  --color-warn: #6d28d9;
+
+  /* The AMD palette as first-class tokens, so new code can name a brand colour
+     directly instead of reaching for a Tailwind hue that merely looks close. */
+  --color-amd-black: #000000;
+  --color-amd-white: #ffffff;
+  --color-amd-gold: #c1a968;
+  --color-amd-orange: #f26522;
+  --color-amd-teal: #00c2de;
+  --color-amd-red: #ed1c24;
+
+  /* The neutral ramp is *redefined*, not replaced site-by-site.
+     ~470 of ~530 colour literals under `src/` are `zinc-*`, so this is both
+     the cheap fix and the correct one: Tailwind's zinc is a blue-tinted grey
+     (`zinc-500` = #71717a), and the brand rule is explicit that black and
+     white may be tinted but the neutral ramp is built from black/white only.
+     A blue-tinted neutral violates that rule at every one of those sites.
+     The stops the issue names are used verbatim; the four gaps are
+     interpolated on the same pure-grey axis (r = g = b at every stop). */
+  --color-zinc-950: #000000; /* --amd-black, the app's dark background */
+  --color-zinc-900: #0a0a0a;
+  --color-zinc-800: #141414;
+  --color-zinc-700: #1f1f1f;
+  --color-zinc-600: #2e2e2e;
+  --color-zinc-500: #4a4a4a; /* interpolated */
+  --color-zinc-400: #6b6b6b;
+  --color-zinc-300: #919191; /* interpolated */
+  --color-zinc-200: #b8b8b8;
+  --color-zinc-100: #dcdcdc; /* interpolated */
+  --color-zinc-50: #ffffff; /* --amd-white, the light background */
+
+  /* Appearance roles are separate from zinc: inverse text on gold and the
+     existing light utilities must keep their literal ramp values. */
+  --color-surface-recessed: #f4f4f4;
+  --color-surface-reading: #ffffff;
+  --color-surface-raised: #ffffff;
+  --color-surface-hover: #dcdcdc;
+  --color-ink-primary: #0a0a0a;
+  --color-ink-secondary: #4a4a4a;
+  --color-ink-heading: #0a0a0a;
+  --color-ink-inverse: #202020;
+  --color-separator: #b8b8b8;
+  --color-control: #6b6b6b;
+  --color-mark: #6b6b6b;
+
+  /* The error red, declared here at exactly its current Tailwind value so
+     that changing it is a one-file edit.
+     # values read from dist/assets/main-*.css of the pre-change build
+     These are NOT a restyle -- they are byte-identical to what Tailwind
+     already emitted, so this block changes no pixel today.
+
+     It exists because red is the one open brand conflict in this change and
+     the ruling has to land *somewhere* cheap. `rose-*` is spread across ~20
+     inline literals in 10 files and `lib/tone.ts` can only route the handful
+     that go through a chokepoint; redefining the scale reaches all of them at
+     once, which is the same leverage the zinc ramp above uses.
+
+     The conflict, stated: the brand sheet reserves red for Radeon, and none of
+     this is Radeon. But recolouring an error to gold collides with `warn`, and
+     recolouring it to --amd-red #ED1C24 would be the literal Radeon red used
+     outside Radeon context -- worse than leaving it. An error state that does
+     not read as an error is also a usability regression. So it is left exactly
+     as it was, and whoever has brand authority changes these five lines. */
+  --color-rose-400: oklch(71.2% 0.194 13.428);
+  --color-rose-500: oklch(64.5% 0.246 16.439);
+  --color-rose-600: oklch(58.6% 0.253 17.585);
+  --color-rose-700: oklch(51.4% 0.222 16.935);
+
+  /* Separately: the window Close button's hover fill (`TitleBar`). This is an
+     OS convention rather than brand expression -- every other window on a
+     Windows desktop turns its close button red -- and `TitleBar`'s own doc
+     comment argues the point. Kept, and listed here so it is visible rather
+     than buried. */
+  --color-red-600: oklch(57.7% 0.245 27.325);
+
+  /* "Something is happening and nobody can say how far along it is."
+     Two places need exactly that and must not answer it with a number:
+     dictation while the transcript is in flight, and a download Lemonade has
+     not sized yet. A percentage invented for either is a lie, and 0% drawn
+     for either is indistinguishable from a stall. Defined here rather than
+     in each file because `overlay.css` imports this one, so the overlay and
+     the main window sweep at the same rate. */
+  --animate-indeterminate: indeterminate 1.1s ease-in-out infinite;
+}
+
+/* `useTheme` toggles `.dark` on `document.documentElement`, so this is
+   `html.dark` -- specificity (0,2,0), which beats the (0,1,0) `:root` block
+   Tailwind emits for `@theme` regardless of source order.
+
+   On black the true brand gold is 9.14:1, so the brand-forward theme carries
+   the real colour everywhere and needs no substitute at all. Giving each
+   appearance its own value is the intended pattern here, not a workaround. */
+:root.dark {
+  /* T-GU / #210: softer reading contrast and visible surface hierarchy.
+     Raised and hovered surfaces are part of the contrast contract too. */
+  --color-surface-recessed: #202020;
+  --color-surface-reading: #282828;
+  --color-surface-raised: #303030;
+  --color-surface-hover: #383838;
+  --color-ink-primary: #d6d6d6;
+  --color-ink-secondary: #b0b0b0;
+  --color-ink-heading: #e3e3e3;
+  --color-ink-inverse: #202020;
+  --color-separator: #505050;
+  --color-control: #888888;
+  --color-mark: #888888;
+  --color-accent-ink: #c1a968;
+  --color-task-done: #86efac;
+
+  /* Lightened for charcoal: the old violet failed AA on hovered surfaces.
+     Warning is an accessibility hue, not a tinted AMD brand accent. */
+  --color-warn: #b39afa;
+}
+
+/* Keep native fields, checkboxes, and dropdowns in the same appearance.
+   Options also need explicit colors for WebView2. Scope to controls: on
+   <html> this would darken the transparent dictation overlay's canvas. */
+.dark select,
+.dark input,
+.dark textarea {
+  color-scheme: dark;
+}
+
+.dark option {
+  background-color: var(--color-surface-raised);
+  color: var(--color-ink-primary);
+}
+
+/* Tailwind's default placeholder is 50% currentColor: only 3.48:1 on
+   raised charcoal fields. All editable fields need readable hints. */
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: var(--color-ink-secondary);
+  opacity: 1;
+}
+
+@keyframes indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* No !important: the dictation overlay imports this stylesheet and overrides
+   the body with background: transparent !important. Keep that canvas clear. */
+body {
+  @apply bg-zinc-50 text-zinc-900 antialiased;
+  @apply dark:bg-surface-reading dark:text-ink-primary;
+}
+
+/* Brand headline treatment, per the issue's drop-in CSS. The brand's size
+   hierarchy (A / 0.8A / 0.5A) is deliberately NOT applied: it describes
+   marketing layouts, and this is a dense tool UI whose headings are sized per
+   component. Weight and tracking are the parts that carry brand here. */
+h1,
+h2,
+h3 {
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  /* Was `rgb(113 113 122 / 0.35)` -- a literal Tailwind zinc-500, hard-coded
+     past the token, so the ramp override above would have left exactly this
+     one blue-tinted grey behind. Pure grey now. */
+  background: rgb(74 74 74 / 0.45);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: var(--color-control);
+}
+
+/* Windows renders Segoe UI's focus rectangles thinly; make the keyboard
+   focus ring visible without adding it to elements a mouse click reaches.
+
+   Text fields are excluded: a caret already shows where focus is, and every
+   field in this app sits in a wrapper that colours its own border on focus.
+   Chromium matches `:focus-visible` on a text input even for a plain mouse
+   click, so without this the chat composer drew an outline *and* its
+   wrapper's border -- two accent rectangles, one inside the other. */
+:focus-visible:not(input):not(textarea) {
+  /* `--color-accent-ink`, not `--color-accent`: a focus ring is a non-text UI
+     component and WCAG wants 3:1 against its background. Brand gold on white
+     is 2.30:1, so the light theme would have drawn a focus ring that fails
+     the contrast rule whose whole job is to be seen. */
+  outline: 2px solid var(--color-accent-ink);
+  outline-offset: 1px;
+}

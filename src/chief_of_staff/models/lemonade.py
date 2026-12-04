@@ -1,0 +1,470 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+"""Embeddable Lemonade sidecar: staging the bundle, and supervising lemond.
+
+We ship the *embeddable* distribution rather than depending on a user-installed
+Lemonade Server. That distribution is a per-release zip containing ``lemond.exe``,
+the ``lemonade`` CLI and a ``resources/`` directory; backends and models are
+fetched separately, so the artifact itself is small.
+
+Two hazards this module exists to handle:
+
+* **The SingleInstance mutex.** ``lemond`` takes a named Windows mutex, so a
+  user-installed Lemonade Server blocks our spawn *regardless of which port we
+  ask for*. This machine already runs one on 13305. So we probe first and
+  **attach** to a healthy existing instance rather than fighting it -- that is
+  the single most likely field failure, and it must be designed for rather than
+  discovered.
+* **Orphaned backends.** lemond supervises subprocesses (llama-server and
+  friends) that can hold multiple GB. On Windows we put the whole tree in a Job
+  Object with KILL_ON_JOB_CLOSE so a crash never strands them.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import shutil
+import socket
+import subprocess
+import time
+import zipfile
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import cast
+
+import httpx
+
+from ..errors import ConfigError
+from ..events import emit
+from ..net.tls import ssl_context
+
+LEMONADE_VERSION = "2026.43.3"
+RELEASE_TAG = f"v{LEMONADE_VERSION}"
+ASSET = f"lemonade-embeddable-{LEMONADE_VERSION}-windows-x64.zip"
+DOWNLOAD_URL = (
+    f"https://github.com/lemonade-sdk/lemonade/releases/download/{RELEASE_TAG}/{ASSET}"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class BundleSource:
+    """Which embeddable distribution to stage, and how to know it arrived whole.
+
+    The public release above is the default and stays the default. This exists
+    so a *patched* build can be staged without editing code -- see
+    ``LemonadeSettings.bundle_url`` for why one is needed today.
+
+    ``sha256`` is optional because the public GitHub release does not publish
+    one we would be checking against anything. For an artifact we host it is
+    the difference between "this zip is not the one you think" and lemond
+    failing to spawn an hour of debugging later.
+    """
+
+    version: str = LEMONADE_VERSION
+    url: str = DOWNLOAD_URL
+    sha256: str = ""
+
+    @classmethod
+    def from_settings(cls, settings: object) -> BundleSource:
+        """Resolve ``LemonadeSettings``' three overrides, blank meaning default.
+
+        Takes the settings object rather than importing ``config`` so the
+        dependency keeps pointing one way: ``config`` knows nothing about this
+        module, and this module knows nothing about ``Settings``.
+        """
+        version = str(getattr(settings, "bundle_version", "") or LEMONADE_VERSION)
+        url = str(getattr(settings, "bundle_url", "") or "")
+        if not url:
+            tag = f"v{version}"
+            asset = f"lemonade-embeddable-{version}-windows-x64.zip"
+            url = f"https://github.com/lemonade-sdk/lemonade/releases/download/{tag}/{asset}"
+        return cls(
+            version=version,
+            url=url,
+            sha256=str(getattr(settings, "bundle_sha256", "") or "").strip().lower(),
+        )
+
+
+class Mode(StrEnum):
+    SPAWNED = "spawned"  # we started it and we own its lifetime
+    ATTACHED = "attached"  # someone else's instance; we must not stop it
+    DOWN = "down"
+
+
+@dataclass(frozen=True, slots=True)
+class LemonadeStatus:
+    mode: Mode
+    base_url: str | None
+    version: str | None = None
+    port: int | None = None
+    detail: str = ""
+
+    @property
+    def healthy(self) -> bool:
+        return self.mode is not Mode.DOWN and self.base_url is not None
+
+
+# ---------------------------------------------------------------------------
+# Bundle staging
+# ---------------------------------------------------------------------------
+
+
+class Bundle:
+    """The staged embeddable distribution on disk."""
+
+    def __init__(self, root: Path, source: BundleSource | None = None) -> None:
+        self.root = root
+        self.source = source or BundleSource()
+
+    @property
+    def lemond(self) -> Path:
+        return self.root / "lemond.exe"
+
+    @property
+    def cli(self) -> Path:
+        return self.root / "lemonade.exe"
+
+    @property
+    def resources(self) -> Path:
+        return self.root / "resources"
+
+    @property
+    def config(self) -> Path:
+        return self.root / "config.json"
+
+    def is_staged(self) -> bool:
+        return self.lemond.is_file() and self.resources.is_dir()
+
+    def download(self, *, force: bool = False) -> Path:
+        """Fetch the release zip into the bundle root. Returns the archive path.
+
+        A cached archive is re-verified rather than trusted: the usual way to
+        hold a corrupt one is a download interrupted on a previous run, and
+        that file is exactly the one this would otherwise skip.
+        """
+        self.root.mkdir(parents=True, exist_ok=True)
+        archive = self.root / "_embeddable.zip"
+        if archive.is_file() and not force:
+            self._verify(archive)
+            return archive
+
+        emit("lemonade.download.start", url=self.source.url)
+        # Write beside the target and rename, so an interrupted download cannot
+        # leave a half-written archive that looks cached to the branch above.
+        partial = self.root / "_embeddable.zip.part"
+        with httpx.stream(
+            "GET", self.source.url, verify=ssl_context(), timeout=180, follow_redirects=True
+        ) as response:
+            response.raise_for_status()
+            with partial.open("wb") as handle:
+                for chunk in response.iter_bytes(65536):
+                    handle.write(chunk)
+        self._verify(partial)
+        partial.replace(archive)
+        emit("lemonade.download.done", bytes=archive.stat().st_size)
+        return archive
+
+    def _verify(self, archive: Path) -> None:
+        """Check the archive against ``source.sha256``, when one is configured.
+
+        No configured digest means no check -- the public release does not
+        publish one, and inventing a pin for it would only break on the next
+        upstream bump.
+        """
+        if not self.source.sha256:
+            return
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if digest != self.source.sha256:
+            archive.unlink(missing_ok=True)
+            raise ConfigError(
+                f"Lemonade bundle checksum mismatch for {self.source.url}: "
+                f"expected {self.source.sha256}, got {digest}. The archive was "
+                "discarded. Check `lemonade.bundle_sha256` and the hosted asset."
+            )
+
+    def extract(self, archive: Path) -> None:
+        """Flatten the zip's single top-level directory into the bundle root."""
+        with zipfile.ZipFile(archive) as zf:
+            names = zf.namelist()
+            prefixes = {n.split("/", 1)[0] for n in names if "/" in n}
+            if len(prefixes) != 1:
+                raise ConfigError(
+                    f"Unexpected archive layout: {len(prefixes)} top-level entries"
+                )
+            prefix = prefixes.pop() + "/"
+
+            for name in names:
+                if name.endswith("/") or not name.startswith(prefix):
+                    continue
+                relative = name[len(prefix) :]
+                target = self.root / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(name) as src, target.open("wb") as dst:
+                    shutil.copyfileobj(src, dst)
+
+    def stage_from(self, archive: Path, *, force: bool = False) -> None:
+        """Stage a local archive instead of downloading one.
+
+        How a packaged install works: the sidecar travels *inside* the release
+        zip, so there is no URL to resolve, nothing to fetch at install time,
+        and no digest for the user to configure. A hosted asset would mean
+        three environment variables set correctly on a machine whose owner has
+        never seen this code.
+
+        An explicit path rather than letting `install.ps1` drop a file at
+        `<root>/_embeddable.zip` and relying on `download`'s cache branch to
+        find it -- that works, and couples a shell script to a private
+        filename. `source.sha256` is still honoured when one is configured.
+        """
+        if self.is_staged() and not force:
+            return
+        if not archive.is_file():
+            raise ConfigError(f"No such archive: {archive}")
+        self._verify(archive)
+        self.extract(archive)
+        self._assert_staged()
+
+    def stage(self, *, force: bool = False) -> None:
+        if self.is_staged() and not force:
+            return
+        archive = self.download(force=force)
+        self.extract(archive)
+        self._assert_staged()
+
+    def _assert_staged(self) -> None:
+        """Name the source, not just the missing file.
+
+        With a configurable source the likely fault is *which* archive was
+        used -- an asset that is not an embeddable distribution extracts
+        cleanly and simply has no lemond.exe in it.
+        """
+        if not self.is_staged():
+            raise ConfigError(
+                f"Bundle staging failed: {self.lemond} missing after extracting "
+                f"{self.source.url}. That asset does not look like an embeddable "
+                "Lemonade distribution."
+            )
+
+
+# ---------------------------------------------------------------------------
+# Supervision
+# ---------------------------------------------------------------------------
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def probe(base_url: str, *, api_key: str | None = None, timeout: float = 3.0) -> str | None:
+    """Return the server version if a healthy Lemonade answers, else None.
+
+    ``/api/v1/health`` may require auth; ``/live`` never does, which makes it the
+    right pre-credential readiness probe.
+    """
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    for path in ("/api/v1/health", "/live"):
+        try:
+            response = httpx.get(f"{base_url}{path}", headers=headers, timeout=timeout)
+        except httpx.HTTPError:
+            continue
+        if response.status_code == 200:
+            try:
+                return str(response.json().get("version") or "unknown")
+            except ValueError:
+                return "unknown"
+        if response.status_code == 401:
+            # Alive, but it is not ours -- an attached instance we lack a key for.
+            return "unauthorized"
+    return None
+
+
+class LemonadeSupervisor:
+    """Owns the lemond process, or attaches to one already running."""
+
+    def __init__(
+        self,
+        bundle: Bundle,
+        *,
+        api_key: str,
+        preferred_port: int = 0,
+        attach_ports: tuple[int, ...] = (13305,),
+        startup_timeout_s: float = 120.0,
+    ) -> None:
+        self._bundle = bundle
+        self._api_key = api_key
+        self._preferred_port = preferred_port
+        self._attach_ports = attach_ports
+        self._startup_timeout = startup_timeout_s
+
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._job: int | None = None  # Windows Job Object handle
+        self._status = LemonadeStatus(Mode.DOWN, None)
+
+    @property
+    def status(self) -> LemonadeStatus:
+        return self._status
+
+    @property
+    def base_url(self) -> str | None:
+        return self._status.base_url
+
+    @property
+    def healthy(self) -> bool:
+        return self._status.healthy
+
+    # -- attach ----------------------------------------------------------
+
+    def find_existing(self) -> LemonadeStatus | None:
+        ports = self._attach_ports
+        if self._preferred_port:
+            ports = (self._preferred_port, *ports)
+        unauthorized = None
+        for port in dict.fromkeys(ports):
+            url = f"http://127.0.0.1:{port}"
+            version = probe(url, api_key=self._api_key)
+            if version is None:
+                continue
+            if version == "unauthorized":
+                if unauthorized is None:
+                    unauthorized = LemonadeStatus(
+                        mode=Mode.ATTACHED,
+                        base_url=None,
+                        port=port,
+                        detail="a Lemonade is running but requires a key we do not have",
+                    )
+                continue
+            return LemonadeStatus(
+                mode=Mode.ATTACHED,
+                base_url=url,
+                version=None if version == "unknown" else version,
+                port=port,
+                detail="attached to a running Lemonade; we did not start it and will not stop it",
+            )
+        return unauthorized
+
+    # -- spawn -----------------------------------------------------------
+
+    def _assign_job_object(self) -> None:
+        """Tie the child tree to our lifetime so backends never orphan."""
+        if os.name != "nt" or self._proc is None:  # pragma: no cover - platform
+            return
+        try:
+            import win32api
+            import win32con
+            import win32job
+
+            # types-pywin32 declares CreateJobObject as returning None. It
+            # actually returns a PyHANDLE -- compare TerminateJobObject in the
+            # same stub, which types its hJob parameter as int. Cast once here
+            # rather than spraying ignores over every call that takes it.
+            job = cast(int, win32job.CreateJobObject(None, ""))
+            limits = win32job.QueryInformationJobObject(
+                job, win32job.JobObjectExtendedLimitInformation
+            )
+            limits["BasicLimitInformation"]["LimitFlags"] |= (
+                win32job.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            )
+            win32job.SetInformationJobObject(
+                job, win32job.JobObjectExtendedLimitInformation, limits
+            )
+            handle = win32api.OpenProcess(win32con.PROCESS_ALL_ACCESS, False, self._proc.pid)
+            win32job.AssignProcessToJobObject(job, handle)
+            # Assigned last: a half-configured job must not be recorded as ours
+            # to close, or stop() would close a handle that never limited anything.
+            self._job = job
+        except Exception as exc:
+            emit("lemonade.job_object.failed", error=str(exc))
+
+    def start(self) -> LemonadeStatus:
+        """Attach to an existing instance, or spawn our own."""
+        existing = self.find_existing()
+        if existing is not None and existing.healthy:
+            self._status = existing
+            emit("lemonade.attached", port=existing.port, version=existing.version)
+            return self._status
+
+        if not self._bundle.is_staged():
+            raise ConfigError(
+                f"Lemonade bundle not staged at {self._bundle.root}. "
+                "Run `cos lemonade bootstrap` first."
+            )
+
+        port = self._preferred_port or free_port()
+        env = {
+            **os.environ,
+            "LEMONADE_API_KEY": self._api_key,
+            # LEMONADE_ADMIN_API_KEY defaults to LEMONADE_API_KEY when unset,
+            # so /internal/* is covered by the same secret.
+        }
+        creationflags = 0
+        if os.name == "nt":  # pragma: no branch - windows target
+            creationflags = subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000  # NO_WINDOW
+
+        emit("lemonade.spawn", port=port, bundle=str(self._bundle.root))
+        self._proc = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
+            [str(self._bundle.lemond), str(self._bundle.root), "--port", str(port)],
+            env=env,
+            cwd=str(self._bundle.root),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+        )
+        self._assign_job_object()
+
+        url = f"http://127.0.0.1:{port}"
+        deadline = time.monotonic() + self._startup_timeout
+        while time.monotonic() < deadline:
+            if self._proc.poll() is not None:
+                # Exited immediately -- overwhelmingly the SingleInstance mutex.
+                existing = self.find_existing()
+                if existing is not None and existing.healthy:
+                    self._status = existing
+                    emit("lemonade.attached", port=existing.port, reason="mutex_conflict")
+                    return self._status
+                self._status = LemonadeStatus(
+                    Mode.DOWN, None, detail=f"lemond exited with code {self._proc.returncode}"
+                )
+                return self._status
+
+            version = probe(url, api_key=self._api_key, timeout=2.0)
+            if version is not None:
+                self._status = LemonadeStatus(
+                    Mode.SPAWNED, url, version=version, port=port, detail="spawned by cos"
+                )
+                emit("lemonade.ready", port=port, version=version)
+                return self._status
+            time.sleep(1.0)
+
+        self.stop()
+        self._status = LemonadeStatus(
+            Mode.DOWN, None, detail=f"timed out after {self._startup_timeout:.0f}s"
+        )
+        return self._status
+
+    def stop(self, *, grace_s: float = 10.0) -> None:
+        """Stop only what we started. An attached instance is left alone."""
+        if self._status.mode is Mode.ATTACHED:
+            return
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(timeout=grace_s)
+            except subprocess.TimeoutExpired:  # pragma: no cover
+                self._proc.kill()
+        self._proc = None
+        if self._job is not None:  # pragma: no cover - platform
+            try:
+                import win32api
+
+                win32api.CloseHandle(self._job)
+            except Exception as exc:
+                # Closing the job handle is what kills the child tree, but the
+                # process is already terminating -- surface it, never raise.
+                emit("lemonade.job_object.close_failed", error=str(exc))
+            self._job = None
+        self._status = LemonadeStatus(Mode.DOWN, None, detail="stopped")

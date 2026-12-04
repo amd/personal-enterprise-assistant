@@ -1,0 +1,90 @@
+{
+  "model_name": "user.cos-router",
+  "version": "1",
+  "recipe": "collection.router",
+  "components": [
+    "Qwen3-8B-GGUF",
+    "amdoai.gpt-6-sol",
+    "instinct-coder.glm-5.2"
+  ],
+  "routing": {
+    "candidates": [
+      "Qwen3-8B-GGUF",
+      "amdoai.gpt-6-sol",
+      "instinct-coder.glm-5.2"
+    ],
+    "default_model": "Qwen3-8B-GGUF",
+    "rules": [
+      {
+        "id": "tag-classify",
+        "match": {
+          "metadata": {
+            "key": "task",
+            "equals": "classify"
+          }
+        },
+        "route_to": "Qwen3-8B-GGUF"
+      },
+      {
+        "id": "tag-extract",
+        "match": {
+          "metadata": {
+            "key": "task",
+            "equals": "extract"
+          }
+        },
+        "route_to": "Qwen3-8B-GGUF"
+      },
+      {
+        "id": "tag-rank",
+        "match": {
+          "metadata": {
+            "key": "task",
+            "equals": "rank"
+          }
+        },
+        "route_to": "amdoai.gpt-6-sol"
+      },
+      {
+        "id": "tag-summarize",
+        "match": {
+          "metadata": {
+            "key": "task",
+            "equals": "summarize"
+          }
+        },
+        "route_to": "instinct-coder.glm-5.2"
+      },
+      {
+        "id": "tag-code-review",
+        "match": {
+          "metadata": {
+            "key": "task",
+            "equals": "code_review"
+          }
+        },
+        "route_to": "amdoai.gpt-6-sol"
+      },
+      {
+        "id": "tag-chat",
+        "match": {
+          "metadata": {
+            "key": "task",
+            "equals": "chat"
+          }
+        },
+        "route_to": "amdoai.gpt-6-sol"
+      },
+      {
+        "id": "tag-dictate",
+        "match": {
+          "metadata": {
+            "key": "task",
+            "equals": "dictate"
+          }
+        },
+        "route_to": "Qwen3-8B-GGUF"
+      }
+    ]
+  }
+}

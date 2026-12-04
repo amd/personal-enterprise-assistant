@@ -1,0 +1,6223 @@
+{
+  "components": {
+    "schemas": {
+      "Activity": {
+        "description": "One sync run or one chat turn, with its stages.\n\n`kind` distinguishes them because they are genuinely different shapes: a\nsync is seven stages under a `run_id`, a chat turn is one stage under a\n`thread_id`. `id` is unique within a kind; for chat it identifies the\n*turn*, not the conversation, which is what `thread_id` is for.",
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageRow"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "thread_id",
+          "started_at",
+          "duration_ms",
+          "stages"
+        ],
+        "title": "Activity",
+        "type": "object"
+      },
+      "AuthState": {
+        "enum": [
+          "ok",
+          "not_configured",
+          "needs_sign_in",
+          "expired",
+          "forbidden",
+          "unavailable",
+          "unreachable",
+          "unknown"
+        ],
+        "title": "AuthState",
+        "type": "string"
+      },
+      "AvailableModel": {
+        "description": "A model a tag could be moved to, as opposed to one already assigned.\n\nThis exists because ``assignments`` cannot answer the question. It holds\none row per tag, so the model names in it are exactly the ones config\nalready chose -- a picker built from it can only ever offer what is\nalready picked. Six tags on two models produced a two-item dropdown while\nLemonade held eight models.\n\n``model`` is the registry name, namespaced by the provider for a cloud\nmodel (``amdoai.gpt-6-sol``). That is deliberately the same string as\n``ModelAssignment.target`` and the same one a router rule routes to, so\nthe picker can compare its options against the current assignment and\nsend back exactly what it displayed.\n\n``recipe`` is Lemonade's word for how a model is executed -- ``llamacpp``,\n``flm``, or ``cloud`` for one reached through a gateway; it is empty only\nfor a model config knows about and the catalogue did not list.\n``downloaded`` is always true for cloud, which has nothing to download.",
+        "properties": {
+          "downloaded": {
+            "title": "Downloaded",
+            "type": "boolean"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "placement": {
+            "enum": [
+              "local",
+              "cloud"
+            ],
+            "title": "Placement",
+            "type": "string"
+          },
+          "recipe": {
+            "title": "Recipe",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "placement",
+          "recipe",
+          "downloaded"
+        ],
+        "title": "AvailableModel",
+        "type": "object"
+      },
+      "Body_approve_approvals__proposal_id__approve_post": {
+        "properties": {
+          "edits": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edits"
+          }
+        },
+        "title": "Body_approve_approvals__proposal_id__approve_post",
+        "type": "object"
+      },
+      "Body_ask_chat_post": {
+        "properties": {
+          "focus_task_key": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Focus Task Key",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "thread_id": {
+            "default": "",
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "title": "Body_ask_chat_post",
+        "type": "object"
+      },
+      "Body_create_session_chat_sessions_post": {
+        "properties": {
+          "task_key": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Task Key",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "title": "Body_create_session_chat_sessions_post",
+        "type": "object"
+      },
+      "Body_edit_task_tasks__task_key__edit_post": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value"
+          }
+        },
+        "required": [
+          "field",
+          "value"
+        ],
+        "title": "Body_edit_task_tasks__task_key__edit_post",
+        "type": "object"
+      },
+      "Body_propose_cancel_calendar_events__event_id__propose_cancel_post": {
+        "properties": {
+          "comment": {
+            "default": "",
+            "title": "Comment",
+            "type": "string"
+          }
+        },
+        "title": "Body_propose_cancel_calendar_events__event_id__propose_cancel_post",
+        "type": "object"
+      },
+      "Body_remove_scope_scopes_remove_post": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "kind",
+          "value"
+        ],
+        "title": "Body_remove_scope_scopes_remove_post",
+        "type": "object"
+      },
+      "Body_rename_session_chat_sessions__thread_id__rename_post": {
+        "properties": {
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "Body_rename_session_chat_sessions__thread_id__rename_post",
+        "type": "object"
+      },
+      "Body_set_status_tasks__task_key__status_post": {
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "Body_set_status_tasks__task_key__status_post",
+        "type": "object"
+      },
+      "Body_toggle_scope_scopes_toggle_post": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "kind",
+          "value",
+          "enabled"
+        ],
+        "title": "Body_toggle_scope_scopes_toggle_post",
+        "type": "object"
+      },
+      "Body_transcribe_voice_transcribe_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_transcribe_voice_transcribe_post",
+        "type": "object"
+      },
+      "Body_unlock_task_tasks__task_key__unlock_post": {
+        "properties": {
+          "field": {
+            "title": "Field",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field"
+        ],
+        "title": "Body_unlock_task_tasks__task_key__unlock_post",
+        "type": "object"
+      },
+      "Body_upsert_scope_scopes_post": {
+        "properties": {
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "default": "",
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          },
+          "weight": {
+            "default": 1.0,
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "source",
+          "kind",
+          "value"
+        ],
+        "title": "Body_upsert_scope_scopes_post",
+        "type": "object"
+      },
+      "Briefing": {
+        "properties": {
+          "briefing_id": {
+            "title": "Briefing Id",
+            "type": "string"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "narrative": {
+            "title": "Narrative",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "sources": {
+            "additionalProperties": true,
+            "title": "Sources",
+            "type": "object"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskRow"
+            },
+            "title": "Tasks",
+            "type": "array"
+          }
+        },
+        "required": [
+          "briefing_id",
+          "run_id",
+          "date",
+          "headline",
+          "narrative",
+          "sources",
+          "tasks"
+        ],
+        "title": "Briefing",
+        "type": "object"
+      },
+      "CalendarEvent": {
+        "properties": {
+          "attendees": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Attendees",
+            "type": "array"
+          },
+          "conflicts_with": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Conflicts With",
+            "type": "array"
+          },
+          "ends_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ends At"
+          },
+          "event_id": {
+            "title": "Event Id",
+            "type": "string"
+          },
+          "in_briefing_window": {
+            "title": "In Briefing Window",
+            "type": "boolean"
+          },
+          "is_all_day": {
+            "title": "Is All Day",
+            "type": "boolean"
+          },
+          "is_cancelled": {
+            "title": "Is Cancelled",
+            "type": "boolean"
+          },
+          "location": {
+            "title": "Location",
+            "type": "string"
+          },
+          "starts_at": {
+            "title": "Starts At",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "you_organize_it": {
+            "title": "You Organize It",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "event_id",
+          "subject",
+          "starts_at",
+          "ends_at",
+          "location",
+          "attendees",
+          "is_all_day",
+          "you_organize_it",
+          "in_briefing_window",
+          "is_cancelled",
+          "conflicts_with"
+        ],
+        "title": "CalendarEvent",
+        "type": "object"
+      },
+      "ChainMember": {
+        "description": "The nearest person on a task's evidence who is in the reporting chain.\n\n``relation`` rather than a bare distance, because 1 is manager *or* direct\nreport and 2 is skip-manager *or* peer -- the number cannot disambiguate.",
+        "properties": {
+          "distance": {
+            "title": "Distance",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phrase": {
+            "title": "Phrase",
+            "type": "string"
+          },
+          "relation": {
+            "title": "Relation",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "relation",
+          "distance",
+          "phrase"
+        ],
+        "title": "ChainMember",
+        "type": "object"
+      },
+      "ChatProposal": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/ProposalPreview"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "action",
+          "preview",
+          "text"
+        ],
+        "title": "ChatProposal",
+        "type": "object"
+      },
+      "ChatReply": {
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "needs_approval": {
+            "title": "Needs Approval",
+            "type": "boolean"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ChatProposal"
+            },
+            "title": "Proposals",
+            "type": "array"
+          },
+          "routed_correctly": {
+            "title": "Routed Correctly",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "tools_used": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools Used",
+            "type": "array"
+          },
+          "web_search_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "completed",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Search Status"
+          }
+        },
+        "required": [
+          "thread_id",
+          "text",
+          "tools_used",
+          "model",
+          "routed_correctly",
+          "needs_approval",
+          "proposals",
+          "at"
+        ],
+        "title": "ChatReply",
+        "type": "object"
+      },
+      "ChatSession": {
+        "description": "A named conversation in the list. Carries no transcript.\n\n`title` is empty until the first turn names it, and empty means\n\"unnamed\" rather than \"called nothing\" -- the client renders its own\nplaceholder. Storing one here would make a placeholder indistinguishable\nfrom a title the user actually chose.\n\n`task_key` is the task the chat is about: set when the chat is created\nfor that task (`POST /chat/sessions` with `task_key`), never changed\nafterwards, null for a chat about no task. A task has at most one chat.\nIt is the session's record, not the task's -- the star in the task list\nstays client view-state.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "task_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Key"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "title_locked": {
+            "title": "Title Locked",
+            "type": "boolean"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "title",
+          "title_locked",
+          "created_at",
+          "updated_at",
+          "task_key"
+        ],
+        "title": "ChatSession",
+        "type": "object"
+      },
+      "ChatSessionDeleted": {
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "ChatSessionDeleted",
+        "type": "object"
+      },
+      "ChatSessionDetail": {
+        "description": "A conversation, reopened.\n\n`pending_proposals` is attached to the session rather than to a turn on\npurpose. A proposal knows the thread it came from but not the message,\nand what matters when reopening a chat is what is still waiting on the\nuser -- not which paragraph asked for it.",
+        "properties": {
+          "pending_proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ChatProposal"
+            },
+            "title": "Pending Proposals",
+            "type": "array"
+          },
+          "session": {
+            "$ref": "#/components/schemas/ChatSession"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/ChatTurn"
+            },
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "session",
+          "turns",
+          "pending_proposals"
+        ],
+        "title": "ChatSessionDetail",
+        "type": "object"
+      },
+      "ChatTurn": {
+        "description": "One bubble of a replayed conversation.\n\nDeliberately not the same shape as `ChatReply`: a replayed turn has no\nrouting verdict to report. `model`/`routed_correctly` are a fact about a\nrequest that has already happened and is not recorded per message, so\ninventing values for them here would make a reloaded chat claim its\nanswers were correctly routed without having checked.",
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          },
+          "role": {
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "tools_used": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools Used",
+            "type": "array"
+          },
+          "web_search_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "completed",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Search Status"
+          }
+        },
+        "required": [
+          "role",
+          "text",
+          "tools_used"
+        ],
+        "title": "ChatTurn",
+        "type": "object"
+      },
+      "ConnectorAuth": {
+        "description": "One row of ``GET /auth/status``: a source and what it says about itself.\n\nNamed ``ConnectorAuth`` rather than ``AuthStatus`` on purpose.\n``connectors.base.AuthStatus`` is a frozen dataclass with the same five\nfields, and the route needs both -- a same-name collision in the one\nmodule that imports each. The frontend would have fared worse: it already\ncarries ``SourceState``, which means *fetch* health rather than auth.\n\n``state`` reuses ``AuthState`` instead of re-declaring a ``Literal``, so a\nnew member cannot be added to one and forgotten in the other.",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "credential": {
+            "enum": [
+              "graph",
+              "github",
+              "jira",
+              "none"
+            ],
+            "title": "Credential",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "remedy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remedy"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/AuthState"
+          }
+        },
+        "required": [
+          "source",
+          "state",
+          "account",
+          "detail",
+          "remedy",
+          "credential"
+        ],
+        "title": "ConnectorAuth",
+        "type": "object"
+      },
+      "CredentialStored": {
+        "description": "The outcome of saving a pasted credential.\n\nNever carries the value -- ``length`` and ``sha256_12`` are what a user\nneeds to tell two pastes apart, and are what the CLI has always printed.\n\n``account`` being null on a ``stored: true`` already says \"saved, but we\ncould not check it\", so there is no separate ``verified`` flag: as\nindependent booleans ``stored``/``verified`` admit ``stored=False,\nverified=True``, which is not a state this operation can be in.",
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "credential": {
+            "enum": [
+              "github",
+              "jira",
+              "gateway"
+            ],
+            "title": "Credential",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "length": {
+            "title": "Length",
+            "type": "integer"
+          },
+          "sha256_12": {
+            "title": "Sha256 12",
+            "type": "string"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "credential",
+          "stored",
+          "length",
+          "sha256_12",
+          "account",
+          "url",
+          "detail"
+        ],
+        "title": "CredentialStored",
+        "type": "object"
+      },
+      "Evidence": {
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "excerpt": {
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "item_key": {
+            "title": "Item Key",
+            "type": "string"
+          },
+          "occurs_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occurs At"
+          },
+          "role": {
+            "enum": [
+              "primary",
+              "supporting"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_key",
+          "source",
+          "title",
+          "author",
+          "url",
+          "occurs_at",
+          "role",
+          "excerpt"
+        ],
+        "title": "Evidence",
+        "type": "object"
+      },
+      "GatewayCredential": {
+        "description": "A pasted subscription key, identified by the key's own name.\n\nA bare ``str`` with no constraints -- same reasoning as ``GitHubCredential``:\nPydantic v2 echoes a rejected value verbatim into ``input``, so any\n``min_length`` or ``pattern`` here would put the key in a 422 body.\n\n``name`` is a **key name, not a provider** (``models.provider.KEY_NAME``),\nempty meaning this install's first. That is the correction this field\ncarries: it used to be ``provider``, which asserted one key per provider\nand left the AMD gateway's single subscription key stored against\n``amdoai`` alone while ``amdonprem`` registered with nothing.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key"
+        ],
+        "title": "GatewayCredential",
+        "type": "object"
+      },
+      "GatewayForget": {
+        "description": "Which stored key to delete, by key name -- see ``GatewayCredential``.\n\nIts own body rather than a query parameter: the credential routes already\ntake a body for everything else, and ``name`` alone is not a secret, but\nkeeping the shape consistent means one fewer thing to remember across\nthis file.",
+        "properties": {
+          "name": {
+            "default": "",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "title": "GatewayForget",
+        "type": "object"
+      },
+      "GatewayHealth": {
+        "description": "Whether every onboarded provider's key is in a state cloud calls can use.\n\nNot the same question as ``Registration.usable`` in ``models/provider.py``\n-- that asks Lemonade \"did a call just discover models\", which is a\nnetwork round trip this route deliberately avoids (see\n``routes/auth.py: _gateway_health``). This asks the cheaper question a\npolled route can afford: for each provider, is there a key anywhere that\ncould work, and is there a Lemonade to hand it to.\n\n``state`` summarises ``providers`` for the auto-open gate, which only\nneeds one trigger rather than a per-provider read: ``needs_key`` when\n*any* provider's ``source`` is ``\"none\"``, ``unreachable`` when every\nprovider has a key (``env`` or ``stored``) but nothing answered Lemonade's\nown health probe, otherwise ``ok``.\n\n**Both views of the same rows, deliberately.** ``providers`` is the flat\nper-provider list the Settings account list renders among GitHub, Jira and\nMail; ``keys`` groups those same rows under the credential each one uses,\nwhich is what the onboarding screen needs to draw one paste box per key.\nDerived together in one pass so they cannot disagree.",
+        "properties": {
+          "keys": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/GatewayKey"
+            },
+            "title": "Keys",
+            "type": "array"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/GatewayProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "needs_key",
+              "unreachable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "providers"
+        ],
+        "title": "GatewayHealth",
+        "type": "object"
+      },
+      "GatewayKey": {
+        "description": "One credential the user pastes, and every provider it serves.\n\nThe unit the onboarding screen renders a paste box for. Keyed on the\ncredential rather than the provider because two providers can share one --\n``amdoai`` and ``amdonprem`` are two surfaces of the same AMD gateway\nbehind the same subscription key -- and a box per provider asked for that\nkey twice, which is how one of them ended up with no key at all.\n\n``providers`` carries each one's own row, because an environment variable\nis still per provider: one of these can be pinned by ``LEMONADE_X_API_KEY``\nwhile its sibling runs on the stored key, and the screen has to be able to\nsay so without hiding the box the sibling still needs.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "length": {
+            "default": 0,
+            "title": "Length",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "$ref": "#/components/schemas/GatewayProvider"
+            },
+            "title": "Providers",
+            "type": "array"
+          },
+          "sha256_12": {
+            "default": "",
+            "title": "Sha256 12",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "stored",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "label",
+          "source",
+          "providers"
+        ],
+        "title": "GatewayKey",
+        "type": "object"
+      },
+      "GatewayProvider": {
+        "description": "One provider's key, as the three states the onboarding screen renders.\n\n``env`` and ``stored`` and ``none`` -- not independent booleans -- for the\nsame reason ``Verdict`` is an enum rather than two flags: the precedence\nis ``env`` > ``stored`` > ``none``, strict, and a boolean pair would admit\na combination (\"env set AND stored\") that this screen must never render as\ntwo sets of controls at once. ``length``/``sha256_12`` are populated only\nwhen ``source == \"stored\"`` -- there is nothing to fingerprint in the\nother two states, and leaving them at their defaults says so without a\nsecond field.\n\n``source == \"stored\"`` means **the key named by ``key_name`` covers this\nprovider**, which may be a key another provider also uses. It does not\nmean this provider has an entry of its own -- it no longer can.",
+        "properties": {
+          "env_var": {
+            "title": "Env Var",
+            "type": "string"
+          },
+          "key_name": {
+            "default": "",
+            "title": "Key Name",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "length": {
+            "default": 0,
+            "title": "Length",
+            "type": "integer"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "sha256_12": {
+            "default": "",
+            "title": "Sha256 12",
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "env",
+              "stored",
+              "none"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "label",
+          "env_var",
+          "source"
+        ],
+        "title": "GatewayProvider",
+        "type": "object"
+      },
+      "GitHubCredential": {
+        "description": "A pasted GitHub token.\n\nA bare ``str`` with **no** constraints, and that is load-bearing rather\nthan lazy. Pydantic v2 puts the offending value verbatim into ``input`` on\na validation error, so any ``min_length``, ``pattern`` or\n``strip_whitespace`` here turns a 422 into a response body containing the\nwhole credential. Emptiness is checked in the domain layer instead, where\nthe answer is a fingerprint rather than an echo.",
+        "properties": {
+          "token": {
+            "title": "Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "title": "GitHubCredential",
+        "type": "object"
+      },
+      "GraphFinish": {
+        "properties": {
+          "scopes": {
+            "title": "Scopes",
+            "type": "integer"
+          },
+          "upn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upn"
+          }
+        },
+        "required": [
+          "upn",
+          "scopes"
+        ],
+        "title": "GraphFinish",
+        "type": "object"
+      },
+      "GraphHealth": {
+        "description": "Whether the Microsoft session still works, answered on its own.\n\nDeliberately not ``GET /auth/status`` narrowed to Graph. That route checks\nfive of six connectors over the network, serially -- GitHub alone is ~127s\nworst case -- and its Teams row rotates the Graph refresh token on every\ncall. This answers only the question the desktop app's expiry trigger\nasks, behind a cache of its own, so it is cheap enough to poll.\n\n**One field, and it carries no free text on purpose.** ``_refresh()``\nembeds AAD's raw ``response.text[:200]`` in its ``AuthError`` and\n``_refused()`` forwards ``str(exc)`` verbatim, so a body built from the\nexception would forward upstream text into the UI. There is nothing here\nfor it to travel in.\n\n``state`` reuses ``AuthState`` rather than re-declaring a ``Literal``, for\nthe reason ``ConnectorAuth`` gives: a new member cannot be added to one\nand forgotten in the other. ``UNREACHABLE`` was added there rather than\nforked into a second vocabulary here.",
+        "properties": {
+          "state": {
+            "$ref": "#/components/schemas/AuthState"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "GraphHealth",
+        "type": "object"
+      },
+      "GraphStart": {
+        "description": "What the user must do to finish a Microsoft sign-in.\n\nThe only model in this file whose nullable fields carry defaults, and the\nreason is the one ``TaskRow.context`` documents: these really can be\nabsent. When the user is already signed in the route answers\n``{\"already\": true}`` and nothing else -- there is no code to show, and\nsending ``user_code: null`` would invite the UI to render an empty one.\n\n``device_code`` is deliberately not here and must never be added: it is\nthe flow's bearer-equivalent, and ``pending_code()`` returns it raw.",
+        "properties": {
+          "already": {
+            "title": "Already",
+            "type": "boolean"
+          },
+          "expires_in": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires In"
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "user_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Code"
+          },
+          "verification_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Url"
+          }
+        },
+        "required": [
+          "already"
+        ],
+        "title": "GraphStart",
+        "type": "object"
+      },
+      "GraphStartRequest": {
+        "description": "Whether to issue a code even though a token already exists.\n\nDefault ``False``, and that default is load-bearing: a bare\n``POST /auth/graph/start`` while signed in answers ``{\"already\": true}``\nand mints nothing, which is an acceptance criterion of its own and is\npinned by a test. Without the opt-in, though, re-running onboarding to\nswitch account or repair a broken token is a dead end -- the screen says\n\"connected\" and offers no way through.\n\nForcing is safe to abandon. ``GraphAuth.start`` writes exactly one thing,\nthe device-code blob, and the stored token is only ever replaced by\n``_persist_token`` on a *successful* poll. So a user who starts a\nre-connect and walks away is still signed in as whoever they were.",
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          }
+        },
+        "title": "GraphStartRequest",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Health": {
+        "description": "Liveness only. Deliberately says nothing about the user's data.",
+        "properties": {
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "version"
+        ],
+        "title": "Health",
+        "type": "object"
+      },
+      "IndexState": {
+        "description": "Vector coverage for the configured embedding model.",
+        "properties": {
+          "batch_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Limit"
+          },
+          "embedded": {
+            "title": "Embedded",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "on_sync": {
+            "default": true,
+            "title": "On Sync",
+            "type": "boolean"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "embedded",
+          "total",
+          "model"
+        ],
+        "title": "IndexState",
+        "type": "object"
+      },
+      "JiraCredential": {
+        "description": "A Jira credential, in either of the two shapes a server can want.\n\n``email`` + ``token`` is Atlassian Cloud, which is the default endpoint.\nThe client sends the two parts and the **backend** assembles HTTP Basic --\na UI that base64s a credential itself has the assembled header sitting in\na JS string, and makes what the user pasted differ from what is sent.\n\n``value`` is a whole ``Authorization`` header value, scheme included, for\nanyone pointed at an on-prem server by ``url``. Kept rather than replaced:\ndropping it would have regressed those users to fix Cloud ones.\n\nEvery field is a bare ``str`` with no constraints, for the same reason as\n``GitHubCredential`` -- Pydantic v2 echoes the offending value in ``input``\non a validation error, so a ``min_length`` here is a credential in a 422.\nWhich combination is meaningful is decided in the domain layer, where the\nanswer is a fingerprint rather than an echo.",
+        "properties": {
+          "email": {
+            "default": "",
+            "title": "Email",
+            "type": "string"
+          },
+          "token": {
+            "default": "",
+            "title": "Token",
+            "type": "string"
+          },
+          "url": {
+            "default": "",
+            "title": "Url",
+            "type": "string"
+          },
+          "value": {
+            "default": "",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "title": "JiraCredential",
+        "type": "object"
+      },
+      "Manual": {
+        "properties": {
+          "cached": {
+            "default": false,
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "images": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Images",
+            "type": "object"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/ManualSection"
+            },
+            "title": "Sections",
+            "type": "array"
+          }
+        },
+        "required": [
+          "sections",
+          "images"
+        ],
+        "title": "Manual",
+        "type": "object"
+      },
+      "ManualSection": {
+        "properties": {
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "title",
+          "markdown"
+        ],
+        "title": "ManualSection",
+        "type": "object"
+      },
+      "ModelActivity": {
+        "properties": {
+          "bytes_downloaded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded"
+          },
+          "bytes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Total"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "file_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Index"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "percent": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent"
+          },
+          "status": {
+            "enum": [
+              "downloading",
+              "loading",
+              "ready",
+              "failed",
+              "unknown"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "total_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Files"
+          }
+        },
+        "required": [
+          "id",
+          "model",
+          "status"
+        ],
+        "title": "ModelActivity",
+        "type": "object"
+      },
+      "ModelActivitySnapshot": {
+        "properties": {
+          "activities": {
+            "items": {
+              "$ref": "#/components/schemas/ModelActivity"
+            },
+            "title": "Activities",
+            "type": "array"
+          }
+        },
+        "required": [
+          "activities"
+        ],
+        "title": "ModelActivitySnapshot",
+        "type": "object"
+      },
+      "ModelAssignment": {
+        "properties": {
+          "last_used": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RouteUse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "overridden": {
+            "default": false,
+            "title": "Overridden",
+            "type": "boolean"
+          },
+          "placement": {
+            "enum": [
+              "local",
+              "cloud"
+            ],
+            "title": "Placement",
+            "type": "string"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "model",
+          "target",
+          "placement",
+          "last_used"
+        ],
+        "title": "ModelAssignment",
+        "type": "object"
+      },
+      "ModelAssignmentRequest": {
+        "description": "Which model a task type should use from now on.\n\nOne field, and it is a registry name rather than a bare model name --\n``amdoai.gpt-6-sol``, not ``gpt-6-sol``. The bare name is ambiguous: the\nsame model can be served by more than one provider registration on one\nLemonade, with different base URLs, different keys and -- the part that\nmatters -- different wire formats, only one of which the router can\ndispatch to. It is the value ``AvailableModel.model`` carries, so the\npicker sends back the row it drew.",
+        "properties": {
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "title": "ModelAssignmentRequest",
+        "type": "object"
+      },
+      "ModelPrepareRequest": {
+        "properties": {
+          "purpose": {
+            "enum": [
+              "voice",
+              "chat",
+              "embedding",
+              "pipeline"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          }
+        },
+        "required": [
+          "purpose"
+        ],
+        "title": "ModelPrepareRequest",
+        "type": "object"
+      },
+      "ModelPrepareResponse": {
+        "properties": {
+          "activities": {
+            "items": {
+              "$ref": "#/components/schemas/ModelActivity"
+            },
+            "title": "Activities",
+            "type": "array"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "activities",
+          "ready"
+        ],
+        "title": "ModelPrepareResponse",
+        "type": "object"
+      },
+      "ModelStatus": {
+        "properties": {
+          "assignments": {
+            "items": {
+              "$ref": "#/components/schemas/ModelAssignment"
+            },
+            "title": "Assignments",
+            "type": "array"
+          },
+          "available": {
+            "items": {
+              "$ref": "#/components/schemas/AvailableModel"
+            },
+            "title": "Available",
+            "type": "array"
+          },
+          "cloud_provider": {
+            "title": "Cloud Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "cloud_provider",
+          "assignments",
+          "available"
+        ],
+        "title": "ModelStatus",
+        "type": "object"
+      },
+      "ProjectCreate": {
+        "properties": {
+          "instructions": {
+            "default": "",
+            "title": "Instructions",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ProjectCreate",
+        "type": "object"
+      },
+      "ProjectDeleteResponse": {
+        "properties": {
+          "project_key": {
+            "title": "Project Key",
+            "type": "string"
+          },
+          "tasks_affected": {
+            "title": "Tasks Affected",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "project_key",
+          "tasks_affected"
+        ],
+        "title": "ProjectDeleteResponse",
+        "type": "object"
+      },
+      "ProjectReorder": {
+        "properties": {
+          "project_keys": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Project Keys",
+            "type": "array"
+          }
+        },
+        "required": [
+          "project_keys"
+        ],
+        "title": "ProjectReorder",
+        "type": "object"
+      },
+      "ProjectRow": {
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "instructions": {
+            "title": "Instructions",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_task_count": {
+            "title": "Open Task Count",
+            "type": "integer"
+          },
+          "position": {
+            "title": "Position",
+            "type": "integer"
+          },
+          "project_key": {
+            "title": "Project Key",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "project_key",
+          "name",
+          "instructions",
+          "is_default",
+          "position",
+          "open_task_count",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ProjectRow",
+        "type": "object"
+      },
+      "ProjectUpdate": {
+        "properties": {
+          "instructions": {
+            "default": "",
+            "title": "Instructions",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ProjectUpdate",
+        "type": "object"
+      },
+      "ProjectsResponse": {
+        "properties": {
+          "other_open_task_count": {
+            "title": "Other Open Task Count",
+            "type": "integer"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/ProjectRow"
+            },
+            "title": "Projects",
+            "type": "array"
+          }
+        },
+        "required": [
+          "projects",
+          "other_open_task_count"
+        ],
+        "title": "ProjectsResponse",
+        "type": "object"
+      },
+      "Proposal": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "applied_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied At"
+          },
+          "batch_id": {
+            "title": "Batch Id",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "graph_event_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Event Id"
+          },
+          "preview": {
+            "$ref": "#/components/schemas/ProposalPreview"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "edited",
+              "applied",
+              "failed",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "thread_id",
+          "batch_id",
+          "action",
+          "status",
+          "preview",
+          "text",
+          "created_at",
+          "decided_at",
+          "applied_at",
+          "expires_at",
+          "graph_event_id",
+          "result"
+        ],
+        "title": "Proposal",
+        "type": "object"
+      },
+      "ProposalCreated": {
+        "description": "A freshly proposed change. Nothing has been written to the calendar.",
+        "properties": {
+          "preview": {
+            "$ref": "#/components/schemas/ProposalPreview"
+          },
+          "proposal_id": {
+            "title": "Proposal Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "approved",
+              "rejected",
+              "edited",
+              "applied",
+              "failed",
+              "expired"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "proposal_id",
+          "status",
+          "preview",
+          "text"
+        ],
+        "title": "ProposalCreated",
+        "type": "object"
+      },
+      "ProposalPreview": {
+        "description": "The approval surface. Everything in it came from validated arguments.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "headline": {
+            "title": "Headline",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "notifies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Notifies",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "action",
+          "headline",
+          "lines",
+          "notifies",
+          "warnings"
+        ],
+        "title": "ProposalPreview",
+        "type": "object"
+      },
+      "RouteUse": {
+        "description": "What actually served a tag last time one ran.\n\n``matched_rule``/``default_used``/``routed_correctly`` are historical:\nthey described a routing decision that a Lemonade policy made, back when\none existed to make it. Direct dispatch means a call either reaches the\nnamed model or fails outright, so these are always ``\"direct\"`` /\n``False`` / ``True`` for anything recorded from here on -- true facts, not\nplaceholders, just no longer facts *about a decision*.",
+        "properties": {
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "default_used": {
+            "title": "Default Used",
+            "type": "boolean"
+          },
+          "matched_rule": {
+            "title": "Matched Rule",
+            "type": "string"
+          },
+          "route_to": {
+            "title": "Route To",
+            "type": "string"
+          },
+          "routed_correctly": {
+            "title": "Routed Correctly",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "route_to",
+          "matched_rule",
+          "default_used",
+          "routed_correctly",
+          "at"
+        ],
+        "title": "RouteUse",
+        "type": "object"
+      },
+      "RunDetail": {
+        "description": "A run's own row plus its stage breakdown.\n\n`stages` is empty for any run older than migration 009, and for one still\nin flight. Empty means \"not measured\", not \"instant\" -- the same honesty\n`RunRow`'s zero token columns already carry.",
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/RunRow"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageRow"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "totals": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Totals",
+            "type": "object"
+          }
+        },
+        "required": [
+          "run",
+          "stages",
+          "totals"
+        ],
+        "title": "RunDetail",
+        "type": "object"
+      },
+      "RunRow": {
+        "description": "One pass over the sources. Nullability matches the table: a run in\nflight has no `finished_at`, `outcome` or `latency_ms` yet, but its window\nwas fixed before it started.",
+        "properties": {
+          "cloud_input_tokens": {
+            "title": "Cloud Input Tokens",
+            "type": "integer"
+          },
+          "cloud_output_tokens": {
+            "title": "Cloud Output Tokens",
+            "type": "integer"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "local_tokens": {
+            "title": "Local Tokens",
+            "type": "integer"
+          },
+          "lookback_hours": {
+            "title": "Lookback Hours",
+            "type": "integer"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          },
+          "window_end": {
+            "title": "Window End",
+            "type": "string"
+          },
+          "window_reason": {
+            "title": "Window Reason",
+            "type": "string"
+          },
+          "window_start": {
+            "title": "Window Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "trigger",
+          "started_at",
+          "finished_at",
+          "outcome",
+          "window_start",
+          "window_end",
+          "window_reason",
+          "lookback_hours",
+          "latency_ms",
+          "cloud_input_tokens",
+          "cloud_output_tokens",
+          "local_tokens"
+        ],
+        "title": "RunRow",
+        "type": "object"
+      },
+      "ScopeRemoved": {
+        "properties": {
+          "removed": {
+            "title": "Removed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "title": "ScopeRemoved",
+        "type": "object"
+      },
+      "ScopeRow": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          },
+          "weight": {
+            "title": "Weight",
+            "type": "number"
+          }
+        },
+        "required": [
+          "source",
+          "kind",
+          "value",
+          "label",
+          "enabled",
+          "weight"
+        ],
+        "title": "ScopeRow",
+        "type": "object"
+      },
+      "ScopeToggled": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "ScopeToggled",
+        "type": "object"
+      },
+      "ServiceStatus": {
+        "properties": {
+          "briefing_due": {
+            "title": "Briefing Due",
+            "type": "boolean"
+          },
+          "briefing_hour": {
+            "title": "Briefing Hour",
+            "type": "integer"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts",
+            "type": "object"
+          },
+          "first_sync_started": {
+            "title": "First Sync Started",
+            "type": "boolean"
+          },
+          "index": {
+            "$ref": "#/components/schemas/IndexState"
+          },
+          "next_briefing": {
+            "title": "Next Briefing",
+            "type": "string"
+          },
+          "scheduler_running": {
+            "title": "Scheduler Running",
+            "type": "boolean"
+          },
+          "sync_running": {
+            "title": "Sync Running",
+            "type": "boolean"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "timezone",
+          "briefing_hour",
+          "scheduler_running",
+          "sync_running",
+          "next_briefing",
+          "briefing_due",
+          "first_sync_started",
+          "counts",
+          "index"
+        ],
+        "title": "ServiceStatus",
+        "type": "object"
+      },
+      "SourceState": {
+        "properties": {
+          "consecutive_failures": {
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "enabled": {
+            "default": 1,
+            "title": "Enabled",
+            "type": "integer"
+          },
+          "last_attempt_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Attempt At"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_successful_run_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Successful Run At"
+          },
+          "last_successful_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Successful Run Id"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "last_attempt_at",
+          "last_successful_run_at",
+          "last_successful_run_id",
+          "consecutive_failures",
+          "last_error"
+        ],
+        "title": "SourceState",
+        "type": "object"
+      },
+      "SourcesStatus": {
+        "properties": {
+          "briefing_hour": {
+            "title": "Briefing Hour",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceState"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "timezone",
+          "briefing_hour",
+          "sources"
+        ],
+        "title": "SourcesStatus",
+        "type": "object"
+      },
+      "StageRow": {
+        "description": "One stage of one activity.\n\n`duration_ms` is time *spent in* the stage, summed across every visit --\nnot wall-clock elapsed across it. Those differ for `classify` and\n`extract`, which interleave over the same loop of clusters, and spent is\nthe useful one: it is what the stage would cost if it ran alone. It also\nmeans a run's stage durations sum to roughly, not exactly, its\n`latency_ms` -- the difference is the deterministic work between stages.\n\n`model` is the dominant model, not the only one; `detail.models` carries\nthe split when a stage used more than one, which happens when a tag falls\nthrough to `default_model` partway.\n\n`tag` and `model` are empty for a stage that calls no model, and that is\nthe point rather than a gap: `fetch` and `cluster` spend wall-clock\nwithout spending tokens, and on a real sync `fetch` is often the longest.",
+        "properties": {
+          "cached_input_tokens": {
+            "title": "Cached Input Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "default_used": {
+            "title": "Default Used",
+            "type": "boolean"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "title": "Error",
+            "type": "string"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "items_in": {
+            "title": "Items In",
+            "type": "integer"
+          },
+          "items_out": {
+            "title": "Items Out",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "placement": {
+            "title": "Placement",
+            "type": "string"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "stage": {
+            "title": "Stage",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "seq",
+          "started_at",
+          "duration_ms",
+          "items_in",
+          "items_out",
+          "tag",
+          "model",
+          "placement",
+          "calls",
+          "input_tokens",
+          "cached_input_tokens",
+          "output_tokens",
+          "default_used",
+          "outcome",
+          "error"
+        ],
+        "title": "StageRow",
+        "type": "object"
+      },
+      "SyncLogLine": {
+        "description": "One line of a live sync's log.\n\n`seq` orders and de-duplicates lines arriving from both the stream and the\npoll; `ms` is time since the run started. `text` is already plain language\n(\"jira: not connected\"); `level` is `info`, `warn` or `error`.",
+        "properties": {
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "ms": {
+            "title": "Ms",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "ms",
+          "level",
+          "text"
+        ],
+        "title": "SyncLogLine",
+        "type": "object"
+      },
+      "SyncProgress": {
+        "description": "The in-flight sync's latest stage snapshot, plus its live log.\n\nThe `sync.progress` event carries the same payload without `log` -- new\nlines arrive as `sync.log` deltas instead. This endpoint carries the whole\nlog (up to the newest 500 lines, `log_dropped` counting any before them),\nso a window opened mid-run catches up. Never persisted.",
+        "properties": {
+          "log": {
+            "items": {
+              "$ref": "#/components/schemas/SyncLogLine"
+            },
+            "title": "Log",
+            "type": "array"
+          },
+          "log_dropped": {
+            "default": 0,
+            "title": "Log Dropped",
+            "type": "integer"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/StageRow"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "started_at",
+          "stages"
+        ],
+        "title": "SyncProgress",
+        "type": "object"
+      },
+      "SyncStarted": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "started": {
+            "title": "Started",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "started",
+          "detail"
+        ],
+        "title": "SyncStarted",
+        "type": "object"
+      },
+      "TaskContext": {
+        "description": "Where a task came from: the single most relevant item behind it.\n\nAttached to list rows because a title alone is not identifying -- three\nseparate threads legitimately produce three \"Respond to Jeremy's message\"\ntasks, and only the source and the snippet tell them apart.",
+        "properties": {
+          "author": {
+            "title": "Author",
+            "type": "string"
+          },
+          "snippet": {
+            "title": "Snippet",
+            "type": "string"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "title",
+          "author",
+          "url",
+          "snippet"
+        ],
+        "title": "TaskContext",
+        "type": "object"
+      },
+      "TaskDetail": {
+        "properties": {
+          "chain": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChainMember"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Evidence"
+            },
+            "title": "Evidence",
+            "type": "array"
+          },
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/TaskHistoryEntry"
+            },
+            "title": "History",
+            "type": "array"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskReview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signals": {
+            "additionalProperties": true,
+            "title": "Signals",
+            "type": "object"
+          },
+          "task": {
+            "$ref": "#/components/schemas/TaskRow"
+          }
+        },
+        "required": [
+          "task",
+          "evidence",
+          "history",
+          "signals",
+          "chain"
+        ],
+        "title": "TaskDetail",
+        "type": "object"
+      },
+      "TaskEnvelope": {
+        "description": "What a mutation answers with. Shared by status, edit and unlock.",
+        "properties": {
+          "task": {
+            "$ref": "#/components/schemas/TaskRow"
+          }
+        },
+        "required": [
+          "task"
+        ],
+        "title": "TaskEnvelope",
+        "type": "object"
+      },
+      "TaskHistoryEntry": {
+        "properties": {
+          "actor": {
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "title": "At",
+            "type": "string"
+          },
+          "field": {
+            "title": "Field",
+            "type": "string"
+          },
+          "new_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Value"
+          },
+          "old_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Old Value"
+          }
+        },
+        "required": [
+          "field",
+          "old_value",
+          "new_value",
+          "actor",
+          "at"
+        ],
+        "title": "TaskHistoryEntry",
+        "type": "object"
+      },
+      "TaskReview": {
+        "description": "The pipeline's own review of the pull request behind a review task.\n\nOnly ever present on a task whose evidence is a GitHub pull request --\n\"review this document\" from a mail has nothing to fetch, so the field is\n`null` there rather than an empty review, which would read as a failure.",
+        "properties": {
+          "additions": {
+            "title": "Additions",
+            "type": "integer"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "deletions": {
+            "title": "Deletions",
+            "type": "integer"
+          },
+          "files": {
+            "title": "Files",
+            "type": "integer"
+          },
+          "files_omitted": {
+            "title": "Files Omitted",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          },
+          "review_md": {
+            "title": "Review Md",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "number",
+          "url",
+          "review_md",
+          "model",
+          "files",
+          "files_omitted",
+          "additions",
+          "deletions",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "TaskReview",
+        "type": "object"
+      },
+      "TaskRow": {
+        "properties": {
+          "agent_priority": {
+            "title": "Agent Priority",
+            "type": "integer"
+          },
+          "cluster_key": {
+            "title": "Cluster Key",
+            "type": "string"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaskContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "detail_locked": {
+            "title": "Detail Locked",
+            "type": "integer"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "due_locked": {
+            "title": "Due Locked",
+            "type": "integer"
+          },
+          "has_review": {
+            "default": 0,
+            "title": "Has Review",
+            "type": "integer"
+          },
+          "intent": {
+            "title": "Intent",
+            "type": "string"
+          },
+          "last_evidence_at": {
+            "title": "Last Evidence At",
+            "type": "string"
+          },
+          "priority": {
+            "title": "Priority",
+            "type": "integer"
+          },
+          "priority_locked": {
+            "title": "Priority Locked",
+            "type": "integer"
+          },
+          "project_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Key"
+          },
+          "project_locked": {
+            "default": false,
+            "title": "Project Locked",
+            "type": "boolean"
+          },
+          "rank_rationale": {
+            "title": "Rank Rationale",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "done",
+              "dismissed",
+              "likely_done"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "suppressed": {
+            "title": "Suppressed",
+            "type": "integer"
+          },
+          "task_key": {
+            "title": "Task Key",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "title_locked": {
+            "title": "Title Locked",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_key",
+          "cluster_key",
+          "intent",
+          "title",
+          "detail",
+          "priority",
+          "due_at",
+          "rank_rationale",
+          "agent_priority",
+          "status",
+          "completed_at",
+          "suppressed",
+          "title_locked",
+          "detail_locked",
+          "priority_locked",
+          "due_locked",
+          "last_evidence_at"
+        ],
+        "title": "TaskRow",
+        "type": "object"
+      },
+      "UsageByTag": {
+        "description": "Per task type -- the question the Lemonade usage log cannot answer.\n\nThat log records the model and the backend but never the calling tag, and\nthree tags share `gpt-6-sol` on this install while two share `Qwen3-8B`.\nThis row exists because the router's own callback knows the tag.",
+        "properties": {
+          "cached_input_tokens": {
+            "title": "Cached Input Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "fell_through": {
+            "title": "Fell Through",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "placement": {
+            "enum": [
+              "local",
+              "cloud"
+            ],
+            "title": "Placement",
+            "type": "string"
+          },
+          "tag": {
+            "title": "Tag",
+            "type": "string"
+          },
+          "units": {
+            "title": "Units",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "tag",
+          "placement",
+          "units",
+          "calls",
+          "input_tokens",
+          "cached_input_tokens",
+          "output_tokens",
+          "fell_through"
+        ],
+        "title": "UsageByTag",
+        "type": "object"
+      },
+      "UsageCrossCheck": {
+        "description": "What Lemonade's own usage log says, independently of our ledger.\n\nNot a second opinion for its own sake. It sees three things the ledger\nstructurally cannot: calls that failed before returning a body (the router\nraises, so no completion exists), embedding calls (which report no route\nand therefore no completion), and spend from any other client of the same\nLemonade. It is also the only *verified* source of cache-read figures here.\n\n`available=False` carries a reason and must be rendered as \"could not ask\",\nnever as agreement -- the same discipline as `ModelStatus.installed_known`.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "cloud_cached_input_tokens": {
+            "title": "Cloud Cached Input Tokens",
+            "type": "integer"
+          },
+          "cloud_calls": {
+            "title": "Cloud Calls",
+            "type": "integer"
+          },
+          "cloud_failed_calls": {
+            "title": "Cloud Failed Calls",
+            "type": "integer"
+          },
+          "cloud_input_token_delta": {
+            "title": "Cloud Input Token Delta",
+            "type": "integer"
+          },
+          "cloud_input_tokens": {
+            "title": "Cloud Input Tokens",
+            "type": "integer"
+          },
+          "cloud_output_tokens": {
+            "title": "Cloud Output Tokens",
+            "type": "integer"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "embedding_input_tokens": {
+            "title": "Embedding Input Tokens",
+            "type": "integer"
+          },
+          "local_input_tokens": {
+            "title": "Local Input Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "available",
+          "detail",
+          "cloud_calls",
+          "cloud_failed_calls",
+          "cloud_input_tokens",
+          "cloud_cached_input_tokens",
+          "cloud_output_tokens",
+          "local_input_tokens",
+          "embedding_input_tokens",
+          "cloud_input_token_delta"
+        ],
+        "title": "UsageCrossCheck",
+        "type": "object"
+      },
+      "UsageDay": {
+        "description": "One local day. Bucketed in the user's timezone, not in UTC.\n\nA 7am briefing in Los Angeles is 14:00Z, so UTC buckets would be right by\naccident here and wrong by a day for anyone east of Greenwich.",
+        "properties": {
+          "cloud": {
+            "$ref": "#/components/schemas/UsageTotals"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "local": {
+            "$ref": "#/components/schemas/UsageTotals"
+          }
+        },
+        "required": [
+          "date",
+          "cloud",
+          "local"
+        ],
+        "title": "UsageDay",
+        "type": "object"
+      },
+      "UsageModel": {
+        "description": "One model's spend and speed, from Lemonade's own log.\n\nThe companion to `UsageByTag`, and the two answer different questions.\n`by_tag` comes from our ledger and says what a *task type* cost; it cannot\ncompare models, because several tags share one. This says what a *model*\ncost and how fast it was, which is the view that compares two providers --\nbut it comes from the log, so it counts every client of that Lemonade, not\nonly this app.\n\n`duration_ms_*` includes failed calls on purpose: a call that timed out\nafter 30s is the most informative latency sample there is, and dropping it\nwould hide the failure this view exists to show. Read it with\n`failed_calls`.\n\n`ttft_ms_*` and `tokens_per_second_*` carry a sample count because both\nfields are nullable upstream -- time-to-first-token is absent on\nnon-streaming cloud calls -- so a median may rest on far fewer rows than\n`calls` suggests. `null` means nothing reported it, never zero.",
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "cached_input_tokens": {
+            "title": "Cached Input Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "duration_ms_max": {
+            "title": "Duration Ms Max",
+            "type": "integer"
+          },
+          "duration_ms_median": {
+            "title": "Duration Ms Median",
+            "type": "integer"
+          },
+          "failed_calls": {
+            "title": "Failed Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "tokens_per_second_median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Second Median"
+          },
+          "tokens_per_second_samples": {
+            "title": "Tokens Per Second Samples",
+            "type": "integer"
+          },
+          "ttft_ms_median": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ttft Ms Median"
+          },
+          "ttft_ms_samples": {
+            "title": "Ttft Ms Samples",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "model",
+          "backend",
+          "calls",
+          "failed_calls",
+          "input_tokens",
+          "cached_input_tokens",
+          "output_tokens",
+          "duration_ms_median",
+          "duration_ms_max",
+          "ttft_ms_median",
+          "ttft_ms_samples",
+          "tokens_per_second_median",
+          "tokens_per_second_samples"
+        ],
+        "title": "UsageModel",
+        "type": "object"
+      },
+      "UsageReport": {
+        "properties": {
+          "by_day": {
+            "items": {
+              "$ref": "#/components/schemas/UsageDay"
+            },
+            "title": "By Day",
+            "type": "array"
+          },
+          "by_model": {
+            "items": {
+              "$ref": "#/components/schemas/UsageModel"
+            },
+            "title": "By Model",
+            "type": "array"
+          },
+          "by_tag": {
+            "items": {
+              "$ref": "#/components/schemas/UsageByTag"
+            },
+            "title": "By Tag",
+            "type": "array"
+          },
+          "cloud": {
+            "$ref": "#/components/schemas/UsageTotals"
+          },
+          "cross_check": {
+            "$ref": "#/components/schemas/UsageCrossCheck"
+          },
+          "days": {
+            "title": "Days",
+            "type": "integer"
+          },
+          "local": {
+            "$ref": "#/components/schemas/UsageTotals"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/UsageRun"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "since": {
+            "title": "Since",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "until": {
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "days",
+          "since",
+          "until",
+          "timezone",
+          "cloud",
+          "local",
+          "by_tag",
+          "by_day",
+          "runs",
+          "by_model",
+          "cross_check"
+        ],
+        "title": "UsageReport",
+        "type": "object"
+      },
+      "UsageRun": {
+        "description": "One briefing's spend, which is the PRD's literal ask.\n\nRead from the ledger rather than from the `runs` columns, so a run whose\nroll-up never happened still reports honestly.",
+        "properties": {
+          "cloud_cached_input_tokens": {
+            "title": "Cloud Cached Input Tokens",
+            "type": "integer"
+          },
+          "cloud_input_tokens": {
+            "title": "Cloud Input Tokens",
+            "type": "integer"
+          },
+          "cloud_output_tokens": {
+            "title": "Cloud Output Tokens",
+            "type": "integer"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "local_tokens": {
+            "title": "Local Tokens",
+            "type": "integer"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "started_at": {
+            "title": "Started At",
+            "type": "string"
+          },
+          "trigger": {
+            "title": "Trigger",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "trigger",
+          "started_at",
+          "outcome",
+          "latency_ms",
+          "cloud_input_tokens",
+          "cloud_cached_input_tokens",
+          "cloud_output_tokens",
+          "local_tokens"
+        ],
+        "title": "UsageRun",
+        "type": "object"
+      },
+      "UsageTotals": {
+        "description": "Spend over some slice of the window.\n\n`units` and `calls` differ and both matter. A unit is one thing that was\nasked for -- a briefing stage, or a whole chat turn. `calls` is the number\nof model round-trips behind those units, which for a chat turn is however\nmany tool-calling rounds it took. One unit of 7 calls and 7 units of 1 call\nare completely different events and only the pair tells them apart.\n\n`cached_input_tokens` is reported beside `input_tokens`, never subtracted\nfrom it. It is best-effort: it is only populated when the upstream reports\n`prompt_tokens_details.cached_tokens`, so 0 means \"not reported\" at least\nas often as it means \"nothing was cached\". It is carried because it is\nlarge -- Lemonade's own log recorded 153,996 of 260,046 input tokens on one\nmeasured turn as cache reads -- and a view that silently treated 0 as\n\"none cached\" would overstate that turn's real cost by about 2.5x.",
+        "properties": {
+          "cached_input_tokens": {
+            "title": "Cached Input Tokens",
+            "type": "integer"
+          },
+          "calls": {
+            "title": "Calls",
+            "type": "integer"
+          },
+          "input_tokens": {
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "title": "Output Tokens",
+            "type": "integer"
+          },
+          "units": {
+            "title": "Units",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "units",
+          "calls",
+          "input_tokens",
+          "cached_input_tokens",
+          "output_tokens"
+        ],
+        "title": "UsageTotals",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "VoiceAsrDownload": {
+        "description": "One speech-model download, as the server owns it.\n\nReal numbers or none. Lemonade's ``POST /v1/pull`` with ``stream=true,\nsubscribe=false`` starts a **server-owned job** and answers immediately,\nand ``GET /v1/downloads`` reports its byte progress -- so there is an\nhonest percentage to show and no reason to invent one. ``percent`` is\n``None`` before the job has sized the download, which is a state the UI\nrenders as indeterminate rather than as zero.\n\nThe job survives this process and the window that started it, which is\nwhy progress is a *read* rather than a stream held open by whoever\nhappened to click.",
+        "properties": {
+          "bytes_downloaded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Downloaded"
+          },
+          "bytes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Total"
+          },
+          "complete": {
+            "title": "Complete",
+            "type": "boolean"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File"
+          },
+          "file_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Index"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Percent"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Files"
+          }
+        },
+        "required": [
+          "model",
+          "status",
+          "complete"
+        ],
+        "title": "VoiceAsrDownload",
+        "type": "object"
+      },
+      "VoiceAsrModels": {
+        "description": "What this Lemonade can transcribe with, and whether we are pointed at\none of them.\n\n``present`` is a field rather than an inference the settings view draws\nfrom ``configured in installed``, because the match is not string\nequality: a cloud row is namespaced by the provider that discovered it,\nso the configured bare name is a suffix there and the whole id locally.\nTwo places deciding that independently is how they come to disagree.\n\n``installed`` is also the only honest source for an ASR model picker.\n``ModelStatus.available`` cannot serve one -- it is filtered to rows\nlabelled ``chat``, and a transcription model has no chat surface.",
+        "properties": {
+          "backend": {
+            "title": "Backend",
+            "type": "string"
+          },
+          "backends": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Backends",
+            "type": "object"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "string"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "installed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Installed",
+            "type": "array"
+          },
+          "present": {
+            "title": "Present",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "absent",
+              "unverified",
+              "ready",
+              "unloadable"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "configured",
+          "present",
+          "installed",
+          "state",
+          "backend"
+        ],
+        "title": "VoiceAsrModels",
+        "type": "object"
+      },
+      "VoiceConfig": {
+        "description": "The whole of the dictation configuration, every time.\n\n``PUT`` returns this rather than an acknowledgement, so the settings view\nnever has to merge a reply with what it already had -- and a field the\nserver normalised is visible immediately instead of on the next read.",
+        "properties": {
+          "asr_model": {
+            "title": "Asr Model",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "hotkey": {
+            "title": "Hotkey",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "whispercpp_backend": {
+            "title": "Whispercpp Backend",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "hotkey",
+          "asr_model",
+          "language",
+          "whispercpp_backend"
+        ],
+        "title": "VoiceConfig",
+        "type": "object"
+      },
+      "VoiceConfigPatch": {
+        "description": "A partial update. Absent means \"leave it\", never \"clear it\".\n\nSeparate from ``VoiceConfig`` because an optional-everything model would\nalso accept an empty ``PUT`` as a valid full replacement, and the two\nrequests mean different things.",
+        "properties": {
+          "asr_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asr Model"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "hotkey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hotkey"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "whispercpp_backend": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Whispercpp Backend"
+          }
+        },
+        "title": "VoiceConfigPatch",
+        "type": "object"
+      },
+      "VoiceTranscript": {
+        "description": "One dictation, both before and after the cleanup pass.\n\nOnly ``text`` is typed into the target window. ``transcript`` is carried\nanyway because a user told the wrong words were heard cannot otherwise\ntell a mis-hearing from a cleanup that rewrote a correct transcript, and\nthose have different remedies -- speak more clearly, or change the model\n``dictate`` is assigned to.",
+        "properties": {
+          "ms": {
+            "title": "Ms",
+            "type": "integer"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "transcript": {
+            "title": "Transcript",
+            "type": "string"
+          }
+        },
+        "required": [
+          "transcript",
+          "text",
+          "ms"
+        ],
+        "title": "VoiceTranscript",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "Local API token": {
+        "description": "Run `cos internal api-token` to print it.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "Chief of Staff",
+    "version": "0.3.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/activity": {
+      "get": {
+        "description": "Recent sync runs, newest first, each with its stages.\n\nSync runs *only*, despite the table holding chat turns too:\n``StagesRepo.recent`` defaults to ``kinds=(SYNC,)`` and this route does not\noverride it. The docstring used to say \"and chat turns\", which was false\nfor as long as that default has stood -- a chat turn's stage row is written\n(``Conversation._record_stage``) and then filtered out here.\n\nThe desktop gets chat turns from ``GET /chat/sessions/{id}`` instead, each\ncarrying its own ``at``, and interleaves the two itself. That is the right\nseam: a turn's bubbles are what the stream renders, and a stage row has no\ntext in it.",
+        "operationId": "activity_activity_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Activity"
+                  },
+                  "title": "Response Activity Activity Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Activity",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/approvals": {
+      "get": {
+        "operationId": "list_proposals_approvals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "include_decided",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Decided",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/Proposal"
+                  },
+                  "title": "Response List Proposals Approvals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "List Proposals",
+        "tags": [
+          "approvals"
+        ]
+      }
+    },
+    "/approvals/{proposal_id}": {
+      "get": {
+        "operationId": "get_proposal_approvals__proposal_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Get Proposal",
+        "tags": [
+          "approvals"
+        ]
+      }
+    },
+    "/approvals/{proposal_id}/apply": {
+      "post": {
+        "description": "Write an approved proposal to the calendar.\n\nSeparate from approving so a failed write leaves the approval standing and\nretryable, rather than forcing the user to agree to the same thing twice.",
+        "operationId": "apply_approvals__proposal_id__apply_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Apply",
+        "tags": [
+          "approvals"
+        ]
+      }
+    },
+    "/approvals/{proposal_id}/approve": {
+      "post": {
+        "description": "Record the user's yes. Does not write to the calendar.\n\n``edits`` replaces the arguments wholesale, and re-derives the fingerprint\nand the preview from them -- so what is approved is always exactly what was\nlast shown.",
+        "operationId": "approve_approvals__proposal_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_approve_approvals__proposal_id__approve_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Approve",
+        "tags": [
+          "approvals"
+        ]
+      }
+    },
+    "/approvals/{proposal_id}/reject": {
+      "post": {
+        "operationId": "reject_approvals__proposal_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "proposal_id",
+            "required": true,
+            "schema": {
+              "title": "Proposal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Proposal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Reject",
+        "tags": [
+          "approvals"
+        ]
+      }
+    },
+    "/auth/gateway": {
+      "post": {
+        "description": "Store a gateway key, then register every provider that uses it.\n\nUnlike GitHub and Jira, this writes before anything is confirmed -- see\n``store_gateway_key``'s docstring for why no bare verify call exists for\nthis credential, and for how an empty ``body.name`` resolves to this\ninstall's first key. Both caches invalidate: the models panel reads the\ncatalogue this key unlocks, and ``GET /auth/gateway/health`` is what the\nwizard polls to decide whether to stay open.",
+        "operationId": "connect_gateway_auth_gateway_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewayCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialStored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Connect Gateway",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/gateway/forget": {
+      "post": {
+        "description": "Delete a stored gateway key from the vault, and from Lemonade.\n\nA ``POST``, never a ``DELETE`` -- ``allow_methods`` is enumerated and\npinned by a test (see the module docstring), and widening it is\nprohibited. ``forget_gateway_key`` never rejects, so this never raises\nthe 400 branch of ``_saved``; it exists here purely to share the one\nresponse shape every credential route already uses.\n\nKeyed on the key, so removing it reaches every provider it served. One\nprovider left running on a credential the screen reports as gone is the\nvault-versus-Lemonade split this route already exists to avoid.",
+        "operationId": "forget_gateway_auth_gateway_forget_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewayForget"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialStored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Forget Gateway",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/gateway/health": {
+      "get": {
+        "description": "Whether every onboarded provider's key is in a state cloud calls can use.\n\nDeliberately does not register anything -- see ``GatewayHealth`` and\n``_GatewayHealthCache`` for why this stays a presence-and-reachability\ncheck rather than the real registration call.",
+        "operationId": "gateway_health_auth_gateway_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayHealth"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Gateway Health",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/github": {
+      "post": {
+        "description": "Check a pasted GitHub token, then store it only if it holds up.",
+        "operationId": "connect_github_auth_github_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitHubCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialStored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Connect Github",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/graph/finish": {
+      "post": {
+        "description": "Poll the pending sign-in **once**, and say which of the three it is.\n\nOne request, one token-endpoint POST -- never a loop. A handler that\nblocked until the user finished would hold a threadpool worker for up to\nfifteen minutes, and the client cannot cancel it.\n\n409 rather than 200-with-a-flag because pending is not success, and it\ncarries ``retry_after`` because the client is what sets the poll cadence:\npersisting the backed-off interval server-side is necessary but useless if\nnothing reads it back out.",
+        "operationId": "graph_finish_auth_graph_finish_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphFinish"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Graph Finish",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/graph/health": {
+      "get": {
+        "description": "Whether the Microsoft session still works -- one question, cheaply.\n\nExists so the desktop app can notice a revoked session instead of three\nsources quietly going dark. ``GET /auth/status`` cannot be that signal: it\nsweeps five of six connectors over the network, serially, and its Teams\nrow rotates this credential's refresh token every time it runs. Neither\ncan ``is_authenticated()``, which is a presence check and reads true for a\nrevoked token forever.\n\nThe semantics live on ``GraphAuth.session_health`` rather than here,\nfollowing the convention ``_saved`` records: one domain function behind\nboth surfaces, so the wizard and the terminal cannot drift into\ndisagreeing about what \"signed in\" means.\n\n**The body is the state and nothing else.** No exception message ever\nreaches it -- ``_refresh()`` embeds AAD's raw ``response.text[:200]``, and\nthis route is polled, so a leak here would be a leak on repeat.",
+        "operationId": "graph_health_auth_graph_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphHealth"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Graph Health",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/graph/start": {
+      "post": {
+        "description": "Begin, or re-show, a Microsoft device-code sign-in.\n\nRe-shows rather than re-mints, because ``GraphAuth.start`` overwrites a\nsingle global device-code blob with no flow id: entering this screen,\nleaving, and entering again would cache code B while code A was still on\nscreen, and every poll would then poll B. The symptom is that the code the\nuser carefully typed simply never does anything.\n\n``force`` is what makes onboarding re-runnable. Without it, answering\n``{\"already\": true}`` to an authenticated caller -- which is an acceptance\ncriterion, and stays the default -- leaves a user who wants to switch\naccount or repair a broken token with nowhere to go.\n\n**Forcing cannot cost you the session you already have.** It bypasses\nexactly one thing, the ``is_authenticated()`` short-circuit. ``start()``\nwrites only ``DEVICE_CODE_NAME``, and ``CREDENTIAL_NAME`` is replaced only\nby ``_persist_token`` on a successful poll, so abandoning a forced\nre-connect leaves the previous token exactly where it was. That is\nverify-before-store again, in the one place where the thing being replaced\nis a live session rather than a pasted string.\n\nNote that ``force`` does **not** bypass the re-show guard above: a second\nforced click while a code is still live re-shows that code rather than\nminting a rival for it. A device code is not account-specific, so there is\nnothing to gain from a fresh one and a cross-wired flow to lose.",
+        "operationId": "graph_start_auth_graph_start_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GraphStartRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphStart"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Graph Start",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/jira": {
+      "post": {
+        "description": "Check a Jira credential, then store it only if the server accepts it.\n\nEither an Atlassian Cloud ``email`` + ``token``, which this side turns\ninto HTTP Basic, or a whole ``Authorization`` header value for an on-prem\nserver. ``store_jira`` owns which combinations are meaningful; the handler\njust forwards all three and maps the verdict, as the GitHub route does.",
+        "operationId": "connect_jira_auth_jira_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JiraCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CredentialStored"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Connect Jira",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/status": {
+      "get": {
+        "description": "Which accounts are connected, one row per source.\n\nExactly what ``cos auth status`` prints, as JSON. Deliberately the same\ncall rather than a second implementation: a status the wizard believes and\na status the terminal prints that disagree would be worse than either.",
+        "operationId": "auth_status_auth_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ConnectorAuth"
+                  },
+                  "title": "Response Auth Status Auth Status Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Auth Status",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/briefing": {
+      "get": {
+        "description": "The most recent narrative, with the tasks it was written about.",
+        "operationId": "latest_briefing_briefing_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Briefing"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Latest Briefing",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/calendar/events": {
+      "get": {
+        "operationId": "list_events_calendar_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 14,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CalendarEvent"
+                  },
+                  "title": "Response List Events Calendar Events Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "List Events",
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/calendar/events/{event_id}/propose-cancel": {
+      "post": {
+        "description": "Propose cancelling one event. Writes nothing; the approval is a\nseparate, explicit step in the Approvals view, same as every other\nproposal regardless of what created it.",
+        "operationId": "propose_cancel_calendar_events__event_id__propose_cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "event_id",
+            "required": true,
+            "schema": {
+              "title": "Event Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_propose_cancel_calendar_events__event_id__propose_cancel_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Propose Cancel",
+        "tags": [
+          "calendar"
+        ]
+      }
+    },
+    "/chat": {
+      "post": {
+        "description": "One turn. Returns the answer and anything it proposed.\n\n**One chat per task, about that task for good** (#96, #20). The turn's\nfocus is the session's bound ``task_key`` when the thread has one, and\nthe request's ``focus_task_key`` only when it does not. This route never\nbinds a thread it was handed: binding happens when a chat for a task is\n*created* (``POST /chat/sessions`` with ``task_key``), never at the end of\na turn -- a turn takes seconds, and a task that looked chat-less for that\nlong got a second chat (see migration 016).\n\nWith **no** ``thread_id`` and a ``focus_task_key`` naming an open task,\nthe turn runs in that task's chat, created bound if it has none\n(``get_or_create_for_task``) -- so an API caller cannot start a second\nchat about a task either. That chat exists from this moment, so it stays\nlisted even if the turn then fails; that is the price of the task never\nappearing chat-less.\n\n``focus_task_key`` is **kept** as an input rather than removed: it is how\na caller with no thread to name -- ``cos chat``, scripts against the API\n-- says which task it means, and it still focuses an unbound thread's\nturn. Once a thread is bound the session wins and a different per-turn\nhint is ignored; the client's way to talk about another task is that\ntask's chat.",
+        "operationId": "ask_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_ask_chat_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Ask",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/chat/sessions": {
+      "get": {
+        "description": "Most recently spoken-to first.",
+        "operationId": "list_sessions_chat_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChatSession"
+                  },
+                  "title": "Response List Sessions Chat Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "List Sessions",
+        "tags": [
+          "chat"
+        ]
+      },
+      "post": {
+        "description": "An empty conversation, ready to be sent to -- or a task's chat.\n\nThe thread id is issued here rather than on the first turn so the UI can\nselect the new chat immediately. Nothing is written to the checkpointer\nuntil something is said in it.\n\nWith ``task_key``: **the** chat for that task, bound from birth, and the\nsame one on every call (``get_or_create_for_task``). Binding here rather\nthan after the first turn is what keeps a task from looking chat-less\nwhile that turn runs (migration 016). ``title`` applies only if this call\ncreates the chat. A key that does not name an open task is a 422: unlike\n``POST /chat``'s per-turn hint, this writes a binding that never changes,\nand the client only ever sends the open task it has starred.",
+        "operationId": "create_session_chat_sessions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_create_session_chat_sessions_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Create Session",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/chat/sessions/{thread_id}": {
+      "get": {
+        "description": "A conversation, reopened: its turns and whatever is still awaiting you.\n\nReads the checkpointer directly. Building a ``Conversation`` would need a\nreachable Lemonade, and then a chat you had yesterday would be unreadable\ntoday because a sidecar is down. The proposals come from ``ProposalsRepo``\nrather than ``CalendarGate`` for the same reason one step further out: the\ngate carries a Graph client, and reopening a chat is a read that has no\nbusiness depending on a token that can expire.",
+        "operationId": "get_session_chat_sessions__thread_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSessionDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Get Session",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/chat/sessions/{thread_id}/delete": {
+      "post": {
+        "description": "Forget a conversation, transcript included.\n\nPOST rather than DELETE because the CORS policy in ``api/app.py`` allows\nGET and POST only, and widening it for one route is not a trade this\ncodebase makes -- see the note there on why that list is not wider than\nthe checks ``LocalOnlyMiddleware`` enforces.\n\nThe session row goes first. If the checkpoint delete then fails, what is\nleft is orphaned history in ``chat.db`` that nothing lists -- invisible and\nharmless. The other order leaves a listed chat whose transcript is gone,\nwhich the user sees and cannot explain.",
+        "operationId": "delete_session_chat_sessions__thread_id__delete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSessionDeleted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Delete Session",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/chat/sessions/{thread_id}/rename": {
+      "post": {
+        "description": "A name the user chose, which the first-message rule must not overwrite.",
+        "operationId": "rename_session_chat_sessions__thread_id__rename_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_rename_session_chat_sessions__thread_id__rename_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSession"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Rename Session",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/events": {
+      "get": {
+        "description": "Server-sent events: every stage of the pipeline, as it happens.",
+        "operationId": "events_events_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Events",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Liveness only. Deliberately says nothing about the user's data.",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Health",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/manual": {
+      "get": {
+        "operationId": "get_manual_manual_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Manual"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Get Manual"
+      }
+    },
+    "/model-activities": {
+      "get": {
+        "operationId": "snapshot_model_activities_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelActivitySnapshot"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Snapshot",
+        "tags": [
+          "model-activities"
+        ]
+      }
+    },
+    "/model-activities/prepare": {
+      "post": {
+        "operationId": "prepare_model_activities_prepare_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelPrepareRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPrepareResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Prepare",
+        "tags": [
+          "model-activities"
+        ]
+      }
+    },
+    "/model-activities/{activity_id}/retry": {
+      "post": {
+        "operationId": "retry_model_activities__activity_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "activity_id",
+            "required": true,
+            "schema": {
+              "title": "Activity Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelPrepareResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Retry",
+        "tags": [
+          "model-activities"
+        ]
+      }
+    },
+    "/models": {
+      "get": {
+        "operationId": "list_models_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "List Models",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/available": {
+      "get": {
+        "description": "Just the models a tag could be moved to.\n\nThe same list ``GET /models`` embeds, on its own. The UI reads the\nembedded copy -- it wants assignments and choices together and should not\npay for two round trips -- so this exists for looking at the catalogue\nwithout the assignment table around it, which is awkward to read in a\ndocs page or a terminal when that is the only question being asked.\n\nDeliberately a second view of one computation rather than a second\ncomputation: both call ``_available``, so they cannot disagree.",
+        "operationId": "list_available_models_models_available_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AvailableModel"
+                  },
+                  "title": "Response List Available Models Models Available Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "List Available Models",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/{tag}": {
+      "delete": {
+        "description": "Hand one task type back to the build's default model.\n\nThe in-app recovery for a stored assignment that no longer dispatches\n(issue #71). Unlike ``PUT`` it does not need Lemonade: the default is the\nmodel the build ships with, and an unreachable sidecar must not be what\nkeeps someone on a broken choice. Idempotent -- resetting a tag that was\nnever overridden re-applies its default and answers 200.",
+        "operationId": "reset_model_models__tag__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Reset Model",
+        "tags": [
+          "models"
+        ]
+      },
+      "put": {
+        "description": "Point one task type at a different model, effective on the next call.\n\n``models/assignments.reassign`` owns the sequence: it confirms the model\nis one this Lemonade can actually serve a chat tag with, applies the\nchange in place to the running ``Settings``, and persists it -- rolling\nback if persistence fails, so a half-applied change never survives this\nrequest.\n\n**An unreachable Lemonade is a 503, not a partial success.** Every other\nroute here degrades when the sidecar is missing, because they are reads\nand a read can be incomplete. This one cannot: a model nobody confirmed is\nassignable is not a choice, it is a guess the UI would otherwise present\nas a success.\n\nThe response is the same ``ModelStatus`` the panel already renders, so\nthe UI's picture of assigned/available is replaced with one computed after\nthe change rather than inferred from the request.",
+        "operationId": "assign_model_models__tag__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "title": "Tag",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelAssignmentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Assign Model",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/projects": {
+      "get": {
+        "description": "Every project in precedence order -- the user's, then Administrative --\nwith how many open tasks each holds.",
+        "operationId": "list_projects_projects_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "List Projects",
+        "tags": [
+          "projects"
+        ]
+      },
+      "post": {
+        "operationId": "create_project_projects_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Create Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/projects/reorder": {
+      "post": {
+        "description": "Set which project wins when an item fits more than one: highest first.\n\nLists every user project exactly once (422 otherwise); Administrative always\nranks last and is not listed. The next sync re-checks every unlocked task.",
+        "operationId": "reorder_projects_projects_reorder_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectReorder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Reorder Projects",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/projects/{project_key}": {
+      "put": {
+        "operationId": "update_project_projects__project_key__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_key",
+            "required": true,
+            "schema": {
+              "title": "Project Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProjectUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Update Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/projects/{project_key}/delete": {
+      "post": {
+        "description": "Delete a project. Its tasks go back to no project and the model re-assigns them.",
+        "operationId": "delete_project_projects__project_key__delete_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "project_key",
+            "required": true,
+            "schema": {
+              "title": "Project Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Delete Project",
+        "tags": [
+          "projects"
+        ]
+      }
+    },
+    "/runs": {
+      "get": {
+        "operationId": "list_runs_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RunRow"
+                  },
+                  "title": "Response List Runs Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "List Runs",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/runs/{run_id}/stages": {
+      "get": {
+        "description": "Where one run's time went, stage by stage.",
+        "operationId": "run_stages_runs__run_id__stages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Run Stages",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/scopes": {
+      "get": {
+        "operationId": "list_scopes_scopes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "source",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Source",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ScopeRow"
+                  },
+                  "title": "Response List Scopes Scopes Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "List Scopes",
+        "tags": [
+          "scopes"
+        ]
+      },
+      "post": {
+        "operationId": "upsert_scope_scopes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upsert_scope_scopes_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeRow"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Upsert Scope",
+        "tags": [
+          "scopes"
+        ]
+      }
+    },
+    "/scopes/remove": {
+      "post": {
+        "operationId": "remove_scope_scopes_remove_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_remove_scope_scopes_remove_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeRemoved"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Remove Scope",
+        "tags": [
+          "scopes"
+        ]
+      }
+    },
+    "/scopes/toggle": {
+      "post": {
+        "operationId": "toggle_scope_scopes_toggle_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_toggle_scope_scopes_toggle_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScopeToggled"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Toggle Scope",
+        "tags": [
+          "scopes"
+        ]
+      }
+    },
+    "/sources": {
+      "get": {
+        "description": "Per-source health, which is what makes a thin briefing explainable.",
+        "operationId": "source_status_sources_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourcesStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Source Status",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/status": {
+      "get": {
+        "operationId": "service_status_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServiceStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Service Status",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/sync": {
+      "post": {
+        "description": "Start a run in the background and return immediately.\n\nA full pass takes minutes. Holding the request open for it would time out\nin any client and tell the user nothing on the way; progress arrives on\n``/events`` instead, which is what the event bus is for.\n\nSingle-flight lives in ``run_sync``, so a user hammering refresh gets one\nrun rather than a queue of them -- but that refusal happens in the\nbackground task, after this has already answered.\n\nThis is also what unlocks the scheduler on a fresh install. The flag is\nwritten here, before the background task, so the very next ``/status``\nalready says so and the UI's \"Start first sync\" goes away at once.",
+        "operationId": "trigger_sync_sync_post",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "hours",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "title": "Hours",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "extract",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Extract",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncStarted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Trigger Sync",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/sync/progress": {
+      "get": {
+        "description": "What the running sync has done so far; null between syncs.",
+        "operationId": "sync_progress_sync_progress_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SyncProgress"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Sync Progress Sync Progress Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Sync Progress",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/tasks": {
+      "get": {
+        "operationId": "list_tasks_tasks_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "status_filter",
+            "required": false,
+            "schema": {
+              "default": "open",
+              "title": "Status Filter",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TaskRow"
+                  },
+                  "title": "Response List Tasks Tasks Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "List Tasks",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/tasks/{task_key}": {
+      "get": {
+        "operationId": "get_task_tasks__task_key__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "title": "Task Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskDetail"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Get Task",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/tasks/{task_key}/edit": {
+      "post": {
+        "description": "Edit a field and lock it, so the agent stops overwriting it.",
+        "operationId": "edit_task_tasks__task_key__edit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "title": "Task Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_edit_task_tasks__task_key__edit_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Edit Task",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/tasks/{task_key}/status": {
+      "post": {
+        "description": "Complete, dismiss or reopen a task.\n\nThese columns are user-owned and no resync statement names them, so what\nis set here survives every subsequent briefing. That is a property of the\nSQL rather than of this handler.",
+        "operationId": "set_status_tasks__task_key__status_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "title": "Task Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_set_status_tasks__task_key__status_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Set Status",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/tasks/{task_key}/unlock": {
+      "post": {
+        "description": "Hand a field back to the agent.",
+        "operationId": "unlock_task_tasks__task_key__unlock_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "title": "Task Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_unlock_task_tasks__task_key__unlock_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskEnvelope"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Unlock Task",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/usage": {
+      "get": {
+        "description": "Token spend over the last ``days`` local days.",
+        "operationId": "usage_usage_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Usage",
+        "tags": [
+          "usage"
+        ]
+      }
+    },
+    "/voice/asr-models": {
+      "get": {
+        "description": "Which transcription models this Lemonade holds, and whether ours is one.\n\nThis exists because nothing else can answer it. ``GET /models`` reports\none row per *tag*, and its ``available`` list is filtered to models with a\n``chat`` label (hard constraint #25) -- an ASR model has no chat surface,\nwhich is the same property that keeps it out of ``Tag``. So a settings\npage built on the existing endpoints could only ever discover a missing\nASR model by dictating into it and reading the 409.\n\nThat is what spec \u00a77 forbids: \"model absent\" is a first-class state in the\nsettings section, not a failure at first use. `Whisper-Base` is not\ninstalled by default, so the very first dictation on a fresh machine is\nthe one that would hit it.\n\nA missing model is a 200 with ``present: false``, not an error -- it is a\nfact about the configuration, and the page that reports it is the page\nwhere it is fixed. Lemonade being unreachable *is* an error, raised by\n``lemonade_base_url`` before this body runs, because then nothing here is\nknown rather than known to be absent.\n\n**``present`` answers a catalogue question and ``state`` answers a\nusability one**, and the reason they are two fields is that this endpoint\nused to pretend they were one. `Whisper-Base` here is `downloaded: true`,\nlabelled `transcription`, listed by `GET /api/v1/models` -- and fails to\nload, because the only `whisper-server` build installed is the NPU one and\nits runtime is broken. Reported as a single `present: true`, that reached\nthe user as a raw 500; reported as a single \"is it usable\", a model nobody\nhas dictated with yet would have to be guessed at. `state` keeps the guess\nout: `unverified` until something has actually loaded it.",
+        "operationId": "asr_models_voice_asr_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceAsrModels"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Asr Models",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/voice/asr-models/download": {
+      "get": {
+        "description": "How far the configured model's download has got.\n\nNo job is a 404 rather than a zeroed row: \"nothing is downloading\" and\n\"a download is sitting at 0%\" look identical as a progress figure and\nmean opposite things about whether to keep polling.",
+        "operationId": "download_progress_voice_asr_models_download_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceAsrDownload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Download Progress",
+        "tags": [
+          "voice"
+        ]
+      },
+      "post": {
+        "description": "Begin installing the configured speech model, and answer immediately.\n\n``stream=true`` with ``subscribe=false`` is the shape that matters.\nLemonade's default ``pull`` holds the HTTP response open for the whole\ndownload -- minutes, through our server, through the webview's fetch --\nand whoever closes the window first loses the download. With\n``subscribe=false`` the job is **owned by the server**: it survives this\nrequest, the browser tab and a restart of the app, and\n``GET /asr-models/download`` reads it back. That is also what makes a real\npercentage available, which is the only reason there is a progress bar\nhere rather than a spinner.\n\n**Only the configured model may be pulled.** The body takes no model name\non purpose: a parameterised installer would let anything that reaches this\nport download arbitrary multi-gigabyte checkpoints from Hugging Face onto\nthe user's disk, and the one legitimate caller already knows which model\nit means -- the one `GET /asr-models` just told it was absent.",
+        "operationId": "start_download_voice_asr_models_download_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceAsrDownload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Start Download",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/voice/config": {
+      "get": {
+        "description": "What dictation is currently configured to do.",
+        "operationId": "get_config_voice_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Get Config",
+        "tags": [
+          "voice"
+        ]
+      },
+      "put": {
+        "description": "Change part of the configuration, and keep the change.\n\nApplied in place before it is stored, in that order and for the reasons\n``chief_of_staff.voice`` records: in place because ``Scheduler`` and every\nlive ``ModelRouter`` hold the cached ``Settings`` object, so replacing it\n-- or clearing ``get_settings``' cache -- would update nobody who is\nalready running; stored afterwards so nothing is remembered that the\nprocess is not already using.\n\nThe whole object comes back rather than an acknowledgement, so the settings\nview never has to merge the reply with what it already had.",
+        "operationId": "put_config_voice_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceConfigPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceConfig"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Put Config",
+        "tags": [
+          "voice"
+        ]
+      }
+    },
+    "/voice/transcribe": {
+      "post": {
+        "description": "A WAV in; the raw transcript and the cleaned text out.\n\n**Two failures here look identical and must not be reported alike**, which\nis the same reasoning hard constraint #13 records for GitHub's ambiguous\n403. \"Lemonade is not running\" and \"the ASR model was never pulled\" both\nproduce no transcript, and their remedies are opposite -- start a service,\nor download a model. An unreachable sidecar is the 503 raised by\n``lemonade_base_url`` before this body runs. An absent model is a 409: the\nserver answered 200 and is plainly up, so 503 would be a lie and retrying\nwould never help. The model's name is in the message because the overlay\nshows it verbatim and pulling it is the actual remedy.\n\nThe catalogue is checked *first*, before the audio is read. Uploading a\ncouple of megabytes of someone's speech to a server that cannot transcribe\nit spends their time and spools their voice through ``%TEMP%`` for\nnothing.",
+        "operationId": "transcribe_voice_transcribe_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_transcribe_voice_transcribe_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTranscript"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Transcribe",
+        "tags": [
+          "voice"
+        ]
+      }
+    }
+  }
+}
