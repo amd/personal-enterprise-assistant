@@ -334,7 +334,8 @@ export interface paths {
          *     Note that ``force`` does **not** bypass the re-show guard above: a second
          *     forced click while a code is still live re-shows that code rather than
          *     minting a rival for it. A device code is not account-specific, so there is
-         *     nothing to gain from a fresh one and a cross-wired flow to lose.
+         *     nothing to gain from a fresh one for the same registration. Switching
+         *     account types requires a new code issued to the selected registration.
          */
         post: operations["graph_start_auth_graph_start_post"];
         delete?: never;
@@ -2023,6 +2024,8 @@ export interface components {
              * @default false
              */
             force: boolean;
+            /** Personal Client Id */
+            personal_client_id?: string | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {

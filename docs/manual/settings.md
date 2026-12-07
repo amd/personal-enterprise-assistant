@@ -14,6 +14,16 @@ Open **Settings** at the bottom left. Select a section to change what the app wa
 - **About** shows the installed version and update controls.
 
 
+## Connect Microsoft Outlook
+
+In **Onboarding**, open the Microsoft connection. In a build configured for
+personal accounts, choose **Personal Outlook.com account** to sync Outlook
+mail and calendar, or **Work or school account** for your organization. Enter
+the displayed device code on Microsoft's sign-in page. If you decline consent,
+select **Try sign-in again** to restart the connection. Personal sign-in
+supports read access to Outlook mail and calendar. Teams needs a work or
+school account.
+
 ## Keep the backend running or stop it
 
 The backend runs chat, syncs, and scheduled briefings. In an installed release,

@@ -81,10 +81,10 @@ export const authApi = {
    * keeps answering `{already: true}` rather than minting a code nobody asked
    * for. Safe to abandon: the stored token is replaced only on a successful
    * poll, never by starting. */
-  graphStart: (force = false) =>
+  graphStart: (force = false, personalClientId?: string) =>
     request<GraphStart>("/auth/graph/start", {
       method: "POST",
-      body: JSON.stringify({ force }),
+      body: JSON.stringify({ force, personal_client_id: personalClientId }),
     }),
 
   /** Polls once. Throws `ApiError` with `reason === "authorization_pending"`

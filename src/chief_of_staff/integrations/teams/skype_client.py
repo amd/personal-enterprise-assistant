@@ -113,6 +113,9 @@ class SkypeClient:
 
     def session(self) -> tuple[str, str]:
         """(skype token, messaging base url), minting only when needed."""
+        if self._auth.is_personal_account():
+            # An earlier organizational sign-in may still have a live Teams token.
+            raise SkypeUnavailable("Teams requires a work or school Microsoft account")
         cached = self._cached()
         if cached.get("expires_at", 0) - EXPIRY_SKEW_S > time.time():
             token = str(cached.get("skypetoken") or "")

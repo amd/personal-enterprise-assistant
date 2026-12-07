@@ -3206,3 +3206,120 @@ class TestGatewayRoutes:
         assert client.get("/auth/gateway/health").status_code == 401
         assert client.post("/auth/gateway", json={"key": "x"}).status_code == 401
         assert client.post("/auth/gateway/forget", json={}).status_code == 401
+
+
+def test_personal_device_code_refresh_and_outlook_sync(
+    client, fake_credential_backend, monkeypatch
+):
+    from datetime import UTC, datetime
+
+    from chief_of_staff.auth.graph_auth import GraphAuth
+    from chief_of_staff.connectors.base import FetchContext
+    from chief_of_staff.connectors.outlook_calendar import OutlookCalendarConnector
+    from chief_of_staff.connectors.outlook_mail import OutlookMailConnector
+    from chief_of_staff.time_utils import compute_window
+
+    client_id = "cb6abb23-641f-4828-9c40-c53a011be296"
+    calls = []
+
+    def microsoft_post(url, *, data, **kwargs):
+        assert url.startswith("https://login.microsoftonline.com/consumers/oauth2/v2.0/")
+        assert data["client_id"] == client_id
+        calls.append(data)
+        if url.endswith("/devicecode"):
+            assert set(data["scope"].split()) == {
+                "User.Read",
+                "Mail.Read",
+                "Calendars.Read",
+                "offline_access",
+            }
+            return httpx.Response(
+                200,
+                json={
+                    "user_code": "PERSONAL",
+                    "device_code": "dc",
+                    "verification_uri": "https://example.test",
+                },
+            )
+        if data["grant_type"] == "refresh_token":
+            assert data["refresh_token"] == "synthetic-refresh"
+            assert data["scope"] == calls[0]["scope"]
+            return httpx.Response(200, json={"access_token": "refreshed", "expires_in": 3600})
+        return httpx.Response(
+            200,
+            json={"access_token": "opaque", "refresh_token": "synthetic-refresh", "expires_in": 0},
+        )
+
+    monkeypatch.setattr("httpx.post", microsoft_post)
+    request = {"force": True, "personal_client_id": client_id}
+    assert (
+        client.post("/auth/graph/start", json=request, headers=AUTH).json()["user_code"]
+        == "PERSONAL"
+    )
+    assert (
+        client.post("/auth/graph/start", json=request, headers=AUTH).json()["user_code"]
+        == "PERSONAL"
+    )
+    assert client.post("/auth/graph/finish", headers=AUTH).status_code == 200
+    # A fresh auth instance models a restarted app with an expired opaque consumer token.
+    assert GraphAuth().access_token() == "refreshed"
+    assert len(calls) == 3
+    with pytest.raises(AuthError, match="work or school"):
+        GraphAuth().foci_token("unused")
+
+    from chief_of_staff.integrations.teams.skype_client import (
+        CACHE_NAME,
+        SkypeClient,
+        SkypeUnavailable,
+    )
+
+    teams_store = FakeSecretStore()
+    teams_store.set_json(
+        CACHE_NAME, {"skypetoken": "previous-org", "expires_at": time.time() + 3600}
+    )
+    with pytest.raises(SkypeUnavailable, match="work or school"):
+        SkypeClient(auth=GraphAuth(), store=teams_store).session()
+
+    def graph_request(graph, method, url, **kwargs):
+        assert graph.auth.access_token() == "refreshed"
+        if url.endswith("/me/mailFolders/inbox/messages"):
+            row = {"id": "sample-mail", "subject": "Sample message"}
+        else:
+            assert url.endswith("/me/calendarView")
+            row = {
+                "id": "sample-event",
+                "subject": "Sample event",
+                "start": {"dateTime": "2026-12-08T12:30:00", "timeZone": "UTC"},
+                "end": {"dateTime": "2026-12-08T13:00:00", "timeZone": "UTC"},
+            }
+        return {"value": [row]}
+
+    monkeypatch.setattr(
+        "chief_of_staff.integrations.graph.client.GraphClient.request", graph_request
+    )
+    ctx = FetchContext(
+        window=compute_window("UTC", now=datetime(2026, 12, 7, tzinfo=UTC)), me="me@example.test"
+    )
+    assert OutlookMailConnector().fetch(ctx).items[0].title == "Sample message"
+    event = OutlookCalendarConnector().fetch(ctx).items[0]
+    assert event.title == "Sample event"
+    assert event.occurs_at == datetime(2026, 12, 8, 12, 30, tzinfo=UTC)
+
+
+def test_existing_organizational_token_refreshes_with_original_registration(monkeypatch):
+    from chief_of_staff.auth.graph_auth import CLIENT_ID, SCOPES, GraphAuth
+
+    store = FakeSecretStore()
+    store.set_json("graph.token", {"tenant": "original-org", "refresh_token": "legacy-refresh"})
+
+    def refresh(url, *, data, **kwargs):
+        assert "/original-org/" in url
+        assert data["client_id"] == CLIENT_ID
+        assert data["scope"] == SCOPES == "Files.ReadWrite.All Sites.ReadWrite.All offline_access"
+        return httpx.Response(
+            200, json={"access_token": "organizational", "refresh_token": "rotated"}
+        )
+
+    monkeypatch.setattr("httpx.post", refresh)
+    assert GraphAuth(store).access_token() == "organizational"
+    assert not GraphAuth(store).is_personal_account()

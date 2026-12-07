@@ -28,6 +28,7 @@ returning a declared field fails in our tests instead of in the UI.
 from __future__ import annotations
 
 from typing import Any, Literal
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
@@ -79,6 +80,7 @@ class GraphStartRequest(BaseModel):
     """
 
     force: bool = False
+    personal_client_id: UUID | None = None
 
 
 class GraphStart(BaseModel):

@@ -1,8 +1,8 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen } from "@testing-library/react";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { fireEvent, screen } from "@testing-library/react";
 import { renderWithClient } from "../../test/renderWithClient";
 import { GraphStep } from "./GraphStep";
 import { AutoOpenedContext } from "./autoOpened";
@@ -19,7 +19,7 @@ vi.mock("../../hooks/useApi", async (importOriginal) => {
 
 vi.mock("../../lib/authApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/authApi")>();
-  return { ...actual, authApi: { ...actual.authApi, graphStart: vi.fn() } };
+  return { ...actual, authApi: { ...actual.authApi, graphStart: vi.fn(), graphFinish: vi.fn() } };
 });
 
 const EXPIRED_TEXT =
@@ -136,4 +136,31 @@ describe("GraphStep's mount effect", () => {
     expect(authApi.graphStart).toHaveBeenCalledTimes(1);
     expect(authApi.graphStart).toHaveBeenCalledWith(false);
   });
+});
+
+it("offers a new code after declined consent and stays incomplete until sign-in succeeds", async () => {
+  vi.mocked(useGraphHealth).mockReturnValue(health({ state: "needs_sign_in" }));
+  vi.mocked(authApi.graphStart).mockResolvedValueOnce({
+    already: false, user_code: "FIRST-CODE", interval: 0,
+  });
+  vi.mocked(authApi.graphFinish).mockRejectedValueOnce(new Error("Consent declined"));
+  const connected = vi.fn();
+  renderWithClient(<GraphStep onConnected={connected} />);
+  expect((await screen.findByRole("alert")).textContent).toContain("Consent declined");
+  fireEvent.click(screen.getByRole("button", { name: "Try sign-in again" }));
+  expect(await screen.findByText("ABCD-1234")).toBeTruthy();
+  expect(authApi.graphStart).toHaveBeenLastCalledWith(true);
+  expect(connected).not.toHaveBeenCalled();
+});
+
+afterEach(() => vi.unstubAllEnvs());
+
+it("uses the configured personal registration only after the user chooses Outlook.com", async () => {
+  vi.stubEnv("VITE_MICROSOFT_PERSONAL_CLIENT_ID", "cb6abb23-641f-4828-9c40-c53a011be296");
+  vi.mocked(useGraphHealth).mockReturnValue(health({ state: "needs_sign_in" }));
+  renderWithClient(<GraphStep force onConnected={() => {}} />);
+  expect(authApi.graphStart).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Personal Outlook.com account" }));
+  expect(await screen.findByText("ABCD-1234")).toBeTruthy();
+  expect(authApi.graphStart).toHaveBeenCalledExactlyOnceWith(true, "cb6abb23-641f-4828-9c40-c53a011be296");
 });

@@ -90,9 +90,12 @@ export function GraphStep({
   // the top of the one on screen -- there is a single global flow with no id,
   // so every poll would then poll a code the user never saw.
   const started = useRef(false);
+  const consumerClientId = import.meta.env.VITE_MICROSOFT_PERSONAL_CLIENT_ID;
+  const [choosingAccount, setChoosingAccount] = useState(Boolean(consumerClientId));
+  const [personal, setPersonal] = useState(false);
 
   useEffect(() => {
-    if (started.current) return;
+    if (started.current || choosingAccount) return;
     started.current = true;
     authApi
       // Both rules at once, and neither alone is the behaviour anyone wants.
@@ -111,7 +114,7 @@ export function GraphStep({
     // The `started` ref is what keeps this to one call, so these being in the
     // dependency list cannot cause a second start -- they are here because the
     // effect reads them, not because a change should re-run anything.
-  }, [autoOpened, force]);
+  }, [autoOpened, choosingAccount, force]);
 
   const polling = flow !== null && !flow.already && upn === null;
 
@@ -171,12 +174,43 @@ export function GraphStep({
     </p>
   ) : null;
 
+  function beginSignIn(usePersonal: boolean) {
+    started.current = true;
+    setChoosingAccount(false);
+    setPersonal(usePersonal);
+    setUpn(null);
+    setFlow(null);
+    setError(null);
+    setCopied(false);
+    setCopiedOnce(false);
+    const request = usePersonal
+      ? authApi.graphStart(true, consumerClientId)
+      : authApi.graphStart(true);
+    request.then(setFlow).catch((cause: unknown) => {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    });
+  }
+
+  if (choosingAccount) {
+    return (
+      <div className="space-y-3">
+        {health.data?.state === "expired" && <p>Your Microsoft session has ended.</p>}
+        <p>Choose the Microsoft account to connect.</p>
+        <Button onClick={() => beginSignIn(false)}>Work or school account</Button>
+        <Button onClick={() => beginSignIn(true)}>Personal Outlook.com account</Button>
+      </div>
+    );
+  }
+
   if (error) {
     return (
       <div className="space-y-3">
-        <p className="text-sm text-rose-600 dark:text-rose-400">{error}</p>
+        <p role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+          Microsoft sign-in did not finish. {error}
+        </p>
+        <Button onClick={() => beginSignIn(personal)}>Try sign-in again</Button>
         <p className="text-xs text-zinc-500 dark:text-ink-secondary">
-          You can also run <code>cos auth graph</code> in a terminal.
+          For work or school accounts, you can also run <code>cos auth graph</code> in a terminal.
         </p>
       </div>
     );
@@ -194,9 +228,9 @@ export function GraphStep({
     const who = upn ?? connectedAs;
     return (
       <div className="space-y-5">
-        {banner}
+        {!personal && banner}
         <p className="text-sm">
-          Signed in{who ? ` as ${who}` : ""}. This also enables Teams.
+          Signed in{who ? ` as ${who}` : ""}.
         </p>
         {/* Not a dead end. Re-running onboarding is how you switch account,
             or repair a token that exists but has stopped working -- and
@@ -205,19 +239,7 @@ export function GraphStep({
             stored token is replaced only when a new sign-in completes, so
             abandoning this leaves you signed in as you are now. */}
         <Button
-          onClick={() => {
-            setUpn(null);
-            setFlow(null);
-            setError(null);
-            authApi
-              .graphStart(true)
-              .then(setFlow)
-              .catch((cause: unknown) =>
-                setError(
-                  cause instanceof Error ? cause.message : String(cause),
-                ),
-              );
-          }}
+          onClick={() => consumerClientId ? setChoosingAccount(true) : beginSignIn(false)}
         >
           Sign in with a different account
         </Button>
@@ -227,7 +249,7 @@ export function GraphStep({
 
   return (
     <div className="space-y-5">
-      {banner}
+      {!personal && banner}
       <Steps>
         <Step
           n={1}

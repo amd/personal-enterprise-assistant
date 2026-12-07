@@ -1190,6 +1190,18 @@
             "default": false,
             "title": "Force",
             "type": "boolean"
+          },
+          "personal_client_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Client Id"
           }
         },
         "title": "GraphStartRequest",
@@ -4110,7 +4122,7 @@
     },
     "/auth/graph/start": {
       "post": {
-        "description": "Begin, or re-show, a Microsoft device-code sign-in.\n\nRe-shows rather than re-mints, because ``GraphAuth.start`` overwrites a\nsingle global device-code blob with no flow id: entering this screen,\nleaving, and entering again would cache code B while code A was still on\nscreen, and every poll would then poll B. The symptom is that the code the\nuser carefully typed simply never does anything.\n\n``force`` is what makes onboarding re-runnable. Without it, answering\n``{\"already\": true}`` to an authenticated caller -- which is an acceptance\ncriterion, and stays the default -- leaves a user who wants to switch\naccount or repair a broken token with nowhere to go.\n\n**Forcing cannot cost you the session you already have.** It bypasses\nexactly one thing, the ``is_authenticated()`` short-circuit. ``start()``\nwrites only ``DEVICE_CODE_NAME``, and ``CREDENTIAL_NAME`` is replaced only\nby ``_persist_token`` on a successful poll, so abandoning a forced\nre-connect leaves the previous token exactly where it was. That is\nverify-before-store again, in the one place where the thing being replaced\nis a live session rather than a pasted string.\n\nNote that ``force`` does **not** bypass the re-show guard above: a second\nforced click while a code is still live re-shows that code rather than\nminting a rival for it. A device code is not account-specific, so there is\nnothing to gain from a fresh one and a cross-wired flow to lose.",
+        "description": "Begin, or re-show, a Microsoft device-code sign-in.\n\nRe-shows rather than re-mints, because ``GraphAuth.start`` overwrites a\nsingle global device-code blob with no flow id: entering this screen,\nleaving, and entering again would cache code B while code A was still on\nscreen, and every poll would then poll B. The symptom is that the code the\nuser carefully typed simply never does anything.\n\n``force`` is what makes onboarding re-runnable. Without it, answering\n``{\"already\": true}`` to an authenticated caller -- which is an acceptance\ncriterion, and stays the default -- leaves a user who wants to switch\naccount or repair a broken token with nowhere to go.\n\n**Forcing cannot cost you the session you already have.** It bypasses\nexactly one thing, the ``is_authenticated()`` short-circuit. ``start()``\nwrites only ``DEVICE_CODE_NAME``, and ``CREDENTIAL_NAME`` is replaced only\nby ``_persist_token`` on a successful poll, so abandoning a forced\nre-connect leaves the previous token exactly where it was. That is\nverify-before-store again, in the one place where the thing being replaced\nis a live session rather than a pasted string.\n\nNote that ``force`` does **not** bypass the re-show guard above: a second\nforced click while a code is still live re-shows that code rather than\nminting a rival for it. A device code is not account-specific, so there is\nnothing to gain from a fresh one for the same registration. Switching\naccount types requires a new code issued to the selected registration.",
         "operationId": "graph_start_auth_graph_start_post",
         "requestBody": {
           "content": {

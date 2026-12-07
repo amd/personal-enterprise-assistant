@@ -55,6 +55,7 @@ SCOPES = "Files.ReadWrite.All Sites.ReadWrite.All offline_access"
 
 AUTHORITY = "https://login.microsoftonline.com"
 DEFAULT_TENANT = "organizations"
+PERSONAL_SCOPES = "User.Read Mail.Read Calendars.Read offline_access"
 
 # Keychain entry names, not secrets -- the values behind them are.
 CREDENTIAL_NAME = "graph.token"
@@ -147,9 +148,16 @@ def _decode_claims(access_token: str) -> dict[str, Any]:
 class GraphAuth:
     """Device-code sign-in and token lifecycle, backed by the OS keychain."""
 
-    def __init__(self, store: SecretStore | None = None, *, tenant: str = DEFAULT_TENANT) -> None:
+    def __init__(
+        self,
+        store: SecretStore | None = None,
+        *,
+        tenant: str = DEFAULT_TENANT,
+        personal_client_id: str | None = None,
+    ) -> None:
         self._store = store or SecretStore()
-        self._tenant = tenant
+        self._tenant = "consumers" if personal_client_id else tenant
+        self._personal_client_id = personal_client_id
 
     # -- state ------------------------------------------------------------
 
@@ -170,6 +178,9 @@ class GraphAuth:
             return False
         return bool(token.get("refresh_token")) or token.get("expires_at", 0) > time.time()
 
+    def is_personal_account(self) -> bool:
+        return bool(self._load().get("personal_client_id"))
+
     def identity(self) -> GraphIdentity | None:
         token = self._load()
         if not token:
@@ -178,7 +189,7 @@ class GraphAuth:
         return GraphIdentity(
             upn=claims.get("upn") or claims.get("preferred_username"),
             tenant_id=claims.get("tid"),
-            scopes=tuple(sorted(claims.get("scp", "").split())),
+            scopes=tuple(sorted((claims.get("scp") or token.get("scope", "")).split())),
         )
 
     # -- sign-in ----------------------------------------------------------
@@ -187,7 +198,10 @@ class GraphAuth:
         """Begin a device-code sign-in. The user completes it on their own device."""
         response = httpx.post(
             f"{AUTHORITY}/{self._tenant}/oauth2/v2.0/devicecode",
-            data={"client_id": CLIENT_ID, "scope": SCOPES},
+            data={
+                "client_id": self._personal_client_id or CLIENT_ID,
+                "scope": PERSONAL_SCOPES if self._personal_client_id else SCOPES,
+            },
             verify=ssl_context(),
             timeout=30,
         )
@@ -211,6 +225,7 @@ class GraphAuth:
             {
                 "device_code": code.device_code,
                 "tenant": self._tenant,
+                "personal_client_id": self._personal_client_id,
                 "expires_at": time.time() + code.expires_in,
                 "interval": code.interval,
                 # The user-visible half, so a caller can re-show a live flow
@@ -234,7 +249,9 @@ class GraphAuth:
             return None
         return dict(cached)
 
-    def _poll(self, device_code: str, tenant: str) -> tuple[_Outcome, dict[str, Any], str]:
+    def _poll(
+        self, device_code: str, tenant: str, personal_client_id: str | None
+    ) -> tuple[_Outcome, dict[str, Any], str]:
         """One token-endpoint POST, classified. Touches no stored state.
 
         The seam exists because ``authorization_pending`` used to be a local
@@ -256,7 +273,7 @@ class GraphAuth:
         response = httpx.post(
             f"{AUTHORITY}/{tenant}/oauth2/v2.0/token",
             data={
-                "client_id": CLIENT_ID,
+                "client_id": personal_client_id or CLIENT_ID,
                 "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
                 "device_code": device_code,
             },
@@ -321,11 +338,13 @@ class GraphAuth:
             )
 
         outcome, token, message = self._poll(
-            cached["device_code"], cached.get("tenant", self._tenant)
+            cached["device_code"],
+            cached.get("tenant", self._tenant),
+            cached.get("personal_client_id"),
         )
 
         if outcome is _Outcome.OK:
-            self._persist_token(token)
+            self._persist_token(token, cached.get("personal_client_id"))
             self._store.delete(DEVICE_CODE_NAME)
             identity = self.identity()
             emit("auth.graph.completed", upn=identity.upn if identity else None)
@@ -373,9 +392,11 @@ class GraphAuth:
             # unchanged -- including *not* deleting the cached device code on
             # a fatal error, which `poll_once` does and this deliberately does
             # not. See `poll_once`'s docstring for why the two differ.
-            outcome, token, message = self._poll(device_code, tenant)
+            outcome, token, message = self._poll(
+                device_code, tenant, cached.get("personal_client_id")
+            )
             if outcome is _Outcome.OK:
-                self._persist_token(token)
+                self._persist_token(token, cached.get("personal_client_id"))
                 self._store.delete(DEVICE_CODE_NAME)
                 identity = self.identity()
                 emit("auth.graph.completed", upn=identity.upn if identity else None)
@@ -396,7 +417,7 @@ class GraphAuth:
 
     # -- tokens -----------------------------------------------------------
 
-    def _persist_token(self, body: dict[str, Any]) -> None:
+    def _persist_token(self, body: dict[str, Any], personal_client_id: str | None = None) -> None:
         access = body.get("access_token")
         if not access:
             raise AuthError("graph", "Token response contained no access_token.")
@@ -407,7 +428,10 @@ class GraphAuth:
                     "access_token": access,
                     "refresh_token": body.get("refresh_token", ""),
                     "expires_at": time.time() + int(body.get("expires_in", 3600)),
-                    "tenant": claims.get("tid") or self._tenant,
+                    "tenant": "consumers"
+                    if personal_client_id
+                    else claims.get("tid") or self._tenant,
+                    "personal_client_id": personal_client_id,
                     "scope": body.get("scope", ""),
                 }
             )
@@ -420,14 +444,15 @@ class GraphAuth:
             )
 
         tenant = token.get("tenant") or self._tenant
+        personal_client_id = token.get("personal_client_id")
         try:
             response = httpx.post(
                 f"{AUTHORITY}/{tenant}/oauth2/v2.0/token",
                 data={
-                    "client_id": CLIENT_ID,
+                    "client_id": personal_client_id or CLIENT_ID,
                     "grant_type": "refresh_token",
                     "refresh_token": refresh_token,
-                    "scope": SCOPES,
+                    "scope": PERSONAL_SCOPES if personal_client_id else SCOPES,
                 },
                 verify=ssl_context(),
                 timeout=30,
@@ -444,7 +469,9 @@ class GraphAuth:
 
         # Refresh tokens rotate. Persisting the new one is what keeps a
         # long-lived install from silently expiring.
-        self._persist_token(response.json())
+        body = response.json()
+        body.setdefault("refresh_token", refresh_token)
+        self._persist_token(body, personal_client_id)
         emit("auth.graph.refreshed")
         return str(self._load()["access_token"])
 
@@ -463,6 +490,8 @@ class GraphAuth:
         long-lived install silently expires.
         """
         token = self._load()
+        if token.get("personal_client_id"):
+            raise AuthError("teams", "Teams requires a work or school Microsoft account.")
         refresh_token = token.get("refresh_token")
         if not refresh_token:
             raise AuthError(

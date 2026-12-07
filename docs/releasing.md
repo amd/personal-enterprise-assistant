@@ -6,6 +6,16 @@ release asset is `latest.json` for signed updates. EXE and ZIP publication is
 discontinued; existing release assets are not deleted. `scripts/package.ps1`
 remains a legacy support tool, outside the normal release path.
 
+To offer personal Outlook.com sign-in, set `VITE_MICROSOFT_PERSONAL_CLIENT_ID`
+to the approved application's public client ID before building the generic MSI.
+The registration must allow personal Microsoft accounts and public client
+device-code authentication. Configure delegated Graph permissions `User.Read`,
+`Mail.Read` and `Calendars.Read`. The app also requests `offline_access` to
+refresh the session after restart. No client secret belongs in the desktop
+build. With the variable unset, onboarding uses the existing work or school
+registration. Verify mail, calendar and restart on an installed candidate
+before offering personal sign-in to evaluators.
+
 The project uses the MIT license. The MSI installs it in `setup/LICENSE`.
 AMD copyright and SPDX headers apply to authored code, including tests,
 developer tools, build scripts, and installer sources. Generated files, upstream
