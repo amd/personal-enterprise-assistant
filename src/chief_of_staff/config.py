@@ -6,7 +6,7 @@
 Split deliberately in two:
 
 * **Settings** (here) -- machine/deployment facts: paths, ports, timezone,
-  budgets, the task-tag -> model table. Loaded from env + a TOML file.
+  budgets and task-tag assignments. Loaded from the environment and an optional .env file.
 * **User config** (``storage.settings_repo`` / ``scopes`` table) -- onboarding
   choices: which repos, projects, chats and topics are in scope, and the system
   prompts that guide prioritization. Those live in SQLite because the UI edits
@@ -688,6 +688,24 @@ class Settings(BaseSettings):
         self.log_dir.mkdir(parents=True, exist_ok=True)
 
 
+def load_settings() -> Settings:
+    """Read existing COS_* settings for a fresh startup or model assignment reset."""
+    override = os.environ.get("COS_DEPLOYMENT_FILE")
+    if override is not None:
+        path = Path(override)
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError("COS_DEPLOYMENT_FILE must name an existing absolute file")
+    elif (local := os.environ.get("LOCALAPPDATA")) and (
+        path := Path(local) / "ChiefOfStaff" / "deployment.env"
+    ).is_file():
+        pass
+    elif program_data := os.environ.get("ProgramData"):
+        path = Path(program_data) / "ChiefOfStaff" / "deployment.env"
+    else:
+        return Settings()
+    return Settings(_env_file=path, _env_file_encoding="utf-8")  # type: ignore[call-arg]
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()
+    return load_settings()

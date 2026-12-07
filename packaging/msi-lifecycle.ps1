@@ -105,7 +105,9 @@ if ($Stage -eq 'clear-data') {
         throw "Linked data folder: $target"
     }
     $items = @(Get-ChildItem -LiteralPath $target -Force |
-        Where-Object { $_.Name -notin 'vault','installer-state' })
+            # InstallFiles may just have deployed this package-owned configuration.
+            Where-Object { $_.Name -notin 'vault','installer-state' -and
+                ($_.PSIsContainer -or $_.Name -ne 'deployment.env') })
     if (-not $items.Count) { return }
     $archive = Join-Path $local ("Previous ChiefOfStaff data " + [guid]::NewGuid())
     $null = New-Item -ItemType Directory -Path $archive

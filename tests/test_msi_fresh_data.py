@@ -11,11 +11,13 @@ from pathlib import Path
 
 import pytest
 
+from chief_of_staff.config import load_settings
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows installer lifecycle")
-def test_manual_setup_folder_cleanup(tmp_path):
+def test_manual_setup_folder_cleanup(tmp_path, monkeypatch):
     profile = tmp_path / "ChiefOfStaff"
     vault = profile / "vault"
     vault.mkdir(parents=True)
@@ -64,8 +66,15 @@ def test_manual_setup_folder_cleanup(tmp_path):
         finally:
             holder.communicate(input=b"\n", timeout=15)
     assert data.read_bytes() == b"fixture database"
+    # Mirror InstallFiles -> CosClearData -> CosConfigure on a wrapped MSI.
+    deployment = profile / "deployment.env"
+    deployment.write_text("COS_TIMEZONE=Pacific/Guam\n", encoding="utf-8")
     stage("clear-data")
-    assert list(profile.iterdir()) == [vault]
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv("COS_DEPLOYMENT_FILE", raising=False)
+    monkeypatch.delenv("COS_TIMEZONE", raising=False)
+    assert load_settings().timezone == "Pacific/Guam"
+    assert set(profile.iterdir()) == {vault, deployment}
     assert (vault / "key.dpapi").read_bytes() == b"test key"
     # Shell may create its own Microsoft profile directory during recycling.
     assert not list(tmp_path.glob("Previous ChiefOfStaff data *"))
