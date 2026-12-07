@@ -44,6 +44,7 @@ from langchain_openai import ChatOpenAI
 from ..calendar.gate import CalendarGate
 from ..calendar.proposals import Proposal
 from ..config import Settings, Tag
+from ..errors import AuthError
 from ..events import emit
 from ..models.chat_model import DEFAULT_RULE, check_route, route_of, usage_of
 from ..models.provenance import placement_of
@@ -247,10 +248,16 @@ class Conversation:
         self, now: datetime | None = None, focus: FocusTask | None = None
     ) -> str:
         moment = now or local_now(self._settings.timezone)
+        try:
+            address = self._gate.me
+        except AuthError:
+            # Local chat can read this workspace before Microsoft sign-in.
+            # Calendar actions still resolve their own identity at the gate.
+            address = ""
         return build_system_prompt(
             today=moment.strftime("%A %d %B %Y, %H:%M"),
             timezone=self._settings.timezone,
-            me=self._gate.me,
+            me=address,
             last_sync=self._last_sync(),
             focus=focus,
         )

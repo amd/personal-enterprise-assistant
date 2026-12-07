@@ -380,6 +380,16 @@ def conversation(db, settings):
     )
 
 
+def test_local_chat_prompt_before_microsoft_sign_in(conversation, monkeypatch):
+    from chief_of_staff.errors import AuthError
+
+    def unsigned(_gate):
+        raise AuthError("graph", "Not signed in.")
+
+    monkeypatch.setattr(StubGate, "me", property(unsigned))
+    assert "Their address is unknown." in conversation._system_prompt()
+
+
 def drain(q: Any) -> list[Any]:
     events = []
     while not q.empty():
