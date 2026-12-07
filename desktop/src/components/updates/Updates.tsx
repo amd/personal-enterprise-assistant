@@ -3,7 +3,7 @@
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import { check as checkUpdate } from "@tauri-apps/plugin-updater";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -17,9 +17,20 @@ const CHECK_INTERVAL = 6 * 60 * 60 * 1000;
 const RELEASES = import.meta.env.VITE_MSI_RELEASES_URL || "https://github.com/amd/chief-of-staff/releases";
 
 function ReleasesLink() {
-  return <a className="text-xs underline" href={RELEASES} onClick={(event) => {
+  const [url, setUrl] = useState<string | null | undefined>(() => isTauri() ? undefined : RELEASES);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    invoke<string | null>("update_releases_page")
+      .then((page) => { if (active) setUrl(page); })
+      .catch(() => { if (active) setUrl(null); });
+    return () => { active = false; };
+  }, []);
+  if (url === undefined) return null;
+  if (!url) return <span className="text-xs">Ask your administrator for the signed MSI.</span>;
+  return <a className="text-xs underline" href={url} onClick={(event) => {
     event.preventDefault();
-    void openUrl(RELEASES);
+    void openUrl(url);
   }}>Download the MSI from Releases</a>;
 }
 

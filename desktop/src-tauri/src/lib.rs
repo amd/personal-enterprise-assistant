@@ -25,6 +25,7 @@ mod backend_control;
 mod diagnostics;
 mod documents;
 mod text_scale;
+mod update_route;
 #[cfg(windows)]
 mod voice;
 
@@ -524,8 +525,16 @@ pub fn run() {
             );
         });
     // Only packaged builds carry the signed update feed and its public key.
+    let mut context = tauri::generate_context!();
     if !tauri::is_dev() {
-        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+        #[cfg(windows)]
+        update_route::configure(&mut context);
+        let updater = tauri_plugin_updater::Builder::new().default_version_comparator(
+            |installed, release| {
+                update_route::is_upgrade(&installed, &release.version)
+            },
+        );
+        builder = builder.plugin(updater.build());
     }
     if diagnostics::enabled() {
         builder = builder.plugin(
@@ -546,7 +555,8 @@ pub fn run() {
         backend_control::stop_backend,
         diagnostics::frontend_diagnostic,
         documents::reveal_document,
-        text_scale::apply_text_scale
+        text_scale::apply_text_scale,
+        update_route::update_releases_page
     ]);
 
     #[cfg(windows)]
@@ -570,6 +580,7 @@ pub fn run() {
             diagnostics::frontend_diagnostic,
             documents::reveal_document,
             text_scale::apply_text_scale,
+            update_route::update_releases_page,
             voice::rebind_hotkey
         ])
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -583,7 +594,7 @@ pub fn run() {
         });
 
     builder
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running tauri application");
 }
 
