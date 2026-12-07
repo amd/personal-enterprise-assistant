@@ -94,6 +94,7 @@ from mcp.client.streamable_http import streamablehttp_client
 from ...auth.secrets import SecretStore
 from ...errors import AuthError, ConfigError, JiraToolError, UpstreamError
 from ...net.tls import ssl_context
+from . import cloud
 
 SERVICE = "jira"
 CREDENTIAL_NAME = "jira.mcp_authorization"
@@ -148,7 +149,16 @@ class JiraMCPClient:
         return self._store.get(CREDENTIAL_NAME) or ""
 
     def url(self) -> str:
-        return self._store.get(URL_NAME) or DEFAULT_URL
+        account = self.account()
+        if account == "mcp":
+            return self._store.get(URL_NAME) or DEFAULT_URL
+        return account
+
+    def account(self) -> str:
+        value = self.authorization()
+        if value.startswith(cloud.PREFIX):
+            return value.removeprefix(cloud.PREFIX).partition(" ")[0]
+        return "mcp"
 
     def is_configured(self) -> bool:
         return bool(self.authorization())
@@ -162,19 +172,29 @@ class JiraMCPClient:
                 f"Tool {name!r} is not in the read-only allowlist. "
                 "This application never writes to Jira."
             )
-        if not self.is_configured():
+        value = self.authorization()
+        if not value:
             raise AuthError(
                 SERVICE,
                 "No Jira MCP credential stored.",
                 remedy="cos auth jira",
             )
-        return _run_sync(self._call(name, arguments or {}))
+        if value.startswith(cloud.PREFIX):
+            if name != "jira_search":
+                raise ConfigError("Customer Jira Cloud supports issue search only.")
+            site, _, header = value.removeprefix(cloud.PREFIX).partition(" ")
+            args = arguments or {}
+            return cloud.search(site, header, args)
+        endpoint = self._store.get(URL_NAME) or DEFAULT_URL
+        return _run_sync(self._call(name, arguments or {}, endpoint, value))
 
-    async def _call(self, name: str, arguments: dict[str, Any]) -> Any:
-        headers = {"Authorization": self.authorization()}
+    async def _call(
+        self, name: str, arguments: dict[str, Any], endpoint: str, authorization: str
+    ) -> Any:
+        headers = {"Authorization": authorization}
         try:
             async with streamablehttp_client(
-                self.url(),
+                endpoint,
                 headers=headers,
                 timeout=TIMEOUT_S,
                 httpx_client_factory=_client_factory,

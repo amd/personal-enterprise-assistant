@@ -20,7 +20,7 @@ import { PasteStep } from "./PasteStep";
  * re-mint tokens forever against a site that was never going to have their
  * work in it. Asking is what stops that, and it is one click.
  */
-type Instance = "cloud" | "onprem";
+type Instance = "cloud" | "onprem" | "customer";
 
 /** Kept here rather than in `mcp_client.py`'s Python: the backend owns which
  * URL means what, and this is the one the *wizard* sends. The backend's
@@ -39,6 +39,7 @@ const ONPREM_TOKEN_GUIDE =
   "https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html";
 
 const CHOICES: { id: Instance; label: string; detail: string }[] = [
+  { id: "customer", label: "Your Jira Cloud site", detail: "Direct connection" },
   {
     id: "cloud",
     label: "Atlassian Cloud",
@@ -52,8 +53,10 @@ const CHOICES: { id: Instance; label: string; detail: string }[] = [
 ];
 
 export function JiraStep({ onConnected }: { onConnected: () => void }) {
-  const [instance, setInstance] = useState<Instance>("cloud");
+  const [instance, setInstance] = useState<Instance>("customer");
   const onprem = instance === "onprem";
+  const customer = instance === "customer";
+  const url = onprem ? ONPREM_URL : "";
 
   return (
     <div className="space-y-4">
@@ -99,6 +102,10 @@ export function JiraStep({ onConnected }: { onConnected: () => void }) {
           onprem
             ? [{ name: "token", label: "Personal access token", placeholder: "NTU1…" }]
             : [
+                ...(customer ? [{
+                    name: "site", label: "Jira Cloud site URL",
+                    placeholder: "https://example.atlassian.net", secret: false,
+                  }] : []),
                 {
                   name: "email",
                   label: "Atlassian account email",
@@ -136,10 +143,7 @@ export function JiraStep({ onConnected }: { onConnected: () => void }) {
           )
         }
         moreInfoUrl={onprem ? ONPREM_TOKEN_GUIDE : CLOUD_TOKEN_GUIDE}
-        // The URL rides along as a value rather than a field, so it is sent
-        // without being rendered as something to fill in. Empty for Cloud,
-        // which is what selects the backend's default endpoint.
-        save={(values) => authApi.jira({ ...values, url: onprem ? ONPREM_URL : "" })}
+        save={(values) => authApi.jira({ ...values, url })}
         onConnected={onConnected}
       />
     </div>

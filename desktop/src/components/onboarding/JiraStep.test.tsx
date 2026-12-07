@@ -37,9 +37,9 @@ beforeEach(() => {
 });
 
 describe("choosing which Jira", () => {
-  it("offers Cloud first, because it is the default endpoint", () => {
+  it("offers your own Jira Cloud site first", () => {
     render(<JiraStep onConnected={vi.fn()} />);
-    expect(screen.getByRole("button", { name: /Atlassian Cloud/i }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /Your Jira Cloud site/i }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: /Xilinx Jira/i }).getAttribute("aria-pressed")).toBe("false");
   });
 
@@ -56,8 +56,9 @@ describe("choosing which Jira", () => {
 });
 
 describe("what it sends", () => {
-  it("sends email + token and no url for Cloud", async () => {
+  it("sends email and token to the configured Cloud endpoint", async () => {
     render(<JiraStep onConnected={vi.fn()} />);
+    choose("Atlassian Cloud");
     type(/Atlassian account email/i, "me@example.com");
     type(/API token/i, "ATATT-secret");
     fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
@@ -74,6 +75,18 @@ describe("what it sends", () => {
 
     await waitFor(() => expect(jira).toHaveBeenCalled());
     expect(jira).toHaveBeenCalledWith({ token: "NTU1-secret", url: ONPREM });
+  });
+
+  it("sends the customer site and account for a direct connection", async () => {
+    render(<JiraStep onConnected={vi.fn()} />);
+    choose("Your Jira Cloud site");
+    type(/Jira Cloud site URL/i, "https://example.atlassian.net");
+    type(/Atlassian account email/i, "me@example.com");
+    type(/API token/i, "example-token");
+    fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));
+    await waitFor(() => expect(jira).toHaveBeenCalledWith({
+      email: "me@example.com", token: "example-token", site: "https://example.atlassian.net", url: "",
+    }));
   });
 
   it("never assembles a header itself", async () => {
@@ -96,6 +109,7 @@ describe("switching instance after a connection", () => {
     // Otherwise a "Saved" panel from the *other* server stays on screen
     // claiming this one is done.
     render(<JiraStep onConnected={vi.fn()} />);
+    choose("Atlassian Cloud");
     type(/Atlassian account email/i, "me@example.com");
     type(/API token/i, "ATATT-secret");
     fireEvent.click(screen.getByRole("button", { name: /^Connect$/i }));

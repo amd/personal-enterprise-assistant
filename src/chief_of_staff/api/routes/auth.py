@@ -655,7 +655,7 @@ def connect_jira(body: JiraCredential, request: Request) -> dict[str, Any]:
     server. ``store_jira`` owns which combinations are meaningful; the handler
     just forwards all three and maps the verdict, as the GitHub route does.
     """
-    result = store_jira(body.value, body.url, email=body.email, token=body.token)
+    result = store_jira(body.value, body.url, email=body.email, token=body.token, site=body.site)
     saved = _saved(result, url=result.account)
     _cache(request).invalidate()
     return saved

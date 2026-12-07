@@ -126,6 +126,7 @@ export const authApi = {
         email: values.email ?? "",
         token: values.token ?? "",
         url: values.url ?? "",
+        site: values.site ?? "",
       }),
     }),
 

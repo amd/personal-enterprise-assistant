@@ -174,6 +174,7 @@ class JiraCredential(BaseModel):
     email: str = ""
     token: str = ""
     url: str = ""
+    site: str = ""
 
 
 class GatewayCredential(BaseModel):

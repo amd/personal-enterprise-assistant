@@ -126,7 +126,7 @@ class JiraConnector:
             return AuthStatus(
                 source=SOURCE,
                 state=AuthState.NOT_CONFIGURED,
-                detail="No Jira MCP credential.",
+                detail="No Jira credential.",
                 remedy="cos auth jira",
             )
         try:
@@ -167,7 +167,9 @@ class JiraConnector:
         detail = ""
         if not isinstance(payload, dict):
             detail = f"Unexpected payload: {type(payload).__name__}"
-        return AuthStatus(source=SOURCE, state=AuthState.OK, account="mcp", detail=detail)
+        return AuthStatus(
+            source=SOURCE, state=AuthState.OK, account=self._client.account(), detail=detail
+        )
 
     def fetch(self, ctx: FetchContext) -> FetchResult:
         jql = build_jql(ctx.window.start, ctx.of_kind("project"))

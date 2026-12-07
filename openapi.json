@@ -1275,6 +1275,11 @@
             "title": "Email",
             "type": "string"
           },
+          "site": {
+            "default": "",
+            "title": "Site",
+            "type": "string"
+          },
           "token": {
             "default": "",
             "title": "Token",

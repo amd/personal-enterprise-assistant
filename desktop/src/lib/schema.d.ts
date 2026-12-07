@@ -2084,6 +2084,11 @@ export interface components {
              */
             email: string;
             /**
+             * Site
+             * @default
+             */
+            site: string;
+            /**
              * Token
              * @default
              */

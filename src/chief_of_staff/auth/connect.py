@@ -328,6 +328,7 @@ def store_jira(
     *,
     email: str = "",
     token: str = "",
+    site: str = "",
 ) -> VerifyResult:
     """Check a Jira credential, then store it only if the server accepts it.
 
@@ -347,11 +348,13 @@ def store_jira(
     it is unambiguous: a Cloud credential is meaningless without the account
     it belongs to, and an on-prem PAT has no email in it at all.
 
-    Whichever shape arrives, what is stored, fingerprinted and reported is the
-    *header value* -- the thing that actually goes on the wire.
+    Fingerprint the header value. For a direct Cloud connection, bind the
+    customer site to the header in the same vault entry.
     """
     from ..connectors.jira import PROBE_JQL
-    from ..integrations.jira.mcp_client import CREDENTIAL_NAME, URL_NAME, JiraMCPClient
+    from ..errors import ConfigError
+    from ..integrations.jira import cloud
+    from ..integrations.jira.mcp_client import CREDENTIAL_NAME, DEFAULT_URL, URL_NAME, JiraMCPClient
 
     credential = "jira"
 
@@ -393,6 +396,18 @@ def store_jira(
         )
 
     length, digest = _fingerprint(value)
+    if value.startswith(cloud.PREFIX):
+        return _rejected(credential, value, "Use the customer site, email and token fields.")
+    if site:
+        if url or not (email and token):
+            return _rejected(
+                credential, value, "Customer Jira Cloud requires a site, email and API token."
+            )
+        try:
+            site = cloud.cloud_site(site)
+        except ConfigError as exc:
+            return _rejected(credential, value, str(exc))
+        value = f"{cloud.PREFIX}{site} {value}"
     keep = store or SecretStore()
     probe = JiraMCPClient(
         store=_FixedStore({CREDENTIAL_NAME: value, **({URL_NAME: url} if url else {})})  # type: ignore[arg-type]
@@ -401,8 +416,8 @@ def store_jira(
     def settle(verdict: Verdict, account: str = "", detail: str = "") -> VerifyResult:
         if verdict is not Verdict.REJECTED:
             keep.set(CREDENTIAL_NAME, value)
-            if url:
-                keep.set(URL_NAME, url)
+            if url or (email and token and not site):
+                keep.set(URL_NAME, url or DEFAULT_URL)
         return VerifyResult(
             credential=credential,
             verdict=verdict,
@@ -442,6 +457,11 @@ def store_jira(
         # identity it failed to resolve, which is the message class most likely
         # to name that identity -- and under HTTP Basic the email is half the
         # credential.
+        if site:
+            return _rejected(
+                credential, value, "This account cannot read Jira projects on the selected site.",
+                remedy="Ask the site administrator for Jira access and Browse Projects permission.",
+            )
         return _rejected(
             credential,
             value,
@@ -458,6 +478,10 @@ def store_jira(
         # a malformed header, and h11's message *is* the header value -- the
         # printable-ASCII gate above should make that unreachable, and this is
         # the second lock on the same door.
+        if site:
+            return _rejected(
+                credential, value, "Could not verify the Jira Cloud site. Check its URL and retry."
+            )
         return settle(
             Verdict.UNVERIFIED,
             detail=f"Stored, but the check call could not be made ({type(exc).__name__}).",
