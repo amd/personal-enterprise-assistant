@@ -20,7 +20,9 @@ describe("AboutSection", () => {
   it("names the app and the version it is running", () => {
     render(<AboutSection />);
 
-    expect(screen.getByText(`Chief of Staff ${pkg.version}`)).toBeTruthy();
+    const version = screen.getByText(pkg.version);
+    expect(version.parentElement?.textContent).toBe(`Chief of Staff ${pkg.version}`);
+    expect(version.classList.contains("text-sm")).toBe(true);
   });
 
   // Not a literal in the component: the release bumps five files, and a
@@ -79,12 +81,12 @@ describe("SettingsView", () => {
 
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe("Appearance");
-    expect(screen.queryByText(`Chief of Staff ${pkg.version}`)).toBeNull();
+    expect(screen.queryByText(pkg.version)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "About" }));
 
     expect(screen.getByRole("button", { name: "About" }).getAttribute("aria-current")).toBe("page");
-    expect(screen.getByText(`Chief of Staff ${pkg.version}`)).toBeTruthy();
+    expect(screen.getByText(pkg.version)).toBeTruthy();
   });
 
   it("lists its sections alphabetically", () => {
