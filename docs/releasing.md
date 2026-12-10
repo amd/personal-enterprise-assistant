@@ -148,56 +148,22 @@ is included. Generated payloads and binaries are gitignored.
 
 ## Generic upstream releases with GitHub Actions
 
-Open **Actions Ã¢â€ â€™ Generic Windows release Ã¢â€ â€™ Run workflow** and select **main**.
-The version is the MSI version, for example `0.3.0`.
+Use **Actions → Generic Windows release → Run workflow** on `main`. The version
+input must match the plain version in source, for example `0.3.1`.
 
-1. Choose **build-draft** for a new version. The Windows runner downloads the
-   pinned Lemonade archive, verifies its checksum, builds the MSI, and runs the
-   MSI inspection tests. Actions stages the installer, detached signature, SHA256SUMS.txt, and signed-update manifest
-   latest.json in a draft tied to the build commit. Configure the existing
-   publisher key as the Actions secret `TAURI_SIGNING_PRIVATE_KEY` and its
-   password as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if required. The organization
-   must allow GitHub-hosted Windows and Ubuntu runners and the referenced actions.
-2. Choose **verify-draft** for an existing draft, including the first manually
-   staged 0.3.0. It checks the target commit and version, exact asset list,
-   checksums, and the updater signature. The job summary records the MSI digest.
-   Supply the digest of the independently tested installer to compare it.
-3. After installation testing, choose **publish-prerelease** and supply that
-   tested digest. Actions repeats verification and publishes the same bytes as
-   a tagged GitHub prerelease. The Enterprise wrapper can pin that tag and digest.
-   This operation leaves stable update discovery on its existing release.
+1. **build-draft** builds the Windows MSI with the configured updater signing
+   key, inspects the installer and stages it on the Releases page with its
+   signature, SHA256SUMS.txt and latest.json. The verification job downloads
+   the assets and checks the signature, checksums and manifest.
+2. Install the draft MSI on the test machine and record its SHA-256.
+   **verify-draft** can repeat verification with that digest.
+3. **publish-release** requires the tested digest, repeats verification, and
+   publishes those assets as the latest release. The generic app checks
+   `releases/latest/download/latest.json`. Test access to the manifest and MSI
+   without GitHub credentials before relying on automatic updates.
 
-If a run fails after staging, inspect its draft before retrying. Use verify-draft
-to recheck a complete upload. A version already published requires a new version
-for another build. The commands below describe the separate stable-feed path;
-stable promotion requires the installed-upgrade rehearsal.
-
-### Beta pilot and graduation
-
-Manually dispatch **build-draft** for `0.3.1-beta.1`. Install the verified first
-MSI manually on the pilot machine. For the next build, increment the beta
-number and repeat. A generic beta MSI reads
-`releases/download/beta-channel/latest.json`. A stable MSI reads
-`releases/latest/download/latest.json`. Both files are named `latest.json`;
-their release URLs separate the channels. Enterprise deployment settings
-belong to the wrapper and are supplied separately.
-
-After verifying and publishing the versioned prerelease, manually run
-**Actions → Update pilot feed** on main with the version and tested SHA-256.
-It verifies the published MSI, signature and manifest, updates only the
-`beta-channel` prerelease, and downloads the feed again to check its bytes.
-If an upload fails, inspect the pilot feed and rerun with the same inputs.
-The desktop updater fetches without GitHub
-credentials: prove that both URLs are readable from the intended pilot
-environment before treating an in-app update as verified.
-
-For graduation, build and rehearse the plain `0.3.1` MSI from source and verify
-its signature and manifest. After upgrade sign-off, publish the plain version
-as stable and run **Update pilot feed** with its version and tested SHA-256. A pilot can then
-upgrade to the plain version and its next check uses the stable URL. Record a
-beta-to-beta update, a stable client ignoring the beta, and the switch to the
-stable URL after graduation. The workflow's publish-prerelease operation does
-not promote stable.
+If a run fails after staging, inspect the draft before retrying. The workflow
+does not replace releases. The first release is `v0.3.1`.
 
 ## Release and update discovery
 
@@ -239,7 +205,7 @@ in About. Installation is explicitly requested by the user and updates the whole
 app, including the backend. These are full installer downloads, not delta updates.
 The notification offers **Install and restart** and **Not now**. **Not now** hides
 the notice until the next successful six-hour check or app restart; it never starts
-a download. **Settings Ã¢â€ â€™ About** keeps the install action available while the
+a download. **Settings ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ About** keeps the install action available while the
 notice is deferred, so users can install whenever they are ready.
 
 ## Verification before distribution

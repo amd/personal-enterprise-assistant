@@ -103,9 +103,6 @@ def build(
     repository = repository.strip().rstrip("/").removesuffix(".git")
     if not re.fullmatch(r"https://[\w.-]+(?::\d+)?/[\w.-]+/[\w.-]+", repository):
         raise ValueError("Supply a credential-free HTTPS distribution repository.")
-    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
-    pilot = "-" in version
-    feed = "download/beta-channel" if pilot else "latest/download"
     releases = repository + "/releases"
     public_key = PUBLIC_KEY.read_text(encoding="utf-8").strip()
     private_key = os.environ.get("TAURI_SIGNING_PRIVATE_KEY") or SecretStore().get(KEY_NAME)
@@ -176,7 +173,6 @@ def build(
             "resources": {"payload/backend/": "backend/", "payload/setup/": "setup/"},
             "windows": {
                 "wix": {
-                    **({"version": version.split("-", 1)[0]} if pilot else {}),
                     "template": str(msi_template),
                     "upgradeCode": "993475e1-2f10-5b5a-b5ee-01a616c66bc3",
                 },
@@ -185,7 +181,7 @@ def build(
         "plugins": {
             "updater": {
                 "pubkey": public_key,
-                "endpoints": [f"{releases}/{feed}/latest.json"],
+                "endpoints": [releases + "/latest/download/latest.json"],
                 "windows": {"installMode": "passive"},
             }
         },
@@ -208,6 +204,7 @@ def build(
         cwd=DESKTOP,
         env=environment,
     )
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     msis = list((TAURI / "target/release/bundle/msi").glob(f"*_{version}_x64_*.msi"))
     if len(msis) != 1:
         raise RuntimeError("Expected one version-matched MSI")
