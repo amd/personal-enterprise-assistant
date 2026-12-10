@@ -176,7 +176,7 @@ class TestToggle:
         graph.auth.is_authenticated.return_value = True
         connector = SharedConnector(client=graph)
         monkeypatch.setattr("chief_of_staff.storage.db.get_connection", lambda _: db)
-        monkeypatch.setattr(registry, "build_all", lambda: [connector])
+        monkeypatch.setattr(registry, "_REGISTRY", {"shared": lambda: connector})
         add(client, "files", "folder", "C:/Documents")
         assert registry.build_configured() == []
         graph.auth.is_authenticated.assert_not_called()

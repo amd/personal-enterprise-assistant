@@ -274,8 +274,10 @@ class TestCollectNarrates:
             ),
         )
         monkeypatch.setattr(
-            mod, "build_configured",
-            lambda: [Fake("outlook_mail"), Fake("jira", "UpstreamError: jira 401 Unauthorized")],
+            mod, "for_collection",
+            lambda _db, _target: [
+                Fake("outlook_mail"), Fake("jira", "UpstreamError: jira 401 Unauthorized"),
+            ],
         )
         monkeypatch.setattr(mod, "resolve_identity", lambda *a, **k: identity)
         monkeypatch.setattr(mod, "GraphClient", lambda: None)
