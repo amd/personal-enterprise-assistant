@@ -146,6 +146,32 @@ so opt-in diagnostics start before CLI imports.
 No secret is written into the generated Tauri configuration; only the public key
 is included. Generated payloads and binaries are gitignored.
 
+## Generic upstream releases with GitHub Actions
+
+Open **Actions → Generic Windows release → Run workflow** and select **main**.
+The version is the MSI version, for example `0.3.0`.
+
+1. Choose **build-draft** for a new version. The Windows runner downloads the
+   pinned Lemonade archive, verifies its checksum, builds the MSI, and runs the
+   MSI inspection tests. Actions stages the installer, detached signature, and
+   SHA256SUMS.txt in a draft tied to the build commit. Configure the existing
+   publisher key as the Actions secret `TAURI_SIGNING_PRIVATE_KEY` and its
+   password as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if required. The organization
+   must allow GitHub-hosted Windows and Ubuntu runners and the referenced actions.
+2. Choose **verify-draft** for an existing draft, including the first manually
+   staged 0.3.0. It checks the target commit and version, exact asset list,
+   checksums, and the updater signature. The job summary records the MSI digest.
+   Supply the digest of the independently tested installer to compare it.
+3. After installation testing, choose **publish-prerelease** and supply that
+   tested digest. Actions repeats verification and publishes the same bytes as
+   a tagged GitHub prerelease. The Enterprise wrapper can pin that tag and digest.
+   This operation leaves stable update discovery on its existing release.
+
+If a run fails after staging, inspect its draft before retrying. Use verify-draft
+to recheck a complete upload. A version already published requires a new version
+for another build. The commands below describe the separate stable-feed path;
+stable promotion requires the installed-upgrade rehearsal.
+
 ## Release and update discovery
 
 Build and publish from the same HTTPS `origin`. The installer reads

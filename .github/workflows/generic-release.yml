@@ -1,0 +1,155 @@
+name: Generic Windows release
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Release operation
+        required: true
+        type: choice
+        options: [verify-draft, build-draft, publish-prerelease]
+      version:
+        description: MSI version without the v prefix
+        required: true
+        type: string
+      sha256:
+        description: Tested MSI SHA-256 (required for publication)
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: generic-release-${{ inputs.version }}
+  cancel-in-progress: false
+env:
+  VERSION: ${{ inputs.version }}
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'build-draft'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Check version and install build dependencies
+        run: |
+          python -c "import os,tomllib; assert tomllib.load(open('pyproject.toml','rb'))['project']['version'] == os.environ['VERSION']"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pip install uv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          uv sync --frozen --extra dev --extra build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup component add rust-docs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --prefix desktop
+      - name: Fetch pinned Lemonade bundle
+        run: |
+          $zip = 'lemonade-embeddable-2026.43.3-windows-x64.zip'
+          Invoke-WebRequest "https://github.com/lemonade-sdk/lemonade/releases/download/v2026.43.3/$zip" -OutFile "$env:RUNNER_TEMP/$zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP/$zip").Hash -ne '665c697182f775e0a4a22b40d012e145591b67adec910bc38db59859982fc5a7') { throw 'Lemonade checksum mismatch' }
+      - name: Build and sign MSI
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Configure the existing updater signing identity in Actions secrets.' }
+          .venv/Scripts/python scripts/build_installer.py --repository "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --lemonade-archive "$env:RUNNER_TEMP/lemonade-embeddable-2026.43.3-windows-x64.zip"
+      - name: Inspect built MSI
+        run: |
+          $env:COS_MSI_TEST_PACKAGE = (Get-Item dist/*.msi).FullName
+          .venv/Scripts/python -m pytest -q tests/test_msi_artifact.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: signed-msi
+          path: dist/*.msi*
+          if-no-files-found: error
+
+  stage:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: signed-msi
+          path: dist
+      - name: Stage new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd dist
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          file="Chief-of-Staff_${VERSION}_x64_en-US.msi"
+          for ext in '' .sig; do mv "Chief of Staff_${VERSION}_x64_en-US.msi$ext" "$file$ext"; done
+          sha256sum "$file" "$file.sig" > SHA256SUMS.txt
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "Chief of Staff $VERSION" --notes "Generic Windows x64 MSI built from $GITHUB_SHA." "$file" "$file.sig" SHA256SUMS.txt
+
+  verify:
+    if: always() && github.ref == 'refs/heads/main' && (needs.stage.result == 'success' || (needs.stage.result == 'skipped' && inputs.operation != 'build-draft'))
+    needs: stage
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # Private draft visibility requires push access.
+    outputs:
+      release_id: ${{ steps.check.outputs.release_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify signed draft against the registered updater key
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.sha256 }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y minisign
+          tag="v$VERSION"
+          file="Chief-of-Staff_${VERSION}_x64_en-US.msi"
+          gh release view "$tag" --json isDraft,targetCommitish,databaseId,assets > "$RUNNER_TEMP/release.json"
+          jq -e '.isDraft' "$RUNNER_TEMP/release.json"
+          commit=$(jq -r .targetCommitish "$RUNNER_TEMP/release.json")
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
+          git show "${commit}:pyproject.toml" | python -c 'import os,sys,tomllib; assert tomllib.loads(sys.stdin.read())["project"]["version"] == os.environ["VERSION"]'
+          jq -e --arg f "$file" '([.assets[].name]|sort) == ([$f,($f+".sig"),"SHA256SUMS.txt"]|sort)' "$RUNNER_TEMP/release.json"
+          mkdir "$RUNNER_TEMP/assets"
+          gh release download "$tag" --dir "$RUNNER_TEMP/assets"
+          base64 -d packaging/updater.pub > "$RUNNER_TEMP/updater.pub"
+          cd "$RUNNER_TEMP/assets"
+          base64 -d "$file.sig" > updater.minisig
+          minisign -Vm "$file" -p "$RUNNER_TEMP/updater.pub" -x updater.minisig
+          sha256sum "$file" "$file.sig" | diff - <(tr -d '\r' < SHA256SUMS.txt)
+          digest=$(sha256sum "$file" | cut -d' ' -f1)
+          if [[ -n "$EXPECTED" || "$OPERATION" == publish-prerelease ]]; then [[ "$digest" == "$EXPECTED" ]]; fi
+          echo "Verified $file at $commit: $digest" >> "$GITHUB_STEP_SUMMARY"
+          echo "release_id=$(jq -r .databaseId "$RUNNER_TEMP/release.json")" >> "$GITHUB_OUTPUT"
+
+  publish:
+    if: always() && needs.verify.result == 'success' && inputs.operation == 'publish-prerelease'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Publish verified generic MSI as a prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.verify.outputs.release_id }}
+          EXPECTED: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
+          gh api "$api" | jq -e --arg digest "sha256:$EXPECTED" --arg tag "v$VERSION" '.draft and .tag_name == $tag and ([.assets[] | select(.name|endswith(".msi")) | .digest] == [$digest])'
+          gh api -X PATCH "$api" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url
