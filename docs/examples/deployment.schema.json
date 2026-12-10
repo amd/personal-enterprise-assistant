@@ -1,0 +1,307 @@
+{
+  "$defs": {
+    "ConnectionSpec": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "gateway"
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "properties": {
+                  "endpoint": {
+                    "format": "uri",
+                    "pattern": "^https://",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "endpoint"
+                ]
+              }
+            ],
+            "properties": {
+              "authMethod": {
+                "enum": [
+                  "api-key",
+                  "bearer-key"
+                ]
+              },
+              "tenantId": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "jira"
+              }
+            }
+          },
+          "then": {
+            "else": {
+              "properties": {
+                "endpoint": {
+                  "format": "uri",
+                  "pattern": "^https://",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "endpoint"
+              ]
+            },
+            "if": {
+              "properties": {
+                "authMethod": {
+                  "const": "cloud-api-token"
+                }
+              }
+            },
+            "properties": {
+              "authMethod": {
+                "enum": [
+                  "cloud-api-token",
+                  "mcp-basic",
+                  "mcp-pat"
+                ]
+              },
+              "tenantId": {
+                "type": "null"
+              }
+            },
+            "then": {
+              "properties": {
+                "endpoint": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "microsoft"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "authMethod": {
+                "enum": [
+                  "device-code"
+                ]
+              },
+              "endpoint": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "gmail"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "authMethod": {
+                "enum": [
+                  "app-password"
+                ]
+              },
+              "endpoint": {
+                "type": "null"
+              },
+              "tenantId": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "github"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "authMethod": {
+                "enum": [
+                  "pat"
+                ]
+              },
+              "endpoint": {
+                "type": "null"
+              },
+              "tenantId": {
+                "type": "null"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "hackernews"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "authMethod": {
+                "enum": [
+                  "none"
+                ]
+              },
+              "endpoint": {
+                "type": "null"
+              },
+              "tenantId": {
+                "type": "null"
+              }
+            }
+          }
+        }
+      ],
+      "properties": {
+        "id": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Id",
+          "type": "string"
+        },
+        "type": {
+          "enum": [
+            "gateway",
+            "jira",
+            "microsoft",
+            "gmail",
+            "github",
+            "hackernews"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "label": {
+          "maxLength": 128,
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "authMethod": {
+          "enum": [
+            "api-key",
+            "bearer-key",
+            "cloud-api-token",
+            "mcp-basic",
+            "mcp-pat",
+            "device-code",
+            "app-password",
+            "pat",
+            "none"
+          ],
+          "title": "Authmethod",
+          "type": "string"
+        },
+        "endpoint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Endpoint"
+        },
+        "keyRequestUrl": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Keyrequesturl"
+        },
+        "instructionsMarkdown": {
+          "anyOf": [
+            {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Instructionsmarkdown"
+        },
+        "tenantId": {
+          "anyOf": [
+            {
+              "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tenantid"
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "label",
+        "authMethod"
+      ],
+      "title": "ConnectionSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "const": 1,
+      "title": "Schemaversion",
+      "type": "integer"
+    },
+    "connections": {
+      "items": {
+        "$ref": "#/$defs/ConnectionSpec"
+      },
+      "maxItems": 128,
+      "title": "Connections",
+      "type": "array"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "connections"
+  ],
+  "title": "DeploymentProfile",
+  "type": "object"
+}

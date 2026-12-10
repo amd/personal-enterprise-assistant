@@ -1,0 +1,123 @@
+{
+  "version": "0.2.0",
+  // Every individual configuration is hidden: F5 falls back to the first *configuration*
+  // when the dropdown has no remembered pick, which started Lemonade alone. With them
+  // hidden the compounds are the only selectable entries.
+  "configurations": [
+    {
+      "name": "Lemonade",
+      "type": "node-terminal",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "presentation": { "hidden": true },
+      // The embedded bundle staged in the main checkout, on our port, keyed with the secret the backend sends.
+      // LEMONADE_API_KEY is Lemonade's own auth and is the ONLY variable set here.
+      //
+      // **No LEMONADE_<PROVIDER>_API_KEY, deliberately -- do not re-add it.** That is the cloud gateway's key,
+      // and exporting it out of our own vault is what made onboarding unusable: a backend process carrying it
+      // is read by `api/routes/auth.py: _provider_row` as "an operator provisioned a house key", so the
+      // gateway screen reported a variable the user never set and `GatewayStep.tsx: EnvState` offered no way
+      // to replace it. (That leak was start.ps1's -- which starts the backend in the same session -- but the
+      // same key reaching lemond by the same route is the same mistake with a longer fuse.) The "Backend"
+      // configuration below runs `cos lemonade provider` instead, which POSTs every stored provider key to
+      // this instance: the vault stays the single source of truth and no key is exported to any process.
+      //
+      // Reaching the on-prem appliance needs one more thing that CANNOT be done from here. Measured
+      // 2026-10-13: the provider registers, a key lands, and discovery still reports zero models, because
+      // lemond cannot verify the private CA that serves it. The same request fails
+      // CERTIFICATE_VERIFY_FAILED against certifi's roots and returns 200 against the Windows store, and
+      // importing the CA into Cert:\CurrentUser\Root -- which fixes it for this application's own
+      // `net.tls.ssl_context` -- does nothing for the sidecar. Exporting SSL_CERT_FILE / REQUESTS_CA_BUNDLE
+      // here was tried and is inert: lemond.exe is a frozen Python binary (143 `certifi` hits, no
+      // `SSL_CERT_FILE` string, no cacert.pem anywhere on disk) that passes certifi's bundle explicitly, which
+      // overrides the variable, and that bundle lives inside the exe where nothing can append to it. Lemonade
+      // PR 3716 is the fix (docs/developer/models_and_providers.md); until it is staged, on-prem stays unreachable.
+      //
+      // The interpreter is the workspace venv by path, never ${command:python.interpreterPath}: that command
+      // returns the Python extension's *remembered selection*, which survives switching workspaces and is not
+      // what "Chief of Staff: ensure Python environment" just built. It silently pointed F5 at another
+      // worktree's venv, and the symptom is a traceback whose every frame names a branch you are not on.
+      // python.defaultInterpreterPath in settings.json cannot fix this -- a default only applies when nothing
+      // is selected.
+      "command": "$python = '${workspaceFolder}\\.venv\\Scripts\\python.exe'; $bundle = Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) 'resources\\lemonade'; $env:LEMONADE_API_KEY = & $python -c \"from chief_of_staff.auth.secrets import SecretStore; print(SecretStore().ensure_random('lemonade.api_key'))\"; Set-Location $bundle; ./lemond.exe $bundle --port 13306"
+    },
+    {
+      "name": "Backend",
+      "type": "node-terminal",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "presentation": { "hidden": true },
+      // Ports come from the files scripts/instance.py rewrites; COS_DEV_VITE_PORT is what admits the UI past CORS.
+      // Lemonade runs in its own terminal: never spawn one, and attach only to it, never the OS install on 13305.
+      // No input-variable prompt here on purpose -- a quick-pick modal mid-compound aborts the launch when dismissed.
+      // Keep in sync with "Backend (verbose)" below, which differs only by the trailing --verbose.
+      //
+      // Interpreter by path, not ${command:python.interpreterPath} -- see the note in "Lemonade" above.
+      //
+      // `cos db migrate` runs on EVERY launch, and `cos setup` only on a first-ever one. `cos serve` does not
+      // migrate (only `cos setup` does), so a wiped %LOCALAPPDATA%\ChiefOfStaff got an empty cos.db, the
+      // scheduler's startup catch-up hit `no such table: briefings`, and uvicorn exited -- after the banner had
+      // already printed, so the terminal reported success for a process that was already dead. Migrating here is
+      // free when warm: it prints "Schema is up to date." and touches nothing. `cos setup` is gated on the
+      // database having been absent because its value is the one-time readiness table naming what a launcher
+      // cannot do -- Graph sign-in, the gateway key -- and it deliberately exits 1 whenever anything is
+      // outstanding, which on a fresh machine is always. Hence separate statements, never `&&` or -and: its exit
+      // code must not gate `cos serve`, and the code VS Code sees must stay serve's.
+      //
+      // Paths come from the app rather than being hardcoded, so COS_DATA_DIR still decides. Read after the
+      // COS_* variables are set, because get_settings() reads them.
+      //
+      // `cos lemonade provider` is what replaced exporting LEMONADE_<PROVIDER>_API_KEY into lemond (see
+      // "Lemonade" above for why that had to go): it POSTs every stored provider key to the instance running
+      // on 13306. It belongs here rather than there because the Lemonade terminal is occupied by lemond
+      // itself, and the backend will not do it -- COS_LEMONADE__ENABLED=false gates `start_in_background`,
+      // and the re-assert loop lives inside it (`api/app.py`, `sidecar.py`). It must also run EVERY launch,
+      // not just a fresh one: a key POSTed to /api/v1/cloud/auth lives in lemond's process memory and is
+      // cleared when it exits. The /live poll ahead of it is because this terminal and the Lemonade one start
+      // together; /live rather than /api/v1/health, which may require auth (`models/lemonade.py`). Warn, never
+      // fail: a stack with no cloud key still serves every local tag.
+      //
+      // The trailing tail exists because `cos serve` prints its banner before uvicorn binds and attaches a
+      // stderr handler only under --verbose, so a lifespan failure reaches the log file and nowhere else.
+      // It replays the lines THIS run appended -- the log is shared, so a fixed `-Tail 40` shows another
+      // instance's traceback and reads as yours. An elapsed-time guard was tried here and removed: a startup
+      // that hangs for 30s before dying is exactly the case worth seeing, and the guard suppressed it.
+      "command": "$python = '${workspaceFolder}\\.venv\\Scripts\\python.exe'; $cos = Join-Path (Split-Path $python) 'cos.exe'; $api = [regex]::Match((Get-Content desktop/src/lib/api.ts -Raw), '127\\.0\\.0\\.1:(\\d+)').Groups[1].Value; $env:COS_DEV_VITE_PORT = [regex]::Match((Get-Content desktop/vite.config.ts -Raw), 'server:\\s*\\{\\s*port:\\s*(\\d+)').Groups[1].Value; $env:COS_LEMONADE__ENABLED = 'false'; $env:COS_LEMONADE__ATTACH_PORTS = '[13306]'; $db, $log = & $python -c \"from chief_of_staff.config import get_settings; from chief_of_staff.logs import log_path; s = get_settings(); print(s.db_path); print(log_path(s.log_dir))\"; if (-not $db -or -not $log) { throw 'Could not read the data paths from the app. The virtualenv is incomplete -- run scripts/ensure_dev_environment.ps1.' }; $fresh = -not (Test-Path $db); & $cos db migrate; if ($fresh) { & $cos setup }; for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest -Uri 'http://127.0.0.1:13306/live' -UseBasicParsing -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep -Milliseconds 500 } }; & $cos lemonade provider; if ($LASTEXITCODE -ne 0) { Write-Warning \"A cloud provider above has no usable key; tags assigned to it will fail. 'cos auth gateway' stores one.\" }; $n0 = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }; & $cos serve --port $api; $code = $LASTEXITCODE; if ($code -ne 0 -and (Test-Path $log)) { $lines = @(Get-Content $log); if ($lines.Count -gt $n0) { Write-Host \"--- cos.log, this run (exit $code) ---\" -ForegroundColor Yellow; $lines[$n0..($lines.Count - 1)] | Select-Object -Last 60 } else { Write-Host \"cos serve exited $code and wrote nothing to the log.\" -ForegroundColor Yellow } }"
+    },
+    {
+      "name": "Backend (verbose)",
+      "type": "node-terminal",
+      "request": "launch",
+      "cwd": "${workspaceFolder}",
+      "presentation": { "hidden": true },
+      // Identical to "Backend" apart from --verbose (DEBUG logging). Change both together; the reasoning for
+      // every part of this line lives on "Backend" above.
+      "command": "$python = '${workspaceFolder}\\.venv\\Scripts\\python.exe'; $cos = Join-Path (Split-Path $python) 'cos.exe'; $api = [regex]::Match((Get-Content desktop/src/lib/api.ts -Raw), '127\\.0\\.0\\.1:(\\d+)').Groups[1].Value; $env:COS_DEV_VITE_PORT = [regex]::Match((Get-Content desktop/vite.config.ts -Raw), 'server:\\s*\\{\\s*port:\\s*(\\d+)').Groups[1].Value; $env:COS_LEMONADE__ENABLED = 'false'; $env:COS_LEMONADE__ATTACH_PORTS = '[13306]'; $db, $log = & $python -c \"from chief_of_staff.config import get_settings; from chief_of_staff.logs import log_path; s = get_settings(); print(s.db_path); print(log_path(s.log_dir))\"; if (-not $db -or -not $log) { throw 'Could not read the data paths from the app. The virtualenv is incomplete -- run scripts/ensure_dev_environment.ps1.' }; $fresh = -not (Test-Path $db); & $cos db migrate; if ($fresh) { & $cos setup }; for ($i = 0; $i -lt 60; $i++) { try { Invoke-WebRequest -Uri 'http://127.0.0.1:13306/live' -UseBasicParsing -TimeoutSec 2 | Out-Null; break } catch { Start-Sleep -Milliseconds 500 } }; & $cos lemonade provider; if ($LASTEXITCODE -ne 0) { Write-Warning \"A cloud provider above has no usable key; tags assigned to it will fail. 'cos auth gateway' stores one.\" }; $n0 = if (Test-Path $log) { @(Get-Content $log).Count } else { 0 }; & $cos serve --port $api --verbose; $code = $LASTEXITCODE; if ($code -ne 0 -and (Test-Path $log)) { $lines = @(Get-Content $log); if ($lines.Count -gt $n0) { Write-Host \"--- cos.log, this run (exit $code) ---\" -ForegroundColor Yellow; $lines[$n0..($lines.Count - 1)] | Select-Object -Last 60 } else { Write-Host \"cos serve exited $code and wrote nothing to the log.\" -ForegroundColor Yellow } }"
+    },
+    {
+      "name": "Desktop",
+      "type": "node-terminal",
+      "request": "launch",
+      "cwd": "${workspaceFolder}/desktop",
+      "presentation": { "hidden": true },
+      "command": "if (-not (Test-Path node_modules)) { npm install }; npm run tauri dev",
+      // cargo-launched desktop.exe can outlive the terminal.
+      "postDebugTask": "Chief of Staff: stop"
+    }
+  ],
+  // "Chief of Staff" is listed first so it is what F5 picks by default.
+  "compounds": [
+    {
+      "name": "Chief of Staff",
+      "configurations": ["Lemonade", "Backend", "Desktop"],
+      "preLaunchTask": "Chief of Staff: ensure Python environment",
+      "stopAll": true
+    },
+    {
+      "name": "Chief of Staff (verbose)",
+      "configurations": ["Lemonade", "Backend (verbose)", "Desktop"],
+      "preLaunchTask": "Chief of Staff: ensure Python environment",
+      "stopAll": true
+    }
+  ]
+}

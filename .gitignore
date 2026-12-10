@@ -1,0 +1,59 @@
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Local state. cos.db holds mail/Jira/Teams content and LangGraph checkpoints --
+# never commit it.
+*.db
+*.db-wal
+*.db-shm
+.cos/
+
+# Secrets live in Windows Credential Manager, never on disk. These patterns are
+# belt-and-braces in case someone writes one out while debugging.
+.env
+*.token.json
+config.local.*
+
+# Packaging artifacts
+resources/lemonade/
+/node_modules/
+desktop/node_modules/
+desktop/src-tauri/target/
+
+.ruff_cache/
+.mypy_cache/
+.pytest_cache/
+.playwright*/
+
+# Agent worktrees: transient checkouts of this same repo, never content.
+# Everything under .claude/ is transient EXCEPT skills/ and agents/, which are
+# repo content: they describe how to work on this project and belong to everyone
+# who clones it. Git cannot re-include a path whose parent directory is excluded,
+# so this excludes the *contents* of .claude/ rather than the directory itself.
+.claude/*
+!.claude/skills/
+!.claude/agents/
+
+# Scratch for start.ps1/stop.ps1: detached-process logs and the Lemonade pid.
+.run/
+
+# Runtime logs from `scripts/instance.py` / instance-keeper. Local state,
+# not product -- see .claude/skills/running-isolated-instances.
+.dev-win/
+
+# Frozen backend and installer resources are generated, never source.
+desktop/src-tauri/payload/
+.superpowers/
+*-install.log
+baseline-packaging.log
+*.key
+*.key.pub
+docs/superpowers/
+
+/docs/verification/
+/docs/specs/
+/docs/releases/

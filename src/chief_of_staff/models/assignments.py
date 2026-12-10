@@ -1,0 +1,639 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+"""Changing which model serves a task type, so that the next call goes there.
+
+The PRD fixes each task type's model. It does not fix it at build time --
+which model is right depends on what this machine has installed and which
+gateways it can reach -- so there has to be a way to change one. This module
+is that way, and it is the only one: everything else either reads the
+assignment table or dispatches against it.
+
+"Changed the assignment" used to be four separate facts, three of which could
+fail silently while a policy sat between config and Lemonade. Direct dispatch
+(``models/router.py``) removed one of those facts outright -- there is no
+installed policy to tell, so there is nothing that can disagree with config --
+which is most of why this module is now much shorter than it used to be. Two
+real facts remain:
+
+1. **The running process has to be told, without restarting.** ``get_settings``
+   is ``lru_cache``d, and the obvious remedy -- ``cache_clear()`` -- is the
+   wrong one. ``Scheduler`` captured a ``Settings`` at startup and holds it for
+   the life of the service; ``ModelRouter`` captures ``settings.models`` into
+   ``self._settings``. Clearing the cache hands *new* callers a fresh object
+   and leaves those two holding the old one forever, which turns one stale
+   reader into several. So the change is applied **in place** to the object
+   already in the cache, and every holder of it sees it because they all hold
+   the same object.
+
+2. **It has to survive a restart.** Assignments were Python defaults, so a
+   choice made in the UI would evaporate the next time the service started.
+   It is stored in the ``settings`` table and applied at startup by
+   ``hydrate``.
+
+A third fact is a precondition rather than a step: **the model has to be able
+to serve the tag.** Two filters, both of which would otherwise produce a
+wrong-model-no-error outcome: a model with no ``chat`` label has no chat
+surface at all (#25), and an Anthropic-wire cloud model cannot be reached from
+``chat/completions`` at all (#4) -- a direct call to one dispatches straight
+into an error, not a silent substitution, but refusing it here means the user
+finds out when choosing a model rather than on the next real call.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from ..config import ModelSettings, ModelSpec, Provider, Settings, Tag, WireFormat, load_settings
+from ..errors import AssignmentRejected, UpstreamError
+from ..events import emit
+from ..storage.settings_repo import SettingsRepo
+from .catalogue import CatalogueEntry, available_models, target_for
+
+# Newer gateway deployments reject `max_tokens` with HTTP 426 and require
+# `max_completion_tokens` (#8). Which one a deployment wants is not in the
+# catalogue, so a cloud assignment takes the newer name: the models that
+# require it 426 on the old one, and the older ones accept either.
+#
+# Note what this constant relies on and `reasoning_effort` cannot: the models
+# that need the newer name **426 loudly** on the old one, and every other
+# model accepts either, so guessing the newer name is free. A wrong guess
+# about `reasoning_effort` is not free -- it degrades silently, disabling
+# reasoning on a deployment that supports it with nothing raised. Same shape
+# of problem, opposite failure asymmetry, which is why one is a module
+# constant and the other is measured per deployment below.
+CLOUD_BUDGET_PARAM = "max_completion_tokens"
+
+# What a *tool-bearing* request might need, cheapest first; the first one that
+# produces a 2xx wins. Ordered rather than branched so the next deployment
+# quirk is an appended row, not a new branch with its own persistence and
+# fixture questions -- and so #8 itself could eventually fold in here (a 426
+# is just another non-2xx whose remediation is `budget_param`), which is why
+# each row is a *spec adjustment* rather than a bare `tool_params` dict.
+TOOL_REMEDIATIONS: tuple[dict[str, Any], ...] = (
+    {"tool_params": {}},
+    {"tool_params": {"reasoning_effort": "none"}},
+)
+
+# Tags whose real calls carry tools. Only `chat` binds any -- the token
+# `tools` does not occur in `router.py` at all -- and that is load-bearing,
+# not incidental: `router.complete` splats `tool_params` unconditionally, so a
+# probe generalised across tags would write `reasoning_effort: "none"` onto
+# `rank` and `summarize` and silently disable the reasoning they want (#17).
+TOOL_BEARING_TAGS = frozenset({Tag.CHAT})
+
+# Not the catalogue's 30 s by accident and not the router's 300 s: this is a
+# real cloud completion on the critical path of one `PUT`, up to
+# `len(TOOL_REMEDIATIONS)` times, and nothing upstream bounds it -- the route
+# handler has no timeout and the frontend's `assignModel` passes none either.
+PROBE_TIMEOUT_S = 30.0
+
+# Enough for a refusal or an acceptance; nothing reads the content.
+PROBE_MAX_TOKENS = 32
+
+# One function, no arguments, no description worth reading. Deliberately NOT
+# the chat turn's real tool list: that is `build_read_tools(...) +
+# build_calendar_tools(gate, ...)`, and the second half is the `propose_*`
+# surface -- a security boundary. Shipping those schemas to a gateway to ask a
+# capability question would widen it for no benefit, and driving the agent
+# loop to ask would run a gate-bound tool loop from inside a request handler
+# with no human in it.
+PROBE_TOOL: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "probe",
+        "description": "Never called. Present only so the request carries tools.",
+        "parameters": {"type": "object", "properties": {}},
+    },
+}
+
+
+def choices(base_url: str, *, api_key: str | None = None) -> dict[str, CatalogueEntry]:
+    """Every assignable model, by the registry name a call would dispatch to."""
+    return {entry.name: entry for entry in available_models(base_url, api_key=api_key)}
+
+
+def spec_for(
+    settings: ModelSettings, tag: Tag, entry: CatalogueEntry
+) -> ModelSpec:
+    """The ``ModelSpec`` that points ``tag`` at ``entry``.
+
+    Three fields are carried over from the tag's current spec rather than
+    derived, and each is a decision:
+
+    * ``max_tokens`` is a property of the *task*, not of the model. The local
+      budgets are sized so that a reasoning model spending the budget on
+      thinking still returns something (#7); resetting them on a model change
+      would reintroduce empty content with ``finish_reason: "stop"``.
+    * ``budget_param`` cannot be carried, because it is a property of the
+      deployment and the deployment is what changed. Cloud takes the newer
+      name; local takes ``max_tokens``.
+    * ``tool_params`` is kept only when the model itself is unchanged -- a
+      provider swap for the same model. Nothing in the catalogue reports what
+      a deployment needs, so carrying one model's workaround to another would
+      apply a fact about one deployment to a different one, and inventing it
+      would be a guess.
+
+    The ``tool_params`` value this produces is a **seed, not an answer**, and
+    for a tool-bearing cloud tag ``reassign`` replaces it outright with what
+    the deployment itself said (``probe_tool_support``). That is the whole of
+    issue #69: this function dropping the dict was the symptom, but a value
+    that only source can set and no surface can reach was the defect, and
+    carrying it further would have moved the guess rather than removed it.
+    The seed still matters for every case the probe does not cover -- a local
+    model, a tag that sends no tools, and a fresh install that has never
+    reassigned anything at all.
+    """
+    previous = settings.assignments[tag]
+    carried = previous.tool_params if previous.model == entry.model else {}
+
+    if not entry.provider_name:
+        return ModelSpec(
+            provider=Provider.LEMONADE,
+            model=entry.model,
+            max_tokens=previous.max_tokens,
+            tool_params=dict(carried),
+        )
+    return ModelSpec(
+        provider=Provider.CLOUD,
+        model=entry.model,
+        max_tokens=previous.max_tokens,
+        budget_param=CLOUD_BUDGET_PARAM,
+        tool_params=dict(carried),
+        # Both recorded explicitly rather than left to the global defaults.
+        # The provider is what turns "glm-5.2" into "instinct-coder.glm-5.2",
+        # and the wire format is what `is_dispatchable` keys off -- leaving
+        # either implicit would make this assignment's meaning depend on a
+        # global setting that a later change could move out from under it.
+        provider_name=entry.provider_name,
+        wire_format=entry.wire_format or WireFormat.OPENAI,
+    )
+
+
+def _messages(node: Any, depth: int = 0) -> list[str]:
+    """Every ``message`` under an error envelope, outermost first."""
+    if depth > 6 or not isinstance(node, dict):
+        return []
+    found: list[str] = []
+    message = node.get("message")
+    if isinstance(message, str) and message:
+        found.append(message)
+    for key in ("error", "details", "response"):
+        found.extend(_messages(node.get(key), depth + 1))
+    return found
+
+
+def _deployment_answered(payload: Any) -> bool:
+    """Whether a non-2xx is the *deployment's* answer rather than a mishap.
+
+    Lemonade wraps an upstream error and keeps the gateway's own response
+    under ``error.details``; a failure of the sidecar itself carries no such
+    envelope. That is the only structural difference between "this deployment
+    refuses this request" and "nobody managed to ask it", and the distinction
+    decides between a 422 and a 502 (see ``probe_tool_support``).
+
+    Deliberately a *shape* test, never a text one. If Lemonade ever changes
+    the envelope, every refusal degrades to "could not ask" -- the assignment
+    is still refused and nothing is stored, which is the safe direction to
+    fail in.
+    """
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if not isinstance(error, dict):
+        return False
+    details = error.get("details")
+    return isinstance(details, dict) and (
+        isinstance(details.get("response"), dict) or "status_code" in details
+    )
+
+
+def _quote(response: httpx.Response) -> str:
+    """The gateway's own sentence about a refusal, for a human to read.
+
+    Quoted, never parsed. The decision is made on the status code (see
+    ``probe_tool_support``); this exists so the refusal a user sees says what
+    the deployment said instead of a paraphrase that drops the detail -- an
+    expiring deployment and an unsupported call shape are both non-2xx and
+    have opposite remedies.
+
+    The **deepest** message is the useful one, and the outermost is useless.
+    Same shape as #22: Lemonade wraps the upstream error, so the top level
+    reads only ``"cloud (amdoai) request failed"`` while the sentence that
+    says what to do sits at ``error.details.response.response.error.message``.
+    Reporting the top level would turn every distinct refusal into the same
+    four words.
+    """
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    found = _messages(payload if isinstance(payload, dict) else {})
+    message = found[-1] if found else response.text[:200]
+    return f"HTTP {response.status_code}: {message}".strip()
+
+
+def probe_tool_support(
+    base_url: str,
+    spec: ModelSpec,
+    target: str,
+    *,
+    api_key: str | None = None,
+    timeout: float = PROBE_TIMEOUT_S,
+) -> dict[str, Any]:
+    """Ask ``target`` what a tool-bearing call to it needs. Spec adjustments.
+
+    Whether a deployment accepts function tools is not in the catalogue and is
+    not derivable from the model's name -- same shape as #26, where a
+    provider's wire format is knowable only from the running server. Three
+    answers occur live, all three measured on 2026-10-06:
+
+    * nothing needed (``gpt-5.4``, ``gpt-5-nano``);
+    * ``reasoning_effort: "none"`` needed (``gpt-6-sol``, ``gpt-6-luna``);
+    * **no value works at all**, which happens for two unrelated reasons and
+      must be refused for both. ``gpt-6-astra`` and ``gpt-6.1-sol`` **400**,
+      stating the catch-22 in two contradictory messages -- omitting the param
+      asks you to set it to ``'none'``, and setting it to ``'none'`` answers
+      that ``'none'`` is unsupported. Every ``amdoai.Claude-*`` row **500**s
+      instead: *"Generator of Request Content is not supported for specific
+      deployment. Version: 2023-06-01."* Both are accepted-and-broken today --
+      they carry a ``chat`` label, their provider is OpenAI-wire, and so they
+      pass every catalogue filter there is.
+
+    That third class is why this is a probe and not a constant: a mechanism
+    with two outcomes has nowhere to put it, so it accepts it and leaves chat
+    broken with no surface able to repair it.
+
+    **Keyed on status, never on message text.** The wording above is not a
+    contract; ``error.param`` is not either. A remediation is accepted because
+    the call succeeded with it.
+
+    **"Could not ask" is not "the model refused," and the status code alone
+    does not separate them.** A 4xx is a definite answer about the request, so
+    it is a refusal (bar ``429``, which is a throttle and says nothing about
+    the model). A 5xx is ambiguous: the Claude rows above answer 500 *about
+    themselves*, while a sick sidecar also answers 5xx and means nothing of
+    the kind. ``_deployment_answered`` separates them on the envelope's shape
+    -- Lemonade keeps the gateway's own response under ``error.details`` only
+    when a gateway actually replied. Anything that did not answer raises
+    ``UpstreamError``, the same line ``reassign`` already draws for an
+    unreadable catalogue and for the same reason: sending the user off to pick
+    a different model cannot help when the problem is that nobody answered.
+    """
+    url = f"{base_url.rstrip('/')}/api/v1/chat/completions"
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    refusals: list[str] = []
+
+    for adjustment in TOOL_REMEDIATIONS:
+        candidate = spec.model_copy(update=adjustment)
+        body: dict[str, Any] = {
+            "model": target,
+            # Synthetic by construction: no system prompt, no retrieved
+            # context, nothing of the user's. A real chat body is the mail and
+            # Jira text the agent assembled.
+            "messages": [{"role": "user", "content": "ping"}],
+            "tools": [PROBE_TOOL],
+            **candidate.tool_params,
+        }
+        # The candidate's own budget parameter, not a hardcoded name: send the
+        # wrong one and a #8-class 426 is indistinguishable from a tool-shape
+        # refusal, so the table would remediate the wrong quirk.
+        body[candidate.budget_param] = PROBE_MAX_TOKENS
+
+        try:
+            response = httpx.post(url, json=body, headers=headers, timeout=timeout)
+        except httpx.HTTPError as exc:
+            raise UpstreamError(
+                "lemonade",
+                0,
+                f"could not ask {target!r} whether it accepts tools, so nothing "
+                f"was changed ({exc})",
+            ) from exc
+        if response.status_code < 400:
+            # Whatever was returned is dispatched by nobody: the reply's
+            # content and any tool_call in it are discarded unread.
+            return dict(adjustment)
+
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+        throttled = response.status_code == 429
+        # A 4xx is a definite answer about the request. A 5xx is only a
+        # refusal when the gateway answered about this deployment -- which is
+        # exactly the Claude case, and is why this cannot key on 400 alone.
+        answered = response.status_code < 500 or _deployment_answered(payload)
+        if throttled or not answered:
+            raise UpstreamError(
+                "lemonade",
+                response.status_code,
+                f"could not ask {target!r} whether it accepts tools, so nothing "
+                f"was changed ({_quote(response)})",
+            )
+        refusals.append(_quote(response))
+
+    raise AssignmentRejected(
+        f"{target!r} cannot serve a tag that sends tools. The deployment "
+        f"refused every request shape this application can produce, and said: "
+        + " / ".join(refusals)
+    )
+
+
+def _reject_unassignable(
+    name: str, entry: CatalogueEntry | None, catalogue: dict[str, CatalogueEntry]
+) -> CatalogueEntry:
+    """Refuse a model this Lemonade cannot serve, saying which kind of wrong.
+
+    The generic sentence lists three reasons, and for a whole *provider* that
+    discovered nothing, all three are false: the model is installed on the
+    gateway, it carries ``chat``, and its wire format is fine. The one real
+    cause -- nobody gave that provider a key, so it registered and discovered
+    zero models -- was the one thing it did not say, and the user went looking
+    at the model name. Measured: with ``amdonprem`` keyless, every on-prem
+    assignment was refused with a message blaming ``GLM-5.3-Flash``.
+
+    Distinguished from the catalogue already in hand, so this costs no extra
+    round trip: a prefix that contributes no row at all is a provider
+    problem, while a missing model under a provider that *did* contribute
+    rows is genuinely about the model.
+    """
+    if entry is not None:
+        return entry
+
+    provider, _, _ = name.partition(".")
+    known = {row.provider_name for row in catalogue.values() if row.provider_name}
+    if provider and provider not in known and "." in name:
+        raise AssignmentRejected(
+            f"{name!r} cannot be assigned: Lemonade discovered no models at all "
+            f"from the provider {provider!r}, so its key is probably not "
+            f"registered. Run `cos lemonade provider`, or add the key in the "
+            f"gateway step of onboarding."
+        )
+
+    raise AssignmentRejected(
+        f"{name!r} is not a model this Lemonade can serve a chat tag with. "
+        f"It is either not installed, carries no 'chat' label -- an "
+        f"embedding model has no chat surface -- or belongs to a provider "
+        f"whose wire format cannot be reached from chat/completions."
+    )
+
+
+def set_host(
+    settings: ModelSettings, conn: sqlite3.Connection, tag: Tag, host: str
+) -> ModelSpec:
+    """Point ``tag``'s calls at a different Lemonade, without changing its model.
+
+    Unlike ``reassign``, no catalogue probe: the whole point of a host
+    override is routing to a Lemonade whose catalogue this machine cannot
+    see, so there is nothing local to validate against. ``host=""`` clears
+    it -- same function, since both are just a spec update through the same
+    apply-in-place-and-persist pair ``reassign`` already uses.
+    """
+    spec = pinned(settings, settings.assignments[tag].model_copy(update={"host": host}))
+    apply_spec(settings, tag, spec)
+    SettingsRepo(conn).set_assignment_override(tag.value, spec.model_dump(mode="json"))
+    emit("models.host_set", tag=tag.value, host=host or "(local)")
+    return spec
+
+
+def set_embedding_host(settings: ModelSettings, conn: sqlite3.Connection, host: str) -> None:
+    """The same override as ``set_host``, for ``embed()`` -- see `ModelSettings.embedding_host`."""
+    settings.embedding_host = host
+    SettingsRepo(conn).set_embedding_host_override(host)
+    emit("models.embedding_host_set", host=host or "(local)")
+
+
+def pinned(settings: ModelSettings, spec: ModelSpec) -> ModelSpec:
+    """``spec`` with its cloud provider and wire format written down.
+
+    A build default may leave both empty and lean on the global
+    ``cloud_provider_name``/``cloud_wire_format``; that is fine while it *is*
+    the build default. Once persisted as an override it is not: ``hydrate``
+    refuses a stored cloud spec with no provider (issue #71), because such a
+    spec would dispatch to whatever the global says on the day it is read. So
+    anything that stores a spec it did not build from the catalogue resolves
+    the global now, while it still means what the user was looking at.
+    """
+    if spec.provider is not Provider.CLOUD:
+        return spec
+    return spec.model_copy(
+        update={
+            "provider_name": spec.provider_name or settings.cloud_provider_name,
+            "wire_format": spec.wire_format or settings.cloud_wire_format,
+        }
+    )
+
+
+def build_default(tag: Tag) -> ModelSpec:
+    """The spec this build -- config file and environment included -- gives ``tag``.
+
+    A fresh ``Settings`` rather than ``get_settings()``: the cached one has
+    been hydrated, so its assignment *is* the override being cleared.
+    """
+    return load_settings().models.assignments[tag]
+
+
+def reset(
+    settings: ModelSettings,
+    conn: sqlite3.Connection,
+    tag: Tag,
+    default: ModelSpec | None = None,
+) -> ModelSpec:
+    """Hand ``tag`` back to the build's default, in place and on disk.
+
+    The recovery path for a stored assignment that no longer works -- the one
+    thing issue #71 found no surface could do. No catalogue check, unlike
+    ``reassign``: the default is the model the build ships with, and a
+    Lemonade that is down must not be what stops someone undoing a bad choice.
+    The stored row is deleted rather than overwritten with the default, so a
+    later release that moves this tag's default reaches this install.
+    """
+    spec = default if default is not None else build_default(tag)
+    previous = apply_spec(settings, tag, spec)
+    try:
+        SettingsRepo(conn).clear_assignment_override(tag.value)
+    except Exception:
+        apply_spec(settings, tag, previous)
+        raise
+    emit("models.reset", tag=tag.value, previous=previous.model, model=spec.model)
+    return spec
+
+
+def apply_spec(settings: ModelSettings, tag: Tag, spec: ModelSpec) -> ModelSpec:
+    """Point ``tag`` at ``spec`` on the settings object already in use.
+
+    Mutation in place is the point, not an implementation detail. See this
+    module's docstring: the scheduler and every live ``ModelRouter`` hold this
+    exact object, and replacing it -- or clearing ``get_settings``' cache --
+    would update nobody who is already running.
+    """
+    previous = settings.assignments[tag]
+    settings.assignments[tag] = spec
+    return previous
+
+
+def reassign(
+    conn: sqlite3.Connection,
+    settings: ModelSettings,
+    base_url: str,
+    tag: Tag,
+    name: str,
+    *,
+    api_key: str | None = None,
+) -> ModelSpec:
+    """Move ``tag`` onto the model registered as ``name``, for real.
+
+    Returns the new spec. Raises rather than half-succeeding: on any failure
+    after the config change, the previous spec is restored, so the process is
+    left where it started instead of pointed at a model that was never
+    confirmed assignable.
+
+    No install step and nothing to read back -- direct dispatch means config
+    *is* the dispatch target, so once the catalogue check below passes there
+    is nothing left that could disagree with it.
+
+    This used to add that it therefore no longer needed a long timeout. That
+    is no longer true for ``chat``, and the sentence is corrected rather than
+    deleted because the reasoning still holds everywhere else. A tool-bearing
+    tag is additionally *asked* whether its new deployment accepts tools
+    (``probe_tool_support``), which is a real cloud completion -- up to
+    ``len(TOOL_REMEDIATIONS)`` of them -- on the critical path of one request.
+    That probe carries its own explicit, short timeout rather than inheriting
+    the catalogue's; a reassignment of any other tag is as cheap as before.
+    """
+    catalogue = choices(base_url, api_key=api_key)
+    if not catalogue:
+        # Empty is "could not ask", not "there are none" -- Lemonade always
+        # holds at least a handful of models. Saying the model is unassignable
+        # here would send the user off to pick a different one, which cannot
+        # help.
+        raise UpstreamError(
+            "lemonade", 0, "could not read the model catalogue, so nothing was changed"
+        )
+    entry = _reject_unassignable(name, catalogue.get(name), catalogue)
+    spec = spec_for(settings, tag, entry)
+    if tag is Tag.DICTATE:
+        from .dictation import cleanup_parameters
+
+        cleanup_parameters(
+            spec.model, local=spec.provider is Provider.LEMONADE, recipe=entry.recipe
+        )
+    if tag in TOOL_BEARING_TAGS and entry.placement == "cloud":
+        # Strictly after the catalogue check, so an unvalidated client-supplied
+        # name never reaches the gateway, and strictly *before* `apply_spec`,
+        # so a model the deployment refuses is never applied in place to the
+        # object `Scheduler` and every live `ModelRouter` are holding.
+        #
+        # Local is excluded deliberately, and not for cost: `max_loaded_models`
+        # is 1 per type slot (#23), so probing local chat model B evicts loaded
+        # local chat model A -- and the rollback below restores `assignments`
+        # only. Config restored, eviction not, and the next briefing stage pays
+        # an unasked-for cold load. A local chat model also loads at llama.cpp's
+        # 4096 default unless `cos lemonade context-setup` ran (#29), so it can
+        # refuse for *context* reasons a tool-shape classifier would misread.
+        spec = spec.model_copy(
+            update=probe_tool_support(base_url, spec, entry.name, api_key=api_key)
+        )
+    previous = apply_spec(settings, tag, spec)
+
+    try:
+        SettingsRepo(conn).set_assignment_override(tag.value, spec.model_dump(mode="json"))
+    except Exception:
+        apply_spec(settings, tag, previous)
+        raise
+
+    emit(
+        "models.reassigned",
+        tag=tag.value,
+        route_to=target_for(settings, tag),
+        previous=previous.model,
+    )
+    return spec
+
+
+# -- startup ---------------------------------------------------------------
+
+
+def hydrate(settings: Settings, conn: sqlite3.Connection) -> list[Tag]:
+    """Apply the stored overrides to ``settings``, in place.
+
+    Returns the tags that moved, which is worth emitting: a briefing that runs
+    on a model the build did not choose should say so once at startup rather
+    than be discovered from a route trace.
+
+    A stored spec is applied as written and not re-validated against Lemonade.
+    It was validated when it was set, the sidecar may not be up yet at this
+    point, and refusing to start over a model that is temporarily unreachable
+    would be worse than starting with it -- ``cos doctor``'s ``model
+    assignments`` row is what re-checks live.
+
+    The one thing that *is* refused is a cloud spec with no ``provider_name``
+    (issue #71): it does not name a model, only a model *within whatever the
+    global default provider is*, so applying it would let an environment
+    variable re-point a stored choice. It falls back like an unreadable row,
+    and ``reset`` (``cos models reset``, ``DELETE /models/{tag}``) removes it.
+    """
+    repo = SettingsRepo(conn)
+    moved: list[Tag] = []
+    for name, dump in repo.assignment_overrides().items():
+        try:
+            tag = Tag(name)
+            spec = ModelSpec.model_validate(dump)
+        except ValueError:
+            # A tag or a spec shape this build no longer understands. Dropping
+            # it returns that tag to the build's default, which is a model
+            # that certainly exists.
+            emit("models.override_unreadable", tag=name)
+            continue
+        if spec.provider is Provider.CLOUD and not spec.provider_name:
+            default = settings.models.assignments.get(tag)
+            if spec.host and default is not None and default.model == spec.model:
+                # What `set_host` wrote before it pinned: the build default
+                # plus a host. Carrying the host onto today's default keeps
+                # the user's one actual choice without trusting the rest.
+                spec = default.model_copy(update={"host": spec.host})
+            else:
+                # Issue #71. An empty provider is filled from
+                # `cloud_provider_name` on every read, so this row names no
+                # fixed model: an older build's write, or
+                # `COS_MODELS__CLOUD_PROVIDER_NAME`, would decide where every
+                # call goes. Same fallback as above.
+                emit("models.override_unreadable", tag=name, reason="no provider_name")
+                continue
+        if settings.models.assignments.get(tag) != spec:
+            apply_spec(settings.models, tag, spec)
+            moved.append(tag)
+    if moved:
+        emit("models.overrides_applied", tags=",".join(t.value for t in moved))
+
+    # Not a `Tag`, so it rides outside the loop above -- same reason it has
+    # its own key in `settings_repo.py` rather than living in a `ModelSpec`.
+    stored_embedding_host = repo.embedding_host_override()
+    if settings.models.embedding_host != stored_embedding_host:
+        settings.models.embedding_host = stored_embedding_host
+        emit("models.embedding_host_applied", host=stored_embedding_host or "(local)")
+    return moved
+
+
+def hydrate_from_disk(settings: Settings) -> list[Tag]:
+    """``hydrate`` against this install's database, if there is one.
+
+    Every entry point needs this -- the service, so the UI's choice survives a
+    restart, and the CLI. That makes "the database may not exist yet" the
+    normal case rather than an error: a first run, a test process, or anything
+    pointed at a fresh data directory has no overrides, which is not a failure.
+    """
+    path = Path(settings.db_path)
+    if not path.exists():
+        return []
+    from ..storage.db import get_connection
+
+    try:
+        return hydrate(settings, get_connection(path))
+    except sqlite3.Error as exc:
+        # An unmigrated or locked database costs the overrides, not the
+        # process. The build's defaults are a working configuration.
+        emit("models.overrides_unavailable", error=str(exc)[:200])
+        return []

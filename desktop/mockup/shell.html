@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<!-- Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+     SPDX-License-Identifier: MIT -->
+
+<!--
+  Static preview only. Not the production stack: this uses the Tailwind CDN
+  script and the Phosphor web-font CDN for speed, where the real desktop/
+  build will self-host Geist and install @phosphor-icons/react as a
+  dependency, per the design skill's rules against CDN fonts/Google Fonts in
+  production. Content below is real, pulled from the running cos.db, not
+  placeholder text.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Chief of Staff — shell mockup</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<script>
+  tailwind.config = {
+    darkMode: 'class',
+    theme: {
+      extend: {
+        colors: { accent: '#2E6BFF' },
+        fontFamily: {
+          sans: ['"Segoe UI Variable"', '"Segoe UI"', 'system-ui', '-apple-system', 'sans-serif'],
+          mono: ['"Cascadia Code"', '"SFMono-Regular"', 'ui-monospace', 'monospace'],
+        },
+      },
+    },
+  };
+</script>
+<script src="https://unpkg.com/@phosphor-icons/web"></script>
+<style>
+  html { color-scheme: dark; }
+  html:not(.dark) { color-scheme: light; }
+  * { transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, transform 150ms ease; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: rgb(113 113 122 / 0.4); border-radius: 999px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  .active\:push:active { transform: scale(0.98); }
+</style>
+</head>
+<body class="dark bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-50 font-sans antialiased">
+
+  <!-- dev-only banner, not part of the app chrome -->
+  <div class="bg-amber-500/10 text-amber-700 dark:text-amber-400 text-xs text-center py-1.5 border-b border-amber-500/20">
+    Static layout preview. Not connected to the running service. Content is real, pulled from cos.db.
+  </div>
+
+  <div class="h-[calc(100dvh-30px)] grid grid-cols-[64px_1fr_320px]">
+
+    <!-- ============ ICON RAIL ============ -->
+    <nav class="flex flex-col items-center py-4 border-r border-zinc-200 dark:border-zinc-800 bg-zinc-100/50 dark:bg-zinc-900/40">
+      <div class="w-8 h-8 rounded-lg bg-accent/15 text-accent flex items-center justify-center mb-6">
+        <i class="ph ph-bold ph-shield-check text-lg"></i>
+      </div>
+
+      <button data-nav="briefing" class="nav-btn group relative w-10 h-10 rounded-lg flex items-center justify-center mb-1 text-accent bg-accent/10" title="Briefing">
+        <i class="ph ph-house text-xl"></i>
+      </button>
+      <button data-nav="tasks" class="nav-btn group relative w-10 h-10 rounded-lg flex items-center justify-center mb-1 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800" title="Tasks">
+        <i class="ph ph-check-square text-xl"></i>
+        <span class="absolute -top-0.5 -right-0.5 text-[10px] font-mono leading-none bg-zinc-700 dark:bg-zinc-600 text-white rounded-full w-4 h-4 flex items-center justify-center">45</span>
+      </button>
+      <button data-nav="approvals" class="nav-btn group relative w-10 h-10 rounded-lg flex items-center justify-center mb-1 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800" title="Approvals">
+        <i class="ph ph-bell text-xl"></i>
+        <span class="absolute -top-0.5 -right-0.5 text-[10px] font-mono leading-none bg-amber-500 text-white rounded-full w-4 h-4 flex items-center justify-center">1</span>
+      </button>
+
+      <div class="flex-1"></div>
+
+      <button id="theme-toggle" class="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800 mb-1" title="Toggle theme">
+        <i class="ph ph-moon text-xl dark-icon"></i>
+        <i class="ph ph-sun text-xl light-icon hidden"></i>
+      </button>
+      <button class="w-10 h-10 rounded-lg flex items-center justify-center text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-800" title="Settings">
+        <i class="ph ph-gear-six text-xl"></i>
+      </button>
+    </nav>
+
+    <!-- ============ PRIMARY PANE ============ -->
+    <main class="overflow-y-auto">
+
+      <!-- BRIEFING VIEW -->
+      <section data-view="briefing" class="view p-10 max-w-[720px]">
+        <div class="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 mb-3">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+          All sources synced normally, a few minutes ago
+        </div>
+        <h1 class="text-2xl font-semibold tracking-tight mb-1">Thursday, 24 September</h1>
+        <p class="text-sm text-zinc-500 dark:text-zinc-400 mb-6">Covering the last 24 hours</p>
+
+        <p class="text-[15px] leading-relaxed text-zinc-700 dark:text-zinc-300 max-w-[65ch] mb-8">
+          45 open tasks from the last 24 hours. Highest priority: confirm the router closure date
+          with Marco, he asked directly and it is blocking the release review. Sam also
+          corrected himself mid-thread on the platform router chat, he meant tomorrow, not today,
+          so that deadline needs a straight answer rather than an assumption. Dana wants every
+          committed customer model validated on the release candidate before next week's review.
+        </p>
+
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Top tasks</h2>
+          <button data-nav="tasks" class="text-xs text-accent hover:underline">View all 45</button>
+        </div>
+        <div class="divide-y divide-zinc-200 dark:divide-zinc-800 border-y border-zinc-200 dark:border-zinc-800">
+          <div class="flex items-center gap-3 py-2.5">
+            <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-6 text-right">99</span>
+            <span class="text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-500 w-16 shrink-0">Decide</span>
+            <span class="text-sm truncate">Confirm router closure date with Marco</span>
+          </div>
+          <div class="flex items-center gap-3 py-2.5">
+            <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-6 text-right">99</span>
+            <span class="text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-500 w-16 shrink-0">Reply</span>
+            <span class="text-sm truncate">Confirm the deadline with Sam</span>
+          </div>
+          <div class="flex items-center gap-3 py-2.5">
+            <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-6 text-right">92</span>
+            <span class="text-xs uppercase tracking-wide text-zinc-500 dark:text-zinc-500 w-16 shrink-0">Follow up</span>
+            <span class="text-sm truncate">Validate customer models on RC</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- TASKS VIEW -->
+      <section data-view="tasks" class="view hidden p-10">
+        <div class="flex items-center justify-between mb-6">
+          <h1 class="text-xl font-semibold tracking-tight">Tasks</h1>
+          <div class="flex items-center gap-1 text-xs">
+            <button class="px-2.5 py-1 rounded-md bg-zinc-200 dark:bg-zinc-800 font-medium">Open · 45</button>
+            <button class="px-2.5 py-1 rounded-md text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-900">Done</button>
+          </div>
+        </div>
+
+        <div class="space-y-6 max-w-[880px]">
+          <div>
+            <h2 class="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-500 mb-2">Needs a decision or a reply</h2>
+            <div class="divide-y divide-zinc-200 dark:divide-zinc-800 border-y border-zinc-200 dark:border-zinc-800">
+              <div class="task-row group">
+                <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-7 text-right shrink-0">99</span>
+                <span class="text-xs uppercase tracking-wide text-zinc-500 w-16 shrink-0">Decide</span>
+                <span class="text-sm flex-1">Confirm router closure date with Marco</span>
+                <i class="ph ph-caret-down text-zinc-400 opacity-0 group-hover:opacity-100 text-xs"></i>
+              </div>
+              <div class="task-detail hidden bg-zinc-100/70 dark:bg-zinc-900/60 px-4 py-3 text-xs text-zinc-600 dark:text-zinc-400 border-t border-dashed border-zinc-300 dark:border-zinc-700">
+                Manager, awaiting your reply. From Marco Reyes, "Router Closure - Confirm By EOD", 24 Sep.
+              </div>
+              <div class="task-row group">
+                <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-7 text-right shrink-0">99</span>
+                <span class="text-xs uppercase tracking-wide text-zinc-500 w-16 shrink-0">Reply</span>
+                <span class="text-sm flex-1">Confirm the deadline with Sam</span>
+                <i class="ph ph-caret-down text-zinc-400 opacity-0 group-hover:opacity-100 text-xs"></i>
+              </div>
+              <div class="task-row group">
+                <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-7 text-right shrink-0">88</span>
+                <span class="text-xs uppercase tracking-wide text-zinc-500 w-16 shrink-0">Reply</span>
+                <span class="text-sm flex-1">Reply to Okoye, Sam</span>
+                <i class="ph ph-caret-down text-zinc-400 opacity-0 group-hover:opacity-100 text-xs"></i>
+              </div>
+              <div class="task-row group">
+                <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-7 text-right shrink-0">88</span>
+                <span class="text-xs uppercase tracking-wide text-zinc-500 w-16 shrink-0">Reply</span>
+                <span class="text-sm flex-1">Respond to Priya Raman's message</span>
+                <i class="ph ph-caret-down text-zinc-400 opacity-0 group-hover:opacity-100 text-xs"></i>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h2 class="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-500 mb-2">Review and follow up</h2>
+            <div class="divide-y divide-zinc-200 dark:divide-zinc-800 border-y border-zinc-200 dark:border-zinc-800">
+              <div class="task-row group">
+                <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-7 text-right shrink-0">92</span>
+                <span class="text-xs uppercase tracking-wide text-zinc-500 w-16 shrink-0">Follow up</span>
+                <span class="text-sm flex-1">Validate customer models on RC</span>
+                <i class="ph ph-caret-down text-zinc-400 opacity-0 group-hover:opacity-100 text-xs"></i>
+              </div>
+              <div class="task-row group">
+                <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-7 text-right shrink-0">92</span>
+                <span class="text-xs uppercase tracking-wide text-zinc-500 w-16 shrink-0">Follow up</span>
+                <span class="text-sm flex-1">Acknowledge Platform plugin availability</span>
+                <i class="ph ph-caret-down text-zinc-400 opacity-0 group-hover:opacity-100 text-xs"></i>
+              </div>
+              <div class="task-row group">
+                <span class="font-mono text-xs text-zinc-400 dark:text-zinc-500 w-7 text-right shrink-0">90</span>
+                <span class="text-xs uppercase tracking-wide text-zinc-500 w-16 shrink-0">Review</span>
+                <span class="text-sm flex-1">Review the release status</span>
+                <i class="ph ph-caret-down text-zinc-400 opacity-0 group-hover:opacity-100 text-xs"></i>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- APPROVALS VIEW -->
+      <section data-view="approvals" class="view hidden p-10 max-w-[640px]">
+        <h1 class="text-xl font-semibold tracking-tight mb-1">Approvals</h1>
+        <p class="text-sm text-zinc-500 dark:text-zinc-400 mb-6">Nothing here happens until you say yes.</p>
+
+        <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 mb-8">
+          <div class="flex items-center gap-2 mb-4">
+            <i class="ph ph-calendar-check text-accent text-lg"></i>
+            <h3 class="font-medium">Change an existing meeting</h3>
+          </div>
+
+          <dl class="space-y-2.5 text-sm mb-4">
+            <div class="flex gap-3">
+              <dt class="w-20 shrink-0 text-zinc-500 dark:text-zinc-400">Subject</dt>
+              <dd>COS verification block (safe to delete)</dd>
+            </div>
+            <div class="flex gap-3">
+              <dt class="w-20 shrink-0 text-zinc-500 dark:text-zinc-400">Starts</dt>
+              <dd class="font-mono text-[13px]">
+                <span class="text-zinc-400 line-through decoration-zinc-400">Fri 25 Sep, 20:00 PDT</span>
+                <i class="ph ph-arrow-right mx-1.5 text-zinc-400 text-xs"></i>
+                Fri 25 Sep, 21:30 PDT
+              </dd>
+            </div>
+            <div class="flex gap-3">
+              <dt class="w-20 shrink-0 text-zinc-500 dark:text-zinc-400">Ends</dt>
+              <dd class="font-mono text-[13px]">
+                <span class="text-zinc-400 line-through decoration-zinc-400">Fri 25 Sep, 20:15 PDT</span>
+                <i class="ph ph-arrow-right mx-1.5 text-zinc-400 text-xs"></i>
+                Fri 25 Sep, 21:45 PDT
+              </dd>
+            </div>
+          </dl>
+
+          <div class="text-xs text-zinc-500 dark:text-zinc-400 border-t border-zinc-100 dark:border-zinc-800 pt-3 mb-4">
+            Notifies 0 people. Expires Fri 25 Sep, 17:15 PDT.
+          </div>
+
+          <div class="flex items-center gap-2">
+            <button class="active:push px-4 py-1.5 rounded-md bg-accent text-white text-sm font-medium hover:bg-accent/90">Approve</button>
+            <button class="active:push px-4 py-1.5 rounded-md border border-zinc-300 dark:border-zinc-700 text-sm hover:bg-zinc-100 dark:hover:bg-zinc-800">Reject</button>
+            <button class="active:push px-3 py-1.5 rounded-md text-sm text-zinc-500 dark:text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200">Edit first</button>
+          </div>
+        </div>
+
+        <h2 class="text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-500 mb-2">Recent decisions</h2>
+        <div class="divide-y divide-zinc-200 dark:divide-zinc-800 border-y border-zinc-200 dark:border-zinc-800 text-sm">
+          <div class="flex items-center gap-3 py-2.5">
+            <i class="ph ph-check-circle text-emerald-500 shrink-0"></i>
+            <span class="flex-1 truncate">Create a meeting and invite the people below</span>
+            <span class="text-xs text-zinc-400 shrink-0">Applied</span>
+          </div>
+          <div class="flex items-center gap-3 py-2.5">
+            <i class="ph ph-x-circle text-zinc-400 shrink-0"></i>
+            <span class="flex-1 truncate text-zinc-500 dark:text-zinc-500">Create a meeting and invite the people below</span>
+            <span class="text-xs text-zinc-400 shrink-0">Rejected</span>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- ============ RIGHT DOCK ============ -->
+    <aside class="border-l border-zinc-200 dark:border-zinc-800 flex flex-col bg-zinc-50/50 dark:bg-zinc-900/30">
+      <div class="flex items-center gap-1 p-2 border-b border-zinc-200 dark:border-zinc-800">
+        <button data-dock="agenda" class="dock-btn flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium bg-zinc-200 dark:bg-zinc-800">
+          <i class="ph ph-calendar-check"></i> Agenda
+        </button>
+        <button data-dock="chat" class="dock-btn flex-1 flex items-center justify-center gap-1.5 py-1.5 rounded-md text-xs font-medium text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800">
+          <i class="ph ph-chat-circle"></i> Chat
+        </button>
+      </div>
+
+      <!-- AGENDA -->
+      <div data-dock-panel="agenda" class="dock-panel flex-1 overflow-y-auto p-3">
+        <h3 class="text-[11px] font-medium uppercase tracking-wide text-zinc-500 px-1 mb-1.5">Today</h3>
+        <div class="space-y-0.5 mb-4">
+          <div class="agenda-row">
+            <span class="font-mono text-xs text-zinc-400 w-12 shrink-0">4:30p</span>
+            <span class="text-sm flex-1 truncate">GenAI PRT</span>
+          </div>
+          <div class="agenda-row">
+            <span class="font-mono text-xs text-zinc-400 w-12 shrink-0">All day</span>
+            <span class="text-sm flex-1 truncate text-zinc-500 dark:text-zinc-500">BenC OOO: PTO</span>
+          </div>
+          <div class="agenda-row">
+            <span class="font-mono text-xs text-zinc-400 w-12 shrink-0">All day</span>
+            <span class="text-sm flex-1 truncate text-zinc-500 dark:text-zinc-500">Fan OOO</span>
+          </div>
+        </div>
+
+        <h3 class="text-[11px] font-medium uppercase tracking-wide text-zinc-500 px-1 mb-1.5">Tomorrow</h3>
+        <div class="space-y-0.5">
+          <div class="agenda-row">
+            <span class="font-mono text-xs text-zinc-400 w-12 shrink-0">8:05a</span>
+            <span class="text-sm flex-1 truncate">Device Intelligent Routing Workstream</span>
+            <i class="ph ph-crown-simple text-accent text-xs shrink-0" title="You organize this"></i>
+          </div>
+          <div class="agenda-row">
+            <span class="font-mono text-xs text-zinc-400 w-12 shrink-0">9:30a</span>
+            <span class="text-sm flex-1 truncate">Design review</span>
+            <i class="ph ph-warning text-amber-500 text-xs shrink-0" title="Overlaps with the next meeting"></i>
+          </div>
+          <div class="agenda-row">
+            <span class="font-mono text-xs text-zinc-400 w-12 shrink-0">10:00a</span>
+            <span class="text-sm flex-1 truncate">Platform Maintainers Meeting</span>
+            <i class="ph ph-warning text-amber-500 text-xs shrink-0" title="Overlaps with the previous meeting"></i>
+          </div>
+          <div class="agenda-row opacity-50">
+            <span class="font-mono text-xs text-zinc-400 w-12 shrink-0">11:00a</span>
+            <span class="text-sm flex-1 truncate line-through">ML/AI Software Technical Forum</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- CHAT -->
+      <div data-dock-panel="chat" class="dock-panel hidden flex-1 flex flex-col">
+        <div class="flex-1 overflow-y-auto p-3 space-y-3 text-sm">
+          <div class="flex justify-end">
+            <div class="bg-accent text-white rounded-lg rounded-br-sm px-3 py-2 max-w-[85%]">
+              Why is the Marco task at the top today?
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 text-xs text-zinc-400 pl-1">
+            <i class="ph ph-check-circle"></i> checked your tasks
+          </div>
+          <div class="flex justify-start">
+            <div class="bg-zinc-200 dark:bg-zinc-800 rounded-lg rounded-bl-sm px-3 py-2 max-w-[90%]">
+              Marco asked you directly, in "Router Closure - Confirm By EOD," and it is blocking
+              the release review. He is your skip-level, which is the other reason it is ranked
+              above the rest.
+            </div>
+          </div>
+          <div class="flex justify-end">
+            <div class="bg-accent text-white rounded-lg rounded-br-sm px-3 py-2 max-w-[85%]">
+              Move tomorrow's Design review back 30 minutes so it stops overlapping the maintainers meeting.
+            </div>
+          </div>
+          <div class="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-3">
+            <div class="flex items-center gap-1.5 mb-2">
+              <i class="ph ph-calendar-check text-accent text-sm"></i>
+              <span class="text-xs font-medium">Change an existing meeting</span>
+            </div>
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 mb-2">Design review: 9:30a <i class="ph ph-arrow-right text-[10px] mx-0.5"></i> 10:00a</p>
+            <div class="flex gap-1.5">
+              <button class="active:push px-2.5 py-1 rounded text-xs bg-accent text-white">Approve</button>
+              <button class="active:push px-2.5 py-1 rounded text-xs border border-zinc-300 dark:border-zinc-700">Reject</button>
+            </div>
+          </div>
+        </div>
+        <div class="p-2 border-t border-zinc-200 dark:border-zinc-800">
+          <div class="flex items-center gap-2 rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-2">
+            <input class="flex-1 bg-transparent text-sm outline-none placeholder:text-zinc-400" placeholder="Ask about your day..." />
+            <i class="ph ph-arrow-up text-zinc-400 text-sm"></i>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+  </div>
+
+<script>
+  // rail navigation, one primary view at a time
+  document.querySelectorAll('[data-nav]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.nav;
+      document.querySelectorAll('.nav-btn').forEach(b => {
+        b.classList.remove('text-accent', 'bg-accent/10');
+        b.classList.add('text-zinc-500', 'dark:text-zinc-400');
+      });
+      document.querySelectorAll(`.nav-btn[data-nav="${target}"]`).forEach(b => {
+        b.classList.add('text-accent', 'bg-accent/10');
+        b.classList.remove('text-zinc-500', 'dark:text-zinc-400');
+      });
+      document.querySelectorAll('.view').forEach(v => v.classList.add('hidden'));
+      document.querySelector(`.view[data-view="${target}"]`).classList.remove('hidden');
+    });
+  });
+
+  // right dock: agenda / chat
+  document.querySelectorAll('[data-dock]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.dock;
+      document.querySelectorAll('.dock-btn').forEach(b => {
+        b.classList.remove('bg-zinc-200', 'dark:bg-zinc-800');
+        b.classList.add('text-zinc-500', 'dark:text-zinc-400');
+      });
+      btn.classList.add('bg-zinc-200', 'dark:bg-zinc-800');
+      btn.classList.remove('text-zinc-500', 'dark:text-zinc-400');
+      document.querySelectorAll('.dock-panel').forEach(p => p.classList.add('hidden'));
+      document.querySelector(`.dock-panel[data-dock-panel="${target}"]`).classList.remove('hidden');
+    });
+  });
+
+  // task row expand
+  document.querySelectorAll('.task-row').forEach(row => {
+    const detail = row.nextElementSibling;
+    if (detail && detail.classList.contains('task-detail')) {
+      row.addEventListener('click', () => detail.classList.toggle('hidden'));
+      row.style.cursor = 'pointer';
+    }
+  });
+
+  // theme toggle
+  document.getElementById('theme-toggle').addEventListener('click', () => {
+    document.documentElement.classList.toggle('dark');
+    document.querySelector('.dark-icon').classList.toggle('hidden');
+    document.querySelector('.light-icon').classList.toggle('hidden');
+  });
+</script>
+
+<style>
+  .task-row { display: flex; align-items: center; gap: 0.75rem; padding: 0.625rem 0.25rem; }
+  .task-row:hover { background: rgb(24 24 27 / 0.03); }
+  .dark .task-row:hover { background: rgb(255 255 255 / 0.03); }
+  .agenda-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.25rem; border-radius: 6px; }
+  .agenda-row:hover { background: rgb(24 24 27 / 0.05); }
+  .dark .agenda-row:hover { background: rgb(255 255 255 / 0.04); }
+</style>
+
+</body>
+</html>

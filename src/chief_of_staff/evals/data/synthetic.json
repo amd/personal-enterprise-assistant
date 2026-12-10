@@ -1,0 +1,345 @@
+{
+  "name": "synthetic-v1",
+  "note": "Hand-built stand-in for a real seed set. Every query is chosen to separate the backends rather than flatter them: q-router-exact is winnable by substring matching, q-router-scattered is not, and q-router-paraphrase and q-perf-paraphrase share almost no content words with their answers. Roughly two thirds of the corpus is deliberate distractors -- items that repeat a query's terms while being the wrong answer -- because an early version with only the answers scored 0.81 coverage at k=1 and told us nothing. Read scores at k=3 or k=5; at k=10 a corpus this size is most of the way to 'return everything'. Swap this file for one built from cos.db and real questions; the harness does not change. Two long-document fixtures were added when chunking landed: their answers sit past character 5,000, which no single truncated vector could reach. They are the before/after evidence that chunking works, and they are the reason this fixture can tell the backends apart at all.",
+  "corpus": [
+    {
+      "item_key": "syn-mail-router",
+      "source": "outlook_mail",
+      "title": "Router change for the Q4 build",
+      "body": "Fernando asked whether we can land the routing modification before the Q4 cutoff. He needs an answer by Wednesday so the release branch can be cut.",
+      "author": "fernando@example.com",
+      "occurs_at": "2026-09-22T09:14:00Z"
+    },
+    {
+      "item_key": "syn-mail-followup",
+      "source": "outlook_mail",
+      "title": "Following up on the routing question",
+      "body": "Any word on what Fernando raised last week? The release branch is blocked until someone decides.",
+      "author": "priya@example.com",
+      "occurs_at": "2026-09-25T16:02:00Z"
+    },
+    {
+      "item_key": "syn-jira-npu",
+      "source": "jira",
+      "title": "NPU driver aborts on second model load",
+      "body": "Loading a model from a second backend evicts the resident one and the process aborts instead of reporting the eviction.",
+      "author": "sam@example.com",
+      "occurs_at": "2026-09-20T11:00:00Z"
+    },
+    {
+      "item_key": "syn-jira-throughput",
+      "source": "jira",
+      "title": "Embedding throughput regression after update",
+      "body": "Vector generation dropped from roughly 900 items per second to 300 following the driver update. No configuration changed.",
+      "author": "sam@example.com",
+      "occurs_at": "2026-09-24T08:30:00Z"
+    },
+    {
+      "item_key": "syn-mail-budget",
+      "source": "outlook_mail",
+      "title": "Q4 budget sign-off",
+      "body": "The quarterly numbers are final and need your approval before Friday or procurement will not process them.",
+      "author": "dana@example.com",
+      "occurs_at": "2026-09-23T13:45:00Z"
+    },
+    {
+      "item_key": "syn-mail-vendor",
+      "source": "outlook_mail",
+      "title": "Approval needed: vendor contract renewal",
+      "body": "The facilities vendor contract lapses next month and needs an approval on file. Unrelated to the quarterly cycle.",
+      "author": "legal@example.com",
+      "occurs_at": "2026-09-21T10:05:00Z"
+    },
+    {
+      "item_key": "syn-mail-lunch",
+      "source": "outlook_mail",
+      "title": "Team lunch Thursday",
+      "body": "Booking a table for the team on Thursday at noon. Reply by Wednesday if you are coming.",
+      "author": "priya@example.com",
+      "occurs_at": "2026-09-22T15:20:00Z"
+    },
+    {
+      "item_key": "syn-teams-standup",
+      "source": "teams",
+      "title": "Standup moved to 10am",
+      "body": "Shifting tomorrow's standup an hour later so the Berlin folks can join.",
+      "author": "priya@example.com",
+      "occurs_at": "2026-09-25T17:40:00Z"
+    },
+    {
+      "item_key": "syn-github-pr",
+      "source": "github",
+      "title": "PR #412: cache the tokenizer between calls",
+      "body": "Cuts cold start by about 400ms. Needs a review before it can land.",
+      "author": "sam@example.com",
+      "occurs_at": "2026-09-24T19:12:00Z"
+    },
+    {
+      "item_key": "syn-hn-vectordb",
+      "source": "hackernews",
+      "title": "Show HN: a local vector database in 1000 lines",
+      "body": "Brute force cosine over an in-memory matrix, no index. Discussion covers when approximate search starts to pay off.",
+      "author": "hn",
+      "occurs_at": "2026-09-23T07:00:00Z"
+    },
+    {
+      "item_key": "syn-mail-offsite",
+      "source": "outlook_mail",
+      "title": "Offsite logistics",
+      "body": "The hotel block closes Monday. Send names if you plan to attend.",
+      "author": "dana@example.com",
+      "occurs_at": "2026-09-19T09:00:00Z"
+    },
+    {
+      "item_key": "syn-cal-review",
+      "source": "outlook_calendar",
+      "title": "Design review: retrieval",
+      "body": "Walk through the indexing approach and agree the evaluation criteria.",
+      "author": "priya@example.com",
+      "occurs_at": "2026-09-30T14:00:00Z"
+    },
+    {
+      "item_key": "dis-fernando-travel",
+      "source": "outlook_mail",
+      "title": "Fernando is out next week",
+      "body": "Fernando is travelling Monday to Wednesday and will pick things up when he is back.",
+      "author": "priya@example.com",
+      "occurs_at": "2026-09-21T08:00:00Z"
+    },
+    {
+      "item_key": "dis-wednesday-maintenance",
+      "source": "teams",
+      "title": "Wednesday maintenance window",
+      "body": "The cluster is down Wednesday morning. Plan around it.",
+      "author": "ops@example.com",
+      "occurs_at": "2026-09-22T07:30:00Z"
+    },
+    {
+      "item_key": "dis-router-hardware",
+      "source": "teams",
+      "title": "Office router being replaced",
+      "body": "Facilities are swapping the network router on the third floor. Wifi will drop briefly.",
+      "author": "facilities@example.com",
+      "occurs_at": "2026-09-22T12:00:00Z"
+    },
+    {
+      "item_key": "dis-release-branch",
+      "source": "github",
+      "title": "Release branch cut for Q4",
+      "body": "The branch is cut. Only fixes from here, nothing new lands before the release.",
+      "author": "sam@example.com",
+      "occurs_at": "2026-09-26T09:00:00Z"
+    },
+    {
+      "item_key": "dis-npu-benchmark",
+      "source": "jira",
+      "title": "NPU benchmark numbers for the model zoo",
+      "body": "Collecting per-model NPU latency. No crashes observed during the sweep.",
+      "author": "sam@example.com",
+      "occurs_at": "2026-09-18T14:00:00Z"
+    },
+    {
+      "item_key": "dis-model-loading-docs",
+      "source": "jira",
+      "title": "Document model loading order",
+      "body": "Explain which backends can hold a model at the same time and which evict each other.",
+      "author": "dana@example.com",
+      "occurs_at": "2026-09-19T15:30:00Z"
+    },
+    {
+      "item_key": "dis-crash-ui",
+      "source": "jira",
+      "title": "Desktop app crash on resize",
+      "body": "The window crashes when dragged between monitors with different scaling.",
+      "author": "priya@example.com",
+      "occurs_at": "2026-09-23T10:10:00Z"
+    },
+    {
+      "item_key": "dis-embedding-cost",
+      "source": "outlook_mail",
+      "title": "Embedding costs for the quarter",
+      "body": "Projected spend on embedding calls if we index everything. Numbers attached.",
+      "author": "dana@example.com",
+      "occurs_at": "2026-09-24T11:00:00Z"
+    },
+    {
+      "item_key": "dis-slower-startup",
+      "source": "github",
+      "title": "App startup got slower this week",
+      "body": "Cold start regressed after the dependency bump. Unrelated to inference.",
+      "author": "sam@example.com",
+      "occurs_at": "2026-09-25T09:45:00Z"
+    },
+    {
+      "item_key": "dis-quarterly-allhands",
+      "source": "outlook_mail",
+      "title": "Quarterly all-hands agenda",
+      "body": "The quarterly review covers headcount and the numbers from each org.",
+      "author": "dana@example.com",
+      "occurs_at": "2026-09-20T16:00:00Z"
+    },
+    {
+      "item_key": "dis-expense-approval",
+      "source": "outlook_mail",
+      "title": "Expense report approval reminder",
+      "body": "Two expense reports are waiting on your approval in the portal.",
+      "author": "finance@example.com",
+      "occurs_at": "2026-09-24T07:15:00Z"
+    },
+    {
+      "item_key": "dis-numbers-dashboard",
+      "source": "jira",
+      "title": "Dashboard showing the wrong numbers",
+      "body": "The quarterly panel double-counts renewals. Approval workflow is unaffected.",
+      "author": "sam@example.com",
+      "occurs_at": "2026-09-22T17:00:00Z"
+    },
+    {
+      "item_key": "dis-lunch-menu",
+      "source": "hackernews",
+      "title": "The cafeteria menu for the week",
+      "body": "Thursday is pasta. The team usually goes out instead.",
+      "author": "hn",
+      "occurs_at": "2026-09-21T12:00:00Z"
+    },
+    {
+      "item_key": "dis-team-offsite-lunch",
+      "source": "outlook_mail",
+      "title": "Lunch arrangements at the offsite",
+      "body": "Lunch is provided on both days of the offsite. No booking needed.",
+      "author": "dana@example.com",
+      "occurs_at": "2026-09-19T10:30:00Z"
+    },
+    {
+      "item_key": "dis-review-comments",
+      "source": "github",
+      "title": "Review comments addressed on #398",
+      "body": "All review feedback is resolved. This one is already merged, nothing waiting.",
+      "author": "priya@example.com",
+      "occurs_at": "2026-09-23T18:00:00Z"
+    },
+    {
+      "item_key": "dis-review-process",
+      "source": "jira",
+      "title": "Change the code review process",
+      "body": "Proposal to require two reviewers on anything touching the calendar write path.",
+      "author": "dana@example.com",
+      "occurs_at": "2026-09-20T13:20:00Z"
+    },
+    {
+      "item_key": "dis-perf-review",
+      "source": "outlook_mail",
+      "title": "Performance review cycle opens Monday",
+      "body": "Self-assessments are due in two weeks. Calendar invites follow.",
+      "author": "hr@example.com",
+      "occurs_at": "2026-09-26T08:00:00Z"
+    },
+    {
+      "item_key": "dis-standup-notes",
+      "source": "teams",
+      "title": "Standup notes Tuesday",
+      "body": "Blocked on the routing decision. Everything else on track.",
+      "author": "priya@example.com",
+      "occurs_at": "2026-09-24T10:05:00Z"
+    },
+    {
+      "item_key": "syn-long-thermal",
+      "source": "outlook_mail",
+      "title": "Weekly platform sync notes",
+      "body": "The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendmenFinally, Priya reported that the chassis runs hot under sustained load and the fan curve needs retuning before we ship.",
+      "author": "notes@example.com",
+      "occurs_at": "2026-09-23T10:00:00Z"
+    },
+    {
+      "item_key": "syn-long-licence",
+      "source": "outlook_mail",
+      "title": "Monthly engineering digest",
+      "body": "The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walked through the standing agenda items. Attendance was normal and no blockers were raised against the current milestone. Notes from the previous session were accepted without amendment. Several minor process points were discussed and deferred to the next cycle. The team walkOne item for legal: the vendor agreement for the profiler expires in November and nobody has started the renewal paperwork.",
+      "author": "digest@example.com",
+      "occurs_at": "2026-09-24T10:00:00Z"
+    }
+  ],
+  "queries": [
+    {
+      "id": "q-router-exact",
+      "query": "router change",
+      "expected": [
+        "syn-mail-router"
+      ],
+      "note": "Contiguous in the title. Winnable by every backend including the substring baseline -- the control."
+    },
+    {
+      "id": "q-router-scattered",
+      "query": "Fernando Wednesday",
+      "expected": [
+        "syn-mail-router"
+      ],
+      "note": "Both words are in the item, far apart. LIKE searches the whole query as one substring and must miss this; BM25 must not."
+    },
+    {
+      "id": "q-router-paraphrase",
+      "query": "what did Fernando want changed before the release",
+      "expected": [
+        "syn-mail-router",
+        "syn-mail-followup"
+      ],
+      "note": "Two answers, and the follow-up shares almost no content words with the query. Keyword backends should get partial coverage at best."
+    },
+    {
+      "id": "q-npu-crash",
+      "query": "NPU crash loading a model",
+      "expected": [
+        "syn-jira-npu"
+      ],
+      "note": "The item says 'aborts', not 'crash'. Tests whether a near-synonym survives."
+    },
+    {
+      "id": "q-perf-paraphrase",
+      "query": "why did embedding get slower",
+      "expected": [
+        "syn-jira-throughput"
+      ],
+      "note": "'slower' vs 'regression'/'dropped'. No shared content word except 'embedding'; the vector-database story is a deliberate distractor."
+    },
+    {
+      "id": "q-budget-distractor",
+      "query": "quarterly numbers approval",
+      "expected": [
+        "syn-mail-budget"
+      ],
+      "note": "The vendor mail also says 'approval'. Measures whether a backend can prefer the right one of two items sharing a term."
+    },
+    {
+      "id": "q-lunch",
+      "query": "when is the team lunch",
+      "expected": [
+        "syn-mail-lunch"
+      ],
+      "note": "Easy, and shares 'Wednesday' with the router mail. A backend that returns both is over-matching."
+    },
+    {
+      "id": "q-review-needed",
+      "query": "what is waiting on my review",
+      "expected": [
+        "syn-github-pr"
+      ],
+      "note": "Intent rather than keywords. The calendar 'Design review' shares the word and is the wrong answer."
+    },
+    {
+      "id": "q-buried-thermal",
+      "query": "the chassis gets too hot under load",
+      "expected": [
+        "syn-long-thermal"
+      ],
+      "note": "The answer sits past char 6,000 of a long thread, so a single truncated vector cannot reach it at all. A real paraphrase -- 'gets too hot' vs 'runs hot', 'under load' vs 'under sustained load' -- so it needs chunking AND semantics. Note the gap has a ceiling: 'why does the machine overheat when it is busy' misses at every chunk size, because this embedder cannot bridge it."
+    },
+    {
+      "id": "q-buried-licence",
+      "query": "vendor agreement renewal",
+      "expected": [
+        "syn-long-licence"
+      ],
+      "note": "Past char 5,200, but phrased almost verbatim -- so FTS5 should win it on the untruncated body while the old single-vector index could not. Separates 'chunking helped' from 'semantics helped'."
+    }
+  ]
+}

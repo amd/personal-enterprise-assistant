@@ -1,0 +1,157 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "chief-of-staff"
+version = "0.3.0"
+description = "A Windows desktop agent that prepares your workday from email, calendar, Jira, GitHub, Teams and Hacker News."
+requires-python = ">=3.12"
+
+dependencies = [
+  # service
+  "fastapi>=0.118",
+  "uvicorn[standard]>=0.34",
+  "sse-starlette>=2.2",
+  "pydantic>=2.9",
+  "pydantic-settings>=2.6",
+  "apscheduler>=3.10,<4",
+  # Mandatory, not optional: FastAPI raises at *import* time for a route
+  # declaring `UploadFile` without it, so `POST /voice/transcribe` would take
+  # `create_app` down and every unrelated API test with it.
+  "python-multipart>=0.0.20",
+
+  # http / tls
+  # truststore is mandatory, not optional: the corporate proxy re-signs some
+  # domains with an internal CA that certifi does not trust.
+  "httpx>=0.28",
+  "truststore>=0.10",
+
+  # secrets -- Windows Credential Manager
+  "keyring>=25.5",
+  "pywin32>=306; sys_platform == 'win32'",
+
+  # agent stack
+  "deepagents>=0.7.17,<0.8",
+  "langgraph>=1.2,<2",
+  "langgraph-checkpoint-sqlite>=2.0",
+  "langchain>=1.4,<2",
+  "langchain-core>=1.6",
+  "langchain-anthropic>=1.7",
+  "langchain-openai>=1.6",
+  "langchain-mcp-adapters>=0.3",
+  "mcp>=1.30",
+
+  # retrieval -- cosine over the embedding matrix. Pure Python is fine at the
+  # current corpus size and is not at the scale this index is meant to grow to,
+  # where a per-query scan in list comprehensions becomes seconds. No ANN
+  # library and no sqlite extension: numpy alone covers the scan, and a
+  # loadable C extension would fight PyInstaller for no benefit here.
+  "numpy>=2.1",
+
+  # local documents -- text out of the Office and PDF files the `files`
+  # connector indexes. All four are pure Python: they unzip OOXML or parse a
+  # PDF's own object graph, with no native build step and nothing to install
+  # beside the app, which is what keeps `files` from needing a sidecar the way
+  # the model layer needs Lemonade.
+  "python-docx>=1.1",
+  "python-pptx>=1.0",
+  "pypdf>=5.1",
+  "openpyxl>=3.1",
+
+  # cli / misc
+  "typer>=0.15",
+  "rich>=13.9",
+  "python-dateutil>=2.9",
+  "tzdata>=2024.2",
+]
+
+[project.optional-dependencies]
+build = ["pyinstaller>=6.16,<7"]
+dev = [
+  "pytest>=8.3",
+  "pytest-asyncio>=0.24",
+  "respx>=0.22",
+  "freezegun>=1.5",
+  "ruff>=0.8",
+  "mypy>=1.13",
+  # Without these, mypy cannot see pywin32 at all and `strict` silently degrades
+  # to Any across the DPAPI vault and the Lemonade Job Object.
+  "types-pywin32>=312",
+]
+
+[project.scripts]
+cos = "chief_of_staff.bootstrap:main"
+
+# The same CLI, built against pythonw so it owns no console. Only `cos service`
+# uses it, to run `cos serve` at logon: a console entry point under a scheduled
+# task puts a window in the taskbar that the user can close, and closing it
+# silently ends the 7am briefing. This is the packaging-supported way to get a
+# windowless process -- the alternatives are a .vbs shim or a hidden-PowerShell
+# wrapper, both of which solve it by obscuring the command rather than by not
+# creating a console.
+[project.gui-scripts]
+cosw = "chief_of_staff.bootstrap:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/chief_of_staff"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+addopts = "-q --strict-markers"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+# Branch probes, tracked so the measurements behind AGENTS.md's constraints can
+# be re-run, but not source: they print, they pickle their own output, and they
+# swallow exceptions in a crawl loop on purpose. Linting them to the standard
+# shipped code is held to would either produce a wall of bespoke ignores or
+# quietly teach the next reader that probe style is enforced. See
+# `.dev-docs/README.md`.
+extend-exclude = [".dev-docs"]
+
+[tool.ruff.lint]
+# DTZ bans naive datetimes on purpose: they are the root cause of the
+# "bare 14:00 reported as UTC" bug class this project already hit once.
+select = ["E", "F", "I", "UP", "B", "ASYNC", "S", "DTZ", "RUF"]
+ignore = ["S101"]  # assert is fine in tests
+
+[tool.ruff.lint.flake8-bugbear]
+# `typer.Option(...)` in a default is how Typer declares a CLI flag -- the
+# whole file is built on it. B008 spares the ones annotated with a type it
+# knows is immutable (`bool`, `str`), so the rule only fires on options typed
+# `Path | None` and the like: the same construct flagged inconsistently.
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+# Developer tooling, not shipped code. Every `subprocess` call in here passes a
+# fixed argument list to `git`, so S603 ("untrusted input") and S607 ("partial
+# executable path") are describing a risk that does not exist -- and resolving
+# git's absolute path per call would make the script less portable, not safer.
+"scripts/instance.py" = ["S603", "S607"]
+
+[tool.mypy]
+python_version = "3.12"
+packages = ["chief_of_staff"]
+mypy_path = "src"
+strict = true
+warn_unreachable = true
+
+# APScheduler 3.x ships no py.typed marker. Narrowed to the modules we import
+# rather than set globally, so a future untyped dependency is still a failure.
+[[tool.mypy.overrides]]
+module = ["apscheduler.*"]
+ignore_missing_imports = true
+
+# openpyxl ships no py.typed either (python-docx, python-pptx and pypdf all do,
+# which is why only this one is listed). Same narrowing rule as above.
+[[tool.mypy.overrides]]
+module = ["openpyxl.*"]
+ignore_missing_imports = true

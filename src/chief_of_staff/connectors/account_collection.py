@@ -1,0 +1,151 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+
+"""Bind a verified connector to a local account throughout a collection pass."""
+
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from functools import partial
+
+from .base import AuthState, AuthStatus, Connector, FetchContext, FetchResult, Item, Outcome
+from .registry import safe_auth
+
+ACCOUNT_SOURCES = {
+    "gmail": ("gmail",),
+    "jira": ("jira",),
+    "microsoft": ("outlook_mail", "outlook_calendar", "teams", "onenote", "shared"),
+    "github": ("github",),
+}
+
+
+@dataclass
+class AccountConnector:
+    inner: Connector
+    connection_id: str
+    account_id: str
+    identity: str
+    legacy: bool = False
+
+    binding: str = ""
+    on_expired: Callable[[], None] | None = None
+    name: str = field(init=False)
+    credential: str = field(init=False)
+
+    @property
+    def namespace(self) -> str:
+        digest = hashlib.sha256(self.binding.encode()).hexdigest()
+        return f"account/{self.connection_id}/{self.account_id}/{digest}/"
+
+    def __post_init__(self) -> None:
+        self.name = self.inner.name if self.legacy else self.namespace + self.inner.name
+        self.credential = self.inner.credential
+
+    def is_configured(self) -> bool:
+        return self.inner.is_configured()
+
+    def check_auth(self) -> AuthStatus:
+        return replace(self.inner.check_auth(), source=self.name)
+
+    def bind_item(self, item: Item) -> Item:
+        if self.legacy:
+            return item
+        return replace(
+            item,
+            external_id=self.namespace + item.external_id,
+            thread_key=self.namespace + item.thread_key if item.thread_key else None,
+            raw={
+                **item.raw,
+                "cos_connection_id": self.connection_id,
+                "cos_account_id": self.account_id,
+                "cos_namespace": self.namespace,
+                "cos_external_id": item.external_id,
+            },
+        )
+
+    def fetch(self, ctx: FetchContext) -> FetchResult:
+        if self.legacy:
+            return self.fetch_inner(ctx)
+        read_cursor = ctx.read_imap_cursor
+        scoped = replace(
+            ctx,
+            me=self.identity.lower(),
+            chain={},
+            chain_ids={},
+            read_imap_cursor=(lambda key: read_cursor(self.namespace + key))
+            if read_cursor
+            else None,
+        )
+        result = self.fetch_inner(scoped)
+        return replace(
+            result,
+            source=self.name,
+            items=[self.bind_item(item) for item in result.items],
+            source_snapshot_ids=(
+                frozenset(self.namespace + key for key in result.source_snapshot_ids)
+                if result.source_snapshot_ids is not None
+                else None
+            ),
+            imap_cursor=(self.namespace + result.imap_cursor[0], result.imap_cursor[1])
+            if result.imap_cursor
+            else None,
+            gmail_unread={
+                self.namespace + key: value for key, value in result.gmail_unread.items()
+            },
+        )
+
+    def fetch_inner(self, ctx: FetchContext) -> FetchResult:
+        from .registry import safe_fetch
+
+        result = safe_fetch(self.inner, ctx)
+        if result.outcome is Outcome.FAILED and self.on_expired:
+            status = safe_auth(self.inner)
+            if status.state in {AuthState.EXPIRED, AuthState.NEEDS_SIGN_IN}:
+                self.on_expired()
+        return result
+
+
+def for_collection(
+    conn: sqlite3.Connection, target: tuple[str, str] | None = None
+) -> list[Connector]:
+    from ..deployment import load_deployment
+    from ..storage.connection_accounts import AccountRepo
+    from .account_factory import build_scoped_connector
+    from .registry import build_configured
+
+    profile = load_deployment()
+    repo = AccountRepo(conn)
+    repo.migrate_legacy(profile)
+    managed = {source for sources in ACCOUNT_SOURCES.values() for source in sources}
+    if not any(spec.type == "hackernews" for spec in profile.connections):
+        managed.add("hackernews")
+    # Local file sources and other independent connectors retain their legacy behavior.
+    configured = build_configured(exclude=managed) if target is None else []
+    for spec in profile.connections:
+        if target and spec.id != target[0]:
+            continue
+        for account in repo.accounts_for(spec.id):
+            if (
+                not account.usable(spec)
+                or not account.identity
+                or (target and account.id != target[1])
+            ):
+                continue
+            for source in ACCOUNT_SOURCES.get(spec.type, ()):
+                inner = build_scoped_connector(account, spec, source)
+                if inner.is_configured():
+                    configured.append(
+                        AccountConnector(
+                            inner,
+                            spec.id,
+                            account.id,
+                            account.identity,
+                            account.legacy,
+                            account.binding,
+                            partial(repo.mark_expired, account),
+                        )
+                    )
+    return configured

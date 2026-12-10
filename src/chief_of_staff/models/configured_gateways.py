@@ -1,0 +1,177 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+"""Bind each verified gateway account to a distinct Lemonade cloud provider."""
+
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+import threading
+from collections.abc import Iterable
+
+import httpx
+
+from .. import config
+from ..auth.secrets import SecretStore
+from ..config import Settings
+from ..deployment import ConnectionSpec, ProfileError, load_deployment
+from ..storage.connection_accounts import AccountRepo, ConnectionAccount
+from ..storage.db import get_connection, guard
+from .provider import ProviderOutcome, ResolvedKey, _install, clear_cloud_key
+
+# Pin the exact originally shipped registration for users' saved model assignments.
+_reconcile_lock = threading.RLock()
+
+
+def provider_name(account: ConnectionAccount) -> str:
+    suffix = hashlib.sha256(account.binding.encode()).hexdigest()[:20]
+    return f"cos-{account.id}-{suffix}"
+
+
+def primary_compatible(spec: ConnectionSpec) -> bool:
+    return bool(
+        spec.auth_method == "api-key"
+        and spec.endpoint
+        and hashlib.sha256(spec.endpoint.encode()).hexdigest() == config.LEGACY_GATEWAY_URL_SHA256
+    )
+
+
+def verified_accounts(
+    conn: sqlite3.Connection,
+) -> list[tuple[ConnectionSpec, ConnectionAccount]]:
+    try:
+        profile = load_deployment()
+        gateways = [s for s in profile.connections if s.type == "gateway"]
+    except ProfileError:
+        return []
+    if not gateways:
+        return []
+    with guard(conn):
+        if not conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='connection_accounts'"
+        ).fetchone():
+            return []
+        repo = AccountRepo(conn)
+        repo.migrate_legacy(profile.model_copy(update={"connections": gateways}))
+        return [
+            (spec, account)
+            for spec in gateways
+            for account in repo.accounts_for(spec.id)
+            if account.usable(spec)
+        ]
+
+
+def routes(
+    accounts: Iterable[tuple[ConnectionSpec, ConnectionAccount]],
+    legacy_owner: str | None,
+) -> Iterable[tuple[str, str, ConnectionSpec, ConnectionAccount]]:
+    for spec, account in accounts:
+        if not account.usable(spec) or spec.type != "gateway" or not spec.endpoint:
+            continue
+        yield provider_name(account), spec.endpoint, spec, account
+        # The original provider aliases are attached only to the migrated or
+        # first verified account for the stable default connection. A sibling
+        # under a different connection must never acquire those names.
+        if spec.id == "gateway" and primary_compatible(spec) and account.id == legacy_owner:
+            yield "amdoai", spec.endpoint, spec, account
+            yield "amdonprem", spec.endpoint.rsplit("/", 1)[0] + "/OnPrem", spec, account
+
+
+def legacy_owner(
+    db: sqlite3.Connection,
+    accounts: list[tuple[ConnectionSpec, ConnectionAccount]],
+) -> str | None:
+    # Keep the original alias owner even after disconnect. Existing assignments
+    # must never begin spending a sibling account's credential unexpectedly.
+    with guard(db):
+        for spec, account in sorted(accounts, key=lambda row: not row[1].legacy):
+            if spec.id == "gateway" and primary_compatible(spec):
+                db.execute(
+                    "INSERT OR IGNORE INTO gateway_legacy_owner(slot,account_id) VALUES(1,?)",
+                    (account.id,),
+                )
+                break
+        row = db.execute("SELECT account_id FROM gateway_legacy_owner WHERE slot=1").fetchone()
+    return str(row[0]) if row else None
+
+
+def reconcile(
+    lemonade_url: str, settings: Settings, lemonade_key: str | None, timeout: float
+) -> list[ProviderOutcome]:
+    with _reconcile_lock:
+        return _reconcile(lemonade_url, settings, lemonade_key, timeout)
+
+
+def _reconcile(
+    lemonade_url: str, settings: Settings, lemonade_key: str | None, timeout: float
+) -> list[ProviderOutcome]:
+    if not settings.db_path.is_file():
+        return []
+    db = get_connection(settings.db_path)
+    with guard(db):
+        available = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='gateway_runtime_routes' AND type='table'"
+        ).fetchone()
+    if not available:
+        return []
+    accounts = verified_accounts(db)
+    owner = legacy_owner(db, accounts)
+    configured = list(routes(accounts, owner))
+    names = {route[0] for route in configured}
+    with guard(db):
+        previous = [row[0] for row in db.execute("SELECT provider FROM gateway_runtime_routes")]
+    for name in previous:
+        if name not in names:
+            cleared = clear_cloud_key(
+                lemonade_url, name, lemonade_key=lemonade_key, timeout=timeout
+            )
+            if cleared.cleared or not cleared.detail:
+                with guard(db):
+                    db.execute("DELETE FROM gateway_runtime_routes WHERE provider=?", (name,))
+    outcomes = []
+    for name, endpoint, spec, account in configured:
+        key = account.store().get("gateway.key")
+        if not key:
+            continue
+        with guard(db):
+            db.execute("INSERT OR IGNORE INTO gateway_runtime_routes(provider) VALUES (?)", (name,))
+        resolved = ResolvedKey(name, "", key, "stored")
+        try:
+            bearer = spec.auth_method == "bearer-key"
+            registration = _install(
+                lemonade_url,
+                provider=name,
+                base_url=endpoint,
+                verified_account=(spec, account) if name == provider_name(account) else None,
+                auth_header="Authorization" if bearer else "Ocp-Apim-Subscription-Key",
+                auth_prefix="Bearer " if bearer else "",
+                wire_format="openai",
+                api_key=key,
+                lemonade_key=lemonade_key,
+                timeout=timeout,
+            )
+            outcomes.append(ProviderOutcome(name, resolved, registration=registration))
+        except (OSError, ValueError, RuntimeError, httpx.HTTPError) as exc:
+            outcomes.append(
+                ProviderOutcome(
+                    name,
+                    resolved,
+                    error="Gateway registration failed",
+                    error_type=type(exc).__name__,
+                )
+            )
+    return outcomes
+
+
+def refresh_running(settings: Settings) -> None:
+    """Apply a local account change immediately when the managed sidecar is available."""
+    from ..sidecar import build_supervisor
+
+    try:
+        active = build_supervisor(settings).find_existing()
+        if active and active.base_url:
+            reconcile(active.base_url, settings, SecretStore().get("lemonade.api_key"), 5.0)
+    except (OSError, ValueError, RuntimeError, httpx.HTTPError):
+        # Reconcile again when the sidecar next starts. Verification/DB state
+        # remains authoritative even after the local model runtime exits.
+        return

@@ -1,0 +1,242 @@
+<!-- Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved. -->
+<!-- SPDX-License-Identifier: MIT -->
+
+<!-- Complete per-user MSI. Resource components are harvested by scripts/msi_package.py. -->
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="{{product_name}}" UpgradeCode="{{upgrade_code}}"
+           Language="!(loc.TauriLanguage)" Manufacturer="{{manufacturer}}" Version="{{version}}">
+    <Package Id="*" InstallerVersion="500" Compressed="yes" InstallScope="perUser"
+             InstallPrivileges="limited" SummaryCodepage="!(loc.TauriCodepage)" />
+    <MajorUpgrade Schedule="afterInstallInitialize" AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version is already installed." />
+    <Media Id="1" Cabinet="app.cab" EmbedCab="yes" />
+    <Icon Id="ProductIcon" SourceFile="{{icon_path}}" />
+    <Property Id="ARPPRODUCTICON" Value="ProductIcon" />
+    <Property Id="ARPNOREPAIR" Value="1" />
+    <Property Id="AUTOLAUNCHAPP" Secure="yes" />
+    <Property Id="LAUNCHAPPARGS" Secure="yes" />
+    <Property Id="COS_MANUAL_REINSTALL" Secure="yes" />
+    <Property Id="COS_CLEAR_MAINTENANCE" Secure="yes" />
+    <Property Id="COS_CLEAR_DATA" Secure="yes" />
+    <Property Id="COS_LAYOUT" Secure="yes">
+      <RegistrySearch Id="ExistingLayout" Root="HKCU" Win64="yes"
+                      Key="Software\AMD\ChiefOfStaff\Installer" Name="Layout" Type="raw" />
+    </Property>
+    <Property Id="INSTALLDIR">
+      <RegistrySearch Id="PreviousMsiDirectory" Root="HKCU" Win64="yes"
+                      Key="Software\AMD\ChiefOfStaff\Installer" Name="InstallDir" Type="raw" />
+    </Property>
+    <Property Id="COS_PREVIOUS_DIR">
+      <RegistrySearch Id="ExistingMsiDirectory" Root="HKCU" Win64="yes"
+                      Key="Software\AMD\ChiefOfStaff\Installer" Name="InstallDir" Type="raw" />
+    </Property>
+    <Property Id="COS_INSTALLER_TYPE">
+      <RegistrySearch Id="OtherInstallerType" Root="HKCU" Win64="yes"
+                      Key="Software\AMD\ChiefOfStaff\Installer" Name="Type" Type="raw" />
+    </Property>
+    <Property Id="COS_NSIS_UNINSTALL">
+      <!-- Keep detecting EXEs shipped before the product lost its PREVIEW suffix. -->
+      <RegistrySearch Id="PreviewNsisRegistration" Root="HKCU" Win64="yes"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Chief of Staff - PREVIEW"
+                      Name="UninstallString" Type="raw" />
+      <RegistrySearch Id="LegacyNsisRegistration" Root="HKCU" Win64="yes"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{{product_name}}"
+                      Name="UninstallString" Type="raw" />
+    </Property>
+    <Property Id="COS_NSIS_MACHINE">
+      <RegistrySearch Id="PreviewMachineNsis64" Root="HKLM" Win64="yes"
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Chief of Staff - PREVIEW" Name="UninstallString" Type="raw" />
+      <RegistrySearch Id="PreviewMachineNsis32" Root="HKLM" Win64="no"
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Chief of Staff - PREVIEW" Name="UninstallString" Type="raw" />
+      <RegistrySearch Id="MachineNsis64" Root="HKLM" Win64="yes"
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{{product_name}}" Name="UninstallString" Type="raw" />
+      <RegistrySearch Id="MachineNsis32" Root="HKLM" Win64="no"
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{{product_name}}" Name="UninstallString" Type="raw" />
+    </Property>
+    <Property Id="COS_LEGACY_VERSION">
+      <RegistrySearch Id="PreviewExeVersion" Root="HKCU" Win64="yes"
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Chief of Staff - PREVIEW" Name="DisplayVersion" Type="raw" />
+    </Property>
+    <Condition Message="An EXE installation already exists. Uninstall the old app in Windows Settings before running this MSI.">
+      <![CDATA[Installed OR (NOT COS_NSIS_MACHINE AND ((NOT COS_NSIS_UNINSTALL AND NOT (COS_INSTALLER_TYPE = "nsis")) OR (COS_NSIS_UNINSTALL AND COS_LEGACY_VERSION = "0.1.30")))]]>
+    </Condition>
+    <Property Id="COS_WEBVIEW2">
+      <RegistrySearch Id="WebviewMachine64" Root="HKLM" Win64="yes" Type="raw" Name="pv"
+        Key="SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" />
+      <RegistrySearch Id="WebviewMachine" Root="HKLM" Win64="yes" Type="raw" Name="pv"
+        Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" />
+      <RegistrySearch Id="WebviewUser" Root="HKCU" Win64="yes" Type="raw" Name="pv"
+        Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" />
+    </Property>
+    <Condition Message="Microsoft Edge WebView2 Runtime is required. Install or repair WebView2, then run this MSI again.">Installed OR COS_WEBVIEW2</Condition>
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLDIR" Name="{{product_name}}" />
+        <!-- Resolved to INSTALLDIR by CosSelectDirectory and CosPreflight. Separate
+             trees retain legacy ownership for custom-location upgrades. -->
+        <Directory Id="COS_PAYLOAD_DIR" Name="CanonicalPayload" />
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppPrograms" Name="Chief of Staff - PREVIEW" />
+        <Directory Id="CanonicalPrograms" Name="{{product_name}}" />
+      </Directory>
+    </Directory>
+    <DirectoryRef Id="INSTALLDIR">
+      <Component Id="Application" Guid="{{path_component_guid}}" Win64="yes">
+        <Condition>COS_LAYOUT = "1"</Condition>
+        <File Id="Path" Source="{{main_binary_path}}" KeyPath="no" Checksum="yes" />
+        <Shortcut Id="AppShortcut" Name="Chief of Staff - PREVIEW" Target="[#Path]"
+                  Directory="AppPrograms" WorkingDirectory="INSTALLDIR" Icon="ProductIcon">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="{{bundle_id}}" />
+        </Shortcut>
+        <RemoveFolder Id="RemoveAppPrograms" Directory="AppPrograms" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\AMD\ChiefOfStaff\Installer\Files"
+                       Name="Application" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="InstallerRegistration" Guid="*" Win64="yes">
+        <RegistryValue Root="HKCU" Key="Software\AMD\ChiefOfStaff\Installer"
+                       Name="InstallDir" Type="string" Value="[COS_REGISTRATION_DIR]" KeyPath="yes" />
+        <RegistryValue Root="HKCU" Key="Software\AMD\ChiefOfStaff\Installer"
+                       Name="Type" Type="string" Value="msi" />
+        <RegistryValue Root="HKCU" Key="Software\AMD\ChiefOfStaff\Installer"
+                       Name="Layout" Type="string" Value="[COS_LAYOUT]" />
+        <RemoveFolder Id="RemoveInstallDirectory" Directory="INSTALLDIR" On="uninstall" />
+      </Component>
+      <!-- COS_RESOURCES -->
+    </DirectoryRef>
+    <DirectoryRef Id="COS_PAYLOAD_DIR">
+      <Component Id="CanonicalApplication" Guid="08ff4096-b3a0-47ae-9f2c-978080d60af8" Win64="yes">
+        <Condition>COS_LAYOUT = "2"</Condition>
+        <File Id="CanonicalPath" Source="{{main_binary_path}}" KeyPath="no" Checksum="yes" />
+        <Shortcut Id="CanonicalShortcut" Name="{{product_name}}" Target="[#CanonicalPath]"
+                  Directory="CanonicalPrograms" WorkingDirectory="COS_PAYLOAD_DIR" Icon="ProductIcon">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="{{bundle_id}}" />
+        </Shortcut>
+        <RemoveFolder Id="RemoveCanonicalPrograms" Directory="CanonicalPrograms" On="uninstall" />
+        <RemoveFolder Id="RemoveCanonicalDirectory" Directory="COS_PAYLOAD_DIR" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\AMD\ChiefOfStaff\Installer\CanonicalFiles"
+                       Name="Application" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <!-- COS_CANONICAL_RESOURCES -->
+    </DirectoryRef>
+    <Feature Id="MainProgram" Title="Application" Level="1" Absent="disallow"
+             AllowAdvertise="no" ConfigurableDirectory="INSTALLDIR">
+      <ComponentRef Id="Application" />
+      <ComponentRef Id="CanonicalApplication" />
+      <ComponentRef Id="InstallerRegistration" />
+      <!-- COS_RESOURCE_REFS -->
+    </Feature>
+
+    <!-- MSI extracts this helper to its temporary action directory; it remains usable
+         before file replacement, during removal, and during rollback. -->
+    <Binary Id="CosActions" SourceFile="__COS_ACTION_HELPER__" />
+    <Binary Id="CosPreflightDll" SourceFile="__COS_PREFLIGHT__" />
+    <CustomAction Id="CosPreflight" BinaryKey="CosPreflightDll" DllEntry="CosPreflight"
+                  Execute="immediate" Return="check" />
+    <CustomAction Id="CosSelectDirectory" BinaryKey="CosPreflightDll" DllEntry="CosSelectDirectory"
+                  Execute="immediate" Return="check" />
+    <CustomAction Id="CosCloseApplication" BinaryKey="CosPreflightDll" DllEntry="CosCloseApplication"
+                  Execute="immediate" Return="check" />
+    <CustomAction Id="CosSnapshot" BinaryKey="CosActions" ExeCommand='snapshot "[INSTALLDIR]." "[ProductCode]"'
+                  Execute="immediate" Impersonate="yes" Return="check" />
+    <CustomAction Id="CosPrepare" BinaryKey="CosActions" ExeCommand='prepare "[INSTALLDIR]." "[ProductCode]"'
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <CustomAction Id="CosRemoveLegacy" BinaryKey="CosActions" ExeCommand='remove-legacy "[INSTALLDIR]." "[ProductCode]"'
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <CustomAction Id="CosCleanPrograms" BinaryKey="CosActions" ExeCommand='clean-programs "[INSTALLDIR]." "[ProductCode]"'
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <CustomAction Id="CosClearData" BinaryKey="CosActions" ExeCommand='clear-data "[INSTALLDIR]." "[ProductCode]"'
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <CustomAction Id="CosConfigure" BinaryKey="CosActions" ExeCommand='configure "[INSTALLDIR]." "[ProductCode]"'
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <CustomAction Id="CosUninstall" BinaryKey="CosActions" ExeCommand='uninstall "[INSTALLDIR]." "[ProductCode]"'
+                  Execute="deferred" Impersonate="yes" Return="check" />
+    <CustomAction Id="CosRollback" BinaryKey="CosActions" ExeCommand='rollback "[INSTALLDIR]." "[ProductCode]"'
+                  Execute="rollback" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="CosCommit" BinaryKey="CosActions" ExeCommand='commit "[INSTALLDIR]." "[ProductCode]"'
+                  Execute="commit" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="LaunchApplication" FileKey="CanonicalPath" ExeCommand="[LAUNCHAPPARGS]"
+                  Impersonate="yes" Return="asyncNoWait" />
+    <CustomAction Id="LaunchLegacyApplication" FileKey="Path" ExeCommand="[LAUNCHAPPARGS]"
+                  Impersonate="yes" Return="asyncNoWait" />
+    <CustomAction Id="CosReportInstallFailure" BinaryKey="CosActions" ExeCommand="report-failure {{homepage}}/releases" Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CosReportInstallFailure" OnExit="error">UILevel &gt; 2 AND NOT REMOVE AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CosSelectDirectory" After="AppSearch">1</Custom>
+      <Custom Action="CosPreflight" After="CostFinalize">NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CosSnapshot" After="CosPreflight">NOT REMOVE AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CosCloseApplication" After="CosSnapshot">NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="CosRollback" Before="CosPrepare">NOT REMOVE</Custom>
+      <Custom Action="CosPrepare" Before="CosRemoveLegacy">NOT REMOVE</Custom>
+      <Custom Action="CosRemoveLegacy" Before="CosCleanPrograms">NOT Installed AND NOT REMOVE AND COS_NSIS_UNINSTALL AND COS_LEGACY_VERSION = "0.1.30" AND NOT COS_NSIS_MACHINE</Custom>
+      <Custom Action="CosCleanPrograms" Before="ProcessComponents">NOT AUTOLAUNCHAPP AND NOT REMOVE AND ((NOT Installed AND NOT REINSTALL) OR (Installed AND COS_MANUAL_REINSTALL = "1" AND REINSTALL))</Custom>
+      <Custom Action="CosClearData" Before="CosConfigure">NOT UPGRADINGPRODUCTCODE AND NOT AUTOLAUNCHAPP AND UILevel = 5 AND ((COS_CLEAR_DATA = "1" AND NOT Installed AND NOT REINSTALL AND NOT REMOVE) OR (COS_CLEAR_MAINTENANCE = "1" AND Installed AND ((REMOVE = "ALL" AND NOT REINSTALL) OR (NOT REMOVE AND REINSTALL AND COS_MANUAL_REINSTALL = "1"))))</Custom>
+      <Custom Action="CosConfigure" Before="CosCommit">NOT REMOVE</Custom>
+      <Custom Action="CosCommit" Before="InstallFinalize">NOT REMOVE</Custom>
+      <Custom Action="CosUninstall" Before="RemoveFiles">REMOVE = "ALL"</Custom>
+      <Custom Action="LaunchApplication" After="InstallFinalize">AUTOLAUNCHAPP AND NOT REMOVE AND COS_LAYOUT = "2"</Custom>
+      <Custom Action="LaunchLegacyApplication" After="LaunchApplication">AUTOLAUNCHAPP AND NOT REMOVE AND COS_LAYOUT = "1"</Custom>
+    </InstallExecuteSequence>
+    <InstallUISequence>
+      <Custom Action="CosSelectDirectory" After="AppSearch">1</Custom>
+      <Custom Action="CosPreflight" After="CostFinalize">NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallUISequence>
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLDIR" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.LaunchApp)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <UIRef Id="WixUI_InstallDir" />
+    <UI>
+      <ProgressText Action="AppSearch">Checking for WebView2 and previous installations</ProgressText>
+      <ProgressText Action="CostInitialize">Preparing the installation folder checks</ProgressText>
+      <ProgressText Action="FileCost">Checking the space required for application files</ProgressText>
+      <ProgressText Action="CostFinalize">Checking the installation folder and available disk space</ProgressText>
+      <ProgressText Action="CosPreflight">Checking the Chief of Staff installation folder</ProgressText>
+      <ProgressText Action="CosCloseApplication">Closing Chief of Staff for setup</ProgressText>
+      <ProgressText Action="CosSnapshot">Saving the background task state for setup</ProgressText>
+      <ProgressText Action="CosPrepare">Preparing the background task for installation</ProgressText>
+      <ProgressText Action="CosConfigure">Configuring the backend, database and background task</ProgressText>
+      <ProgressText Action="CosRollback">Restoring the previous background task</ProgressText>
+      <ProgressText Action="CosUninstall">Removing the background task</ProgressText>
+      <ProgressText Action="CosCommit">Finishing installation</ProgressText>
+      <Dialog Id="CosMaintenanceDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="335" Height="22" Text="{\WixUI_Font_Title}[ProductName] is already installed" />
+        <Control Id="Explain" Type="Text" X="20" Y="48" Width="330" Height="34" Text="Choose Reinstall to replace the application files in this run. Choose Remove to uninstall the application and finish setup." />
+        <Control Id="Clear" Type="CheckBox" X="20" Y="92" Width="330" Height="18" Property="COS_CLEAR_MAINTENANCE" CheckBoxValue="1" Text="Clear existing app data and settings" />
+        <Control Id="DataHelp" Type="Text" X="32" Y="116" Width="315" Height="36" Text="Move app data to the Recycle Bin and delete saved keys, sign-ins and desktop settings. You will need to reconnect your accounts." />
+        <Control Id="Reinstall" Type="PushButton" X="145" Y="243" Width="70" Height="17" Default="yes" Text="Reinstall">
+          <Publish Property="COS_MANUAL_REINSTALL" Value="1" Order="1">1</Publish>
+          <Publish Event="ReinstallMode" Value="amus" Order="2">1</Publish>
+          <Publish Event="Reinstall" Value="All" Order="3">1</Publish>
+          <Publish Event="EndDialog" Value="Return" Order="4">1</Publish>
+        </Control>
+        <Control Id="Remove" Type="PushButton" X="220" Y="243" Width="70" Height="17" Text="Remove">
+          <Publish Property="WixUI_InstallMode" Value="Remove" Order="1">1</Publish>
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="2">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel"><Publish Event="SpawnDialog" Value="CancelDlg">1</Publish></Control>
+      </Dialog>
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="CosMaintenanceDlg" Order="3">Installed AND NOT PATCH</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="CosMaintenanceDlg" Order="5">Installed AND WixUI_InstallMode = "Remove" AND NOT PATCH</Publish>
+      <ProgressText Action="CosRemoveLegacy">Uninstalling Chief of Staff 0.1.30</ProgressText>
+      <Dialog Id="CosDataDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="335" Height="22" Text="Existing Chief of Staff data" />
+        <Control Id="Clear" Type="CheckBox" X="20" Y="64" Width="330" Height="18" Property="COS_CLEAR_DATA" CheckBoxValue="1" Text="Clear existing app data and settings" />
+        <Control Id="Explain" Type="Text" X="32" Y="89" Width="315" Height="60" Text="Move app data to the Recycle Bin and delete saved keys, sign-ins and desktop settings. You will need to reconnect your accounts." />
+        <Control Id="LegacyNotice" Type="Text" X="20" Y="154" Width="330" Height="48" Hidden="yes" Text="Setup will close and uninstall Chief of Staff 0.1.30 before installing [ProductVersion].">
+          <Condition Action="show">COS_NSIS_UNINSTALL AND COS_LEGACY_VERSION = "0.1.30"</Condition>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="Back"><Publish Event="NewDialog" Value="WelcomeDlg">1</Publish></Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="Next"><Publish Event="NewDialog" Value="InstallDirDlg">1</Publish></Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel"><Publish Event="SpawnDialog" Value="CancelDlg">1</Publish></Control>
+      </Dialog>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2">1</Publish>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="CosDataDlg" Order="3">NOT Installed AND NOT UPGRADINGPRODUCTCODE AND NOT REMOVE AND NOT REINSTALL AND NOT AUTOLAUNCHAPP AND UILevel = 5</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="CosDataDlg" Order="3">NOT Installed AND NOT UPGRADINGPRODUCTCODE AND NOT REMOVE AND NOT REINSTALL AND NOT AUTOLAUNCHAPP AND UILevel = 5</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2">1</Publish>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT REMOVE AND COS_LAYOUT = "2"</Publish>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchLegacyApplication">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT REMOVE AND COS_LAYOUT = "1"</Publish>
+    </UI>
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLDIR]" After="CostFinalize" />
+  </Product>
+</Wix>
