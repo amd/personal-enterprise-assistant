@@ -148,7 +148,7 @@ is included. Generated payloads and binaries are gitignored.
 
 ## Generic upstream releases with GitHub Actions
 
-Use **Actions → Generic Windows release → Run workflow** on `main`. The version
+Use **Actions â†’ Generic Windows release â†’ Run workflow** on `main`. The version
 input must match the plain version in source, for example `0.3.1`.
 
 1. **build-draft** builds the Windows MSI with the configured updater signing
@@ -205,7 +205,7 @@ in About. Installation is explicitly requested by the user and updates the whole
 app, including the backend. These are full installer downloads, not delta updates.
 The notification offers **Install and restart** and **Not now**. **Not now** hides
 the notice until the next successful six-hour check or app restart; it never starts
-a download. **Settings ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ About** keeps the install action available while the
+a download. **Settings ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ About** keeps the install action available while the
 notice is deferred, so users can install whenever they are ready.
 
 ## Verification before distribution
