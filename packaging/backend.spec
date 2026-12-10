@@ -33,6 +33,12 @@ a = Analysis(
     pathex=[str(root / "src")], datas=datas, binaries=binaries,
     hiddenimports=hiddenimports, excludes=["pytest", "tkinter", "IPython"],
 )
+# PEP 610 records the build environment's installation URL, including local
+# checkout paths for editable installs. Runtime package discovery uses METADATA.
+a.datas = [
+    entry for entry in a.datas
+    if not Path(entry[0]).as_posix().lower().endswith(".dist-info/direct_url.json")
+]
 sys.path.insert(0, str(root / "scripts"))
 from backend_notices import write_backend_notices
 
