@@ -75,6 +75,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: signed-msi
@@ -85,11 +88,12 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$ ]]
           file="Chief-of-Staff_${VERSION}_x64_en-US.msi"
           for ext in '' .sig; do mv "Chief of Staff_${VERSION}_x64_en-US.msi$ext" "$file$ext"; done
           sha256sum "$file" "$file.sig" > SHA256SUMS.txt
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "Chief of Staff $VERSION" --notes "Generic Windows x64 MSI built from $GITHUB_SHA." "$file" "$file.sig" SHA256SUMS.txt
+          python ../scripts/release_manifest.py --version "$VERSION" --signature "$file.sig" --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/v$VERSION/$file" --output latest.json
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease --title "Chief of Staff $VERSION" --notes "Generic Windows x64 MSI built from $GITHUB_SHA." "$file" "$file.sig" SHA256SUMS.txt latest.json
 
   verify:
     if: always() && github.ref == 'refs/heads/main' && (needs.stage.result == 'success' || (needs.stage.result == 'skipped' && inputs.operation != 'build-draft'))
@@ -112,7 +116,7 @@ jobs:
           OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]*)?$ ]]
           sudo apt-get update -qq
           sudo apt-get install -y minisign
           tag="v$VERSION"
@@ -123,7 +127,7 @@ jobs:
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           git merge-base --is-ancestor "$commit" "$GITHUB_SHA"
           git show "${commit}:pyproject.toml" | python -c 'import os,sys,tomllib; assert tomllib.loads(sys.stdin.read())["project"]["version"] == os.environ["VERSION"]'
-          jq -e --arg f "$file" '([.assets[].name]|sort) == ([$f,($f+".sig"),"SHA256SUMS.txt"]|sort)' "$RUNNER_TEMP/release.json"
+          jq -e --arg f "$file" '([.assets[].name]|sort) == ([$f,($f+".sig"),"SHA256SUMS.txt","latest.json"]|sort)' "$RUNNER_TEMP/release.json"
           mkdir "$RUNNER_TEMP/assets"
           gh release download "$tag" --dir "$RUNNER_TEMP/assets"
           base64 -d packaging/updater.pub > "$RUNNER_TEMP/updater.pub"
@@ -131,6 +135,8 @@ jobs:
           base64 -d "$file.sig" > updater.minisig
           minisign -Vm "$file" -p "$RUNNER_TEMP/updater.pub" -x updater.minisig
           sha256sum "$file" "$file.sig" | diff - <(tr -d '\r' < SHA256SUMS.txt)
+          python "$GITHUB_WORKSPACE/scripts/release_manifest.py" --version "$VERSION" --signature "$file.sig" --url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$tag/$file" --output "$RUNNER_TEMP/expected.json"
+          diff "$RUNNER_TEMP/expected.json" latest.json
           digest=$(sha256sum "$file" | cut -d' ' -f1)
           if [[ -n "$EXPECTED" || "$OPERATION" == publish-prerelease ]]; then [[ "$digest" == "$EXPECTED" ]]; fi
           echo "Verified $file at $commit: $digest" >> "$GITHUB_STEP_SUMMARY"

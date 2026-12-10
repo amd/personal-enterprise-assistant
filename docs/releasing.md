@@ -148,13 +148,13 @@ is included. Generated payloads and binaries are gitignored.
 
 ## Generic upstream releases with GitHub Actions
 
-Open **Actions → Generic Windows release → Run workflow** and select **main**.
+Open **Actions â†’ Generic Windows release â†’ Run workflow** and select **main**.
 The version is the MSI version, for example `0.3.0`.
 
 1. Choose **build-draft** for a new version. The Windows runner downloads the
    pinned Lemonade archive, verifies its checksum, builds the MSI, and runs the
-   MSI inspection tests. Actions stages the installer, detached signature, and
-   SHA256SUMS.txt in a draft tied to the build commit. Configure the existing
+   MSI inspection tests. Actions stages the installer, detached signature, SHA256SUMS.txt, and signed-update manifest
+   latest.json in a draft tied to the build commit. Configure the existing
    publisher key as the Actions secret `TAURI_SIGNING_PRIVATE_KEY` and its
    password as `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if required. The organization
    must allow GitHub-hosted Windows and Ubuntu runners and the referenced actions.
@@ -171,6 +171,33 @@ If a run fails after staging, inspect its draft before retrying. Use verify-draf
 to recheck a complete upload. A version already published requires a new version
 for another build. The commands below describe the separate stable-feed path;
 stable promotion requires the installed-upgrade rehearsal.
+
+### Beta pilot and graduation
+
+Manually dispatch **build-draft** for `0.3.1-beta.1`. Install the verified first
+MSI manually on the pilot machine. For the next build, increment the beta
+number and repeat. A generic beta MSI reads
+`releases/download/beta-channel/latest.json`. A stable MSI reads
+`releases/latest/download/latest.json`. Both files are named `latest.json`;
+their release URLs separate the channels. Enterprise deployment settings
+belong to the wrapper and are supplied separately.
+
+After verifying and publishing the versioned prerelease, download its verified
+manifest from Releases. To start the pilot feed, upload that unchanged
+`latest.json` to a prerelease tagged `beta-channel`; for subsequent pilots,
+replace that asset on the same prerelease. Keep the channel release marked as a
+prerelease. Confirm the downloaded feed names the tested version and points to
+the immutable versioned MSI. The desktop updater fetches without GitHub
+credentials: prove that both URLs are readable from the intended pilot
+environment before treating an in-app update as verified.
+
+For graduation, build and rehearse the plain `0.3.1` MSI from source and verify
+its signature and manifest. After upgrade sign-off, publish the plain version
+as stable and copy its manifest to the pilot feed as well. A pilot can then
+upgrade to the plain version and its next check uses the stable URL. Record a
+beta-to-beta update, a stable client ignoring the beta, and the switch to the
+stable URL after graduation. The workflow's publish-prerelease operation does
+not promote stable.
 
 ## Release and update discovery
 
@@ -212,7 +239,7 @@ in About. Installation is explicitly requested by the user and updates the whole
 app, including the backend. These are full installer downloads, not delta updates.
 The notification offers **Install and restart** and **Not now**. **Not now** hides
 the notice until the next successful six-hour check or app restart; it never starts
-a download. **Settings → About** keeps the install action available while the
+a download. **Settings â†’ About** keeps the install action available while the
 notice is deferred, so users can install whenever they are ready.
 
 ## Verification before distribution
