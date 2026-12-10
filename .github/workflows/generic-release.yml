@@ -1,5 +1,11 @@
 name: Generic Windows release
 on:
+  push:
+    branches: [main]
+    paths: [pyproject.toml]
+  pull_request:
+    branches: [main]
+    paths: [pyproject.toml, .github/workflows/generic-release.yml, scripts/release_version.py]
   workflow_dispatch:
     inputs:
       operation:
@@ -18,13 +24,37 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: generic-release-${{ inputs.version }}
+  group: generic-release-${{ inputs.version || github.sha }}-${{ github.event_name }}
   cancel-in-progress: false
 env:
   VERSION: ${{ inputs.version }}
 jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.detect.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: detect
+        env:
+          BEFORE: ${{ github.event.before || github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            VERSION=$(git show "${BEFORE}:pyproject.toml" | python scripts/release_version.py)
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
   build:
-    if: github.ref == 'refs/heads/main' && inputs.operation == 'build-draft'
+    needs: version
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    outputs:
+      digest: ${{ steps.inspect.outputs.digest }}
+    if: github.ref == 'refs/heads/main' && needs.version.outputs.version != '' && (github.event_name == 'push' || inputs.operation == 'build-draft')
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -60,9 +90,12 @@ jobs:
           if (!$env:TAURI_SIGNING_PRIVATE_KEY) { throw 'Configure the existing updater signing identity in Actions secrets.' }
           .venv/Scripts/python scripts/build_installer.py --repository "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY" --lemonade-archive "$env:RUNNER_TEMP/lemonade-embeddable-2026.43.3-windows-x64.zip"
       - name: Inspect built MSI
+        id: inspect
         run: |
           $env:COS_MSI_TEST_PACKAGE = (Get-Item dist/*.msi).FullName
           .venv/Scripts/python -m pytest -q tests/test_msi_artifact.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "digest=$((Get-FileHash $env:COS_MSI_TEST_PACKAGE).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: signed-msi
@@ -70,7 +103,9 @@ jobs:
           if-no-files-found: error
 
   stage:
-    needs: build
+    needs: [version, build]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -96,8 +131,10 @@ jobs:
           gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Chief of Staff $VERSION" --notes "Generic Windows x64 MSI built from $GITHUB_SHA." "$file" "$file.sig" SHA256SUMS.txt latest.json
 
   verify:
-    if: always() && github.ref == 'refs/heads/main' && (needs.stage.result == 'success' || (needs.stage.result == 'skipped' && inputs.operation != 'build-draft'))
-    needs: stage
+    if: always() && github.ref == 'refs/heads/main' && (needs.stage.result == 'success' || (needs.stage.result == 'skipped' && github.event_name == 'workflow_dispatch' && inputs.operation != 'build-draft'))
+    needs: [version, build, stage]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write # Private draft visibility requires push access.
@@ -112,7 +149,7 @@ jobs:
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED: ${{ inputs.sha256 }}
+          EXPECTED: ${{ needs.build.outputs.digest || inputs.sha256 }}
           OPERATION: ${{ inputs.operation }}
         run: |
           set -euo pipefail
@@ -143,8 +180,11 @@ jobs:
           echo "release_id=$(jq -r .databaseId "$RUNNER_TEMP/release.json")" >> "$GITHUB_OUTPUT"
 
   publish:
-    if: always() && needs.verify.result == 'success' && inputs.operation == 'publish-release'
-    needs: verify
+    if: always() && needs.verify.result == 'success' && (github.event_name == 'push' || inputs.operation == 'publish-release')
+    needs: [version, build, verify]
+    concurrency: generic-publish-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -153,9 +193,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.verify.outputs.release_id }}
-          EXPECTED: ${{ inputs.sha256 }}
+          EXPECTED: ${{ needs.build.outputs.digest || inputs.sha256 }}
         run: |
           set -euo pipefail
           api="repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID"
           gh api "$api" | jq -e --arg digest "sha256:$EXPECTED" --arg tag "v$VERSION" '.draft and .tag_name == $tag and ([.assets[] | select(.name|endswith(".msi")) | .digest] == [$digest])'
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          python -c 'import sys; v=lambda s: tuple(map(int,s.split("."))); sys.exit(v(sys.argv[1]) <= v(sys.argv[2]))' "$VERSION" "${latest#v}"
           gh api -X PATCH "$api" -F draft=false -F prerelease=false -f make_latest=true --jq .html_url
