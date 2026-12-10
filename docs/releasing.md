@@ -148,7 +148,7 @@ is included. Generated payloads and binaries are gitignored.
 
 ## Generic upstream releases with GitHub Actions
 
-Open **Actions â†’ Generic Windows release â†’ Run workflow** and select **main**.
+Open **Actions Ã¢â€ â€™ Generic Windows release Ã¢â€ â€™ Run workflow** and select **main**.
 The version is the MSI version, for example `0.3.0`.
 
 1. Choose **build-draft** for a new version. The Windows runner downloads the
@@ -182,18 +182,18 @@ number and repeat. A generic beta MSI reads
 their release URLs separate the channels. Enterprise deployment settings
 belong to the wrapper and are supplied separately.
 
-After verifying and publishing the versioned prerelease, download its verified
-manifest from Releases. To start the pilot feed, upload that unchanged
-`latest.json` to a prerelease tagged `beta-channel`; for subsequent pilots,
-replace that asset on the same prerelease. Keep the channel release marked as a
-prerelease. Confirm the downloaded feed names the tested version and points to
-the immutable versioned MSI. The desktop updater fetches without GitHub
+After verifying and publishing the versioned prerelease, manually run
+**Actions → Update pilot feed** on main with the version and tested SHA-256.
+It verifies the published MSI, signature and manifest, updates only the
+`beta-channel` prerelease, and downloads the feed again to check its bytes.
+If an upload fails, inspect the pilot feed and rerun with the same inputs.
+The desktop updater fetches without GitHub
 credentials: prove that both URLs are readable from the intended pilot
 environment before treating an in-app update as verified.
 
 For graduation, build and rehearse the plain `0.3.1` MSI from source and verify
 its signature and manifest. After upgrade sign-off, publish the plain version
-as stable and copy its manifest to the pilot feed as well. A pilot can then
+as stable and run **Update pilot feed** with its version and tested SHA-256. A pilot can then
 upgrade to the plain version and its next check uses the stable URL. Record a
 beta-to-beta update, a stable client ignoring the beta, and the switch to the
 stable URL after graduation. The workflow's publish-prerelease operation does
@@ -239,7 +239,7 @@ in About. Installation is explicitly requested by the user and updates the whole
 app, including the backend. These are full installer downloads, not delta updates.
 The notification offers **Install and restart** and **Not now**. **Not now** hides
 the notice until the next successful six-hour check or app restart; it never starts
-a download. **Settings â†’ About** keeps the install action available while the
+a download. **Settings Ã¢â€ â€™ About** keeps the install action available while the
 notice is deferred, so users can install whenever they are ready.
 
 ## Verification before distribution
