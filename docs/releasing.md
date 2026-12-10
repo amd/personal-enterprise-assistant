@@ -35,7 +35,10 @@ and updater installations. Other directory changes remain blocked.
 
 Interactive setup, including a downloaded replacement MSI, offers an unchecked
 **Clear existing app data and settings** option after Welcome. It recycles the
-default profile contents except the credential vault and active installer state.
+previous work data, resets the desktop app's WebView settings, and clears
+app-owned runtime credentials from Windows Credential Manager and the DPAPI vault.
+The installer retains its transaction state until commit. Release-publisher signing
+credentials belong to the build workflow and are excluded from the end-user reset.
 Reopening the same MSI offers **Reinstall** and **Remove**. Reinstall uses
 Windows Installer's full file replacement in one transaction and offers the same
 opt-in reset. Manual removal honors the same checkbox. Standard repairs, unattended uninstalls and automatic updates preserve data.
@@ -92,7 +95,7 @@ npm ci
 cd ..
 ```
 
-When Node encounters the AMD TLS inspection certificate, use the system trust
+If your organization uses TLS inspection, use the system trust
 store (`$env:NODE_USE_SYSTEM_CA = '1'`) on a supported Node version. Do not disable
 certificate verification.
 
@@ -232,3 +235,9 @@ Close the app and stop its backend before restoring a snapshot. Schema migration
 are forward-only: restoring an older application also requires a compatible
 database snapshot. Unpublishing a bad release stops new discoveries but does not
 undo updates already installed; issue a higher-version corrective release.
+
+## Deployment-specific onboarding
+
+Build the generic MSI from the intended distribution checkout. To rehearse a build elsewhere, pass the intended generic distribution URL with `--repository` to `scripts/build_installer.py`. This sets the compiled homepage and update endpoint. The signing key remains the configured publisher key.
+
+An organization's wrapper adds onboarding metadata using the [deployment profile format](deployment_profiles.md). Keep organization-specific metadata and packaging instructions in the distribution repository.

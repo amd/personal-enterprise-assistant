@@ -49,10 +49,13 @@ def build_all() -> list[Connector]:
     return [build(name) for name in registered_names()]
 
 
-def build_configured() -> list[Connector]:
+def build_configured(*, exclude: set[str] | None = None) -> list[Connector]:
     """Only the connectors the user has actually set up."""
     configured = []
-    for connector in build_all():
+    for name in registered_names():
+        if exclude and name in exclude:
+            continue
+        connector = build(name)
         try:
             if connector.is_configured():
                 configured.append(connector)
@@ -118,6 +121,8 @@ def safe_fetch(connector: Connector, ctx: FetchContext) -> FetchResult:
             duration_ms=elapsed,
             stats=result.stats,
             source_snapshot_ids=result.source_snapshot_ids,
+            imap_cursor=result.imap_cursor,
+            gmail_unread=result.gmail_unread,
         )
     emit(
         "source.fetch.done",

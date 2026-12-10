@@ -1,23 +1,18 @@
 # Chief of Staff
 
-A Windows desktop assistant that prepares your workday. It reads your Outlook mail and
-calendar, Microsoft Teams, Jira, GitHub and Hacker News, turns them into a prioritized
-task list, and lets you chat about any task — using local models on your PC and AMD's
-cloud models.
-
-> **AMD internal.** Not for distribution outside AMD. It reads your real mailbox,
-> calendar and Teams messages, and keeps everything it stores on your PC.
+A Windows desktop assistant that turns mail, calendar events, Teams messages, Jira issues,
+GitHub activity and Hacker News stories into a prioritized task list. You can chat
+about tasks using local models or a model gateway configured for your deployment.
 
 [Explore the user manual](docs/manual/overview.md) for an overview of the app and a guide to your first sync.
 
 ## Install
 
-1. Get a personal **AMD LLM Gateway key** at
-   [llm.amd.com/key-management](https://llm.amd.com/key-management).
-2. Download the MSI, then double-click it and follow setup.
-3. Open the app and follow onboarding: paste the gateway key, sign in to Microsoft,
-   then connect GitHub, Jira and Hacker News if you use them.
-4. Choose **Start first sync**.
+1. Run the Chief of Staff MSI on Windows 11.
+2. Open **Settings → Onboarding**. Connect the sources you use. A standard installation
+   offers Microsoft work or school accounts, personal Gmail, GitHub, Jira Cloud and Hacker News.
+3. Select **Start first sync**. If your organization supplies a gateway, its onboarding
+   screen shows how to connect it. For local model setup, see the [getting started guide](docs/manual/start.md).
 
 The full steps, including updates and uninstalling, are in
 **[Install Chief of Staff](docs/install.md)**.
@@ -35,7 +30,7 @@ The full steps, including updates and uninstalling, are in
 - **Calendar.** See today's agenda. Changes suggested in chat
   [wait for your approval](docs/user_guide.md#find-your-way-around) before they reach Outlook.
 - **Dictation.** [Speak a chat message](docs/user_guide.md#dictate-a-message), check it, then send.
-- **Public web search.** [Ask in chat](docs/web_search.md): public research automatically uses the web, with source links and a small status on the reply.
+- **Public web search.** With a supported gateway, [ask a public research question in chat](docs/web_search.md) and follow the sources in the reply.
 - **Demo mode.** [See which model handles each job](docs/demo_mode.md), and switch
   between Private, Balanced and Turbo.
 

@@ -48,7 +48,7 @@ from typing import Any
 
 import httpx
 
-from ..config import ModelSettings, ModelSpec, Provider, Settings, Tag, WireFormat
+from ..config import ModelSettings, ModelSpec, Provider, Settings, Tag, WireFormat, load_settings
 from ..errors import AssignmentRejected, UpstreamError
 from ..events import emit
 from ..storage.settings_repo import SettingsRepo
@@ -432,7 +432,7 @@ def build_default(tag: Tag) -> ModelSpec:
     A fresh ``Settings`` rather than ``get_settings()``: the cached one has
     been hydrated, so its assignment *is* the override being cleared.
     """
-    return Settings().models.assignments[tag]
+    return load_settings().models.assignments[tag]
 
 
 def reset(

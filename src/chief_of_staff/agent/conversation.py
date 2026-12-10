@@ -44,13 +44,14 @@ from langchain_openai import ChatOpenAI
 from ..calendar.gate import CalendarGate
 from ..calendar.proposals import Proposal
 from ..config import Settings, Tag
+from ..errors import AuthError
 from ..events import emit
 from ..models.chat_model import DEFAULT_RULE, check_route, route_of, usage_of
 from ..models.provenance import placement_of
 from ..prompts.chat import FocusTask, build_system_prompt
 from ..storage.stage_log import CHAT, StageLog
 from ..storage.stages_repo import StagesRepo
-from ..time_utils import isoformat, local_now, parse_iso, utc_now
+from ..time_utils import isoformat, local_now, utc_now
 from .tools.calendar import build_calendar_tools
 from .tools.read import build_read_tools
 from .tools.web import build_web_tools
@@ -247,10 +248,16 @@ class Conversation:
         self, now: datetime | None = None, focus: FocusTask | None = None
     ) -> str:
         moment = now or local_now(self._settings.timezone)
+        try:
+            address = self._gate.me
+        except AuthError:
+            # Local chat can read this workspace before Microsoft sign-in.
+            # Calendar actions still resolve their own identity at the gate.
+            address = ""
         return build_system_prompt(
             today=moment.strftime("%A %d %B %Y, %H:%M"),
             timezone=self._settings.timezone,
-            me=self._gate.me,
+            me=address,
             last_sync=self._last_sync(),
             focus=focus,
         )
@@ -273,19 +280,13 @@ class Conversation:
         many syncs, and a prompt built at 9am that still claims 9am at 5pm is
         the same stale-freshness bug in a slower form.
 
-        Never raises. A prompt that cannot name a time says "never synced",
-        which is wrong in a visible direction -- the agent under-claims and the
-        user corrects it -- where a crash would lose the turn entirely.
+        Keep the previous timestamp until a completed run has reached a source.
         """
         try:
             from ..storage.runs_repo import RunsRepo
 
-            rows = RunsRepo(self._conn).recent(1)
-            if not rows or not rows[0]["finished_at"]:
-                return None
-            return parse_iso(str(rows[0]["finished_at"])).astimezone(
-                ZoneInfo(self._settings.timezone)
-            )
+            completed = RunsRepo(self._conn).last_completed_refresh_at()
+            return completed.astimezone(ZoneInfo(self._settings.timezone)) if completed else None
         except Exception:
             return None
 
@@ -346,13 +347,19 @@ class Conversation:
     def _reply(
         self, messages: list[BaseMessage], batch_id: str, stages: StageLog | None = None
     ) -> Reply:
+        # LangGraph returns the whole thread. Attribute evidence to the turn
+        # that actually retrieved it, and only return prose from this turn.
+        turn_start = len(messages)
+        while turn_start > 0 and not isinstance(messages[turn_start - 1], HumanMessage):
+            turn_start -= 1
+        turn = messages[turn_start:]
         final = next(
-            (m for m in reversed(messages) if isinstance(m, AIMessage) and m.content),
+            (m for m in reversed(turn) if isinstance(m, AIMessage) and _text_of(m)),
             None,
         )
         used = tuple(
             call["name"]
-            for m in messages
+            for m in turn
             if isinstance(m, AIMessage)
             for call in (m.tool_calls or [])
         )

@@ -61,6 +61,7 @@ interface RunningSource {
 
 /** What a source is fetching, for the one line that names it. */
 const FETCHING: Record<string, string> = {
+  gmail: "Gmail messages",
   shared: "shared documents",
   files: "documents",
 };

@@ -29,7 +29,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from ..connectors.base import AuthState
 
@@ -38,7 +38,7 @@ from ..connectors.base import AuthState
 # Which stored credential a source signs in with. Three sources share
 # "graph", which is why the sign-in wizard is keyed on this rather than on
 # `source`.
-CredentialKind = Literal["graph", "github", "jira", "none"]
+CredentialKind = Literal["graph", "github", "jira", "gmail", "none"]
 
 
 class ConnectorAuth(BaseModel):
@@ -293,6 +293,15 @@ class GatewayHealth(BaseModel):
     state: Literal["ok", "needs_key", "unreachable"]
     providers: list[GatewayProvider]
     keys: list[GatewayKey] = []
+
+
+class GmailCredential(BaseModel):
+    email: str = Field(max_length=254)
+    app_password: SecretStr = Field(max_length=64)
+
+
+class GmailConnected(BaseModel):
+    ok: Literal[True]
 
 
 class CredentialStored(BaseModel):
@@ -824,6 +833,12 @@ class ServiceStatus(BaseModel):
     #: install catches up, which is a wait that spans several syncs and so
     #: cannot be told from the event stream.
     index: IndexState
+
+
+class AccountSyncResult(BaseModel):
+    account_id: str
+    items: int
+    failed: tuple[str, ...]
 
 
 class SyncStarted(BaseModel):

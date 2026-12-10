@@ -27,8 +27,11 @@ from chief_of_staff.agent.tools.calendar import build_calendar_tools
 from chief_of_staff.agent.tools.read import SNIPPET, build_read_tools
 from chief_of_staff.calendar.gate import CalendarGate, describe, expires_at
 from chief_of_staff.config import Settings
+from chief_of_staff.errors import UpstreamError
+from chief_of_staff.search import build
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
+from chief_of_staff.storage.vectors_repo import ItemVectorsRepo, VectorWrite
 from chief_of_staff.time_utils import isoformat, parse_iso, utc_now
 
 ME = "me@example.com"
@@ -252,6 +255,30 @@ class TestReadToolsSeeOnlyTheStore:
         rows = json.loads(tools["search_items"].invoke({"query": "Agenda"}))
         assert rows, "expected at least one hit to check"
         assert all(row["when"] for row in rows)
+
+    def test_search_keeps_keyword_matches_when_query_embedding_fails(self, db):
+        newest = f"outlook_calendar:event:{MINE}"
+        oldest = f"outlook_calendar:event:{THEIRS}"
+        db.executemany(
+            "UPDATE items SET occurs_at = ? WHERE item_key = ?",
+            [("2026-10-02T10:00:00Z", newest), ("2026-10-01T10:00:00Z", oldest)],
+        )
+        ItemVectorsRepo(db).put_many([VectorWrite(oldest, "h", [1.0, 0.0])], model="test")
+
+        def unavailable(_texts):
+            raise UpstreamError("lemonade", 500, "model unavailable")
+
+        backend = build("hybrid", embed=unavailable, model="test")
+        tools = {tool.name: tool for tool in build_read_tools(db, backend=backend)}
+        find = tools["search_items"].invoke
+
+        [dated] = json.loads(find({"query": "Agenda", "after": "2026-10-02"}))
+        assert dated["item_key"] == newest
+        assert "outside_requested_dates" not in dated
+
+        undated = json.loads(find({"query": "Agenda", "after": "2026-10-03"}))
+        assert {row["item_key"] for row in undated} == {newest, oldest}
+        assert all(row["outside_requested_dates"] for row in undated)
 
     def test_a_document_that_could_not_be_read_says_why(self, tools, db):
         """Measured on a reviewer, not imagined. Five documents indexed as

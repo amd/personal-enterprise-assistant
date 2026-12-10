@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from functools import partial
 
 from ..config import Tag
+from ..connectors.account_collection import AccountConnector, for_collection
 from ..connectors.base import Connector, FetchContext, FetchResult, Item, Outcome
 from ..connectors.outlook_calendar import OutlookCalendarConnector
 from ..connectors.registry import build_configured, safe_fetch
@@ -197,6 +198,7 @@ _NAMES_SHOWN = 5
 
 _NOUNS = {
     "outlook_mail": ("email", "emails"),
+    "gmail": ("email", "emails"),
     "outlook_calendar": ("event", "events"),
     "teams": ("message", "messages"),
     "jira": ("issue", "issues"),
@@ -284,6 +286,7 @@ def fetch_all_sources(
     scopes_repo: ScopesRepo,
     *,
     max_items: int = 200,
+    read_imap_cursor: Callable[[str], int] | None = None,
     runs_repo: RunsRepo | None = None,
     initial_lookback_days: int = 0,
     initial_max_items: int = 0,
@@ -352,6 +355,7 @@ def fetch_all_sources(
             chain_ids=identity.chain_ids,
             scopes=scopes_repo.refs_for(connector.name),
             max_items=limit,
+            read_imap_cursor=read_imap_cursor,
             # Bound to this connector's name here rather than passed down,
             # so a connector never has to know what it is called in order to
             # report where it has got to.
@@ -372,6 +376,9 @@ def persist(
     *,
     run_id: str,
     calendar_deleted_ids: list[str] | None = None,
+    imap_cursor: tuple[str, int] | None = None,
+    gmail_unread: dict[str, bool] | None = None,
+    additional_cursors: tuple[tuple[str, int], ...] = (),
 ) -> tuple[WriteResult, int, int]:
     """Cluster and store. Returns (write counts, clusters, merges).
 
@@ -401,7 +408,7 @@ def persist(
     treatment.
     """
     calendar_deleted_ids = calendar_deleted_ids or []
-    if not items and not calendar_deleted_ids:
+    if not any((items, calendar_deleted_ids, imap_cursor, gmail_unread, additional_cursors)):
         return WriteResult(), 0, 0
 
     if items:
@@ -420,6 +427,12 @@ def persist(
             if clustered is not None
             else WriteResult()
         )
+        if gmail_unread:
+            repo.refresh_gmail_flags(gmail_unread)
+        if imap_cursor:
+            repo.advance_imap_cursor(*imap_cursor)
+        for cursor in additional_cursors:
+            repo.advance_imap_cursor(*cursor)
         repo.mark_calendar_deleted(calendar_deleted_ids)
         merges = repo.record_aliases(clustered.aliases) if clustered is not None else 0
     return write, len(clustered.clusters) if clustered is not None else 0, merges
@@ -430,11 +443,11 @@ def _reconcile_calendar(
     repo: ItemsRepo,
     connector: OutlookCalendarConnector | None,
     ctx: FetchContext,
+    bound: AccountConnector | None = None,
 ) -> tuple[list[str], list[Item], int]:
     """Verify missing cached events individually after a complete calendar view."""
-    calendar_result = next(
-        (result for result in results if result.source == "outlook_calendar"), None
-    )
+    source = bound.name if bound else "outlook_calendar"
+    calendar_result = next((result for result in results if result.source == source), None)
     if (
         connector is None
         or calendar_result is None
@@ -455,7 +468,10 @@ def _reconcile_calendar(
         return [], [], 0
 
     fetched_ids = {item.external_id for item in calendar_result.items}
-    cached_ids = repo.calendar_events_overlapping(starts_at, ends_at, limit=2 * limit)
+    namespace = bound.namespace if bound and not bound.legacy else None
+    cached_ids = repo.calendar_events_overlapping(
+        starts_at, ends_at, limit=2 * limit, namespace=namespace
+    )
     missing_ids = [event_id for event_id in cached_ids if event_id not in fetched_ids][:limit]
     deleted_ids: list[str] = []
     refreshed: list[Item] = []
@@ -463,7 +479,9 @@ def _reconcile_calendar(
 
     for event_id in missing_ids:
         try:
-            refreshed.append(connector.lookup_event(event_id, ctx))
+            remote_id = event_id.removeprefix(namespace) if namespace else event_id
+            item = connector.lookup_event(remote_id, ctx)
+            refreshed.append(bound.bind_item(item) if bound else item)
         except AuthError:
             lookup_errors += 1
         except UpstreamError as exc:
@@ -745,6 +763,7 @@ def collect(
     review: bool = True,
     initial_lookback_days: int = 0,
     initial_max_items: int = 0,
+    account_target: tuple[str, str] | None = None,
 ) -> CollectResult:
     """One full pass: identity, fetch, cluster, persist, record."""
     run_id = run_id or new_run_id()
@@ -752,17 +771,21 @@ def collect(
     stages = StageLog(run_id=run_id)
     emit("collect.start", run_id=run_id, window_hours=window.lookback_hours)
 
+    # Listed before fetching starts, so the log says what is coming.
+    connectors = for_collection(items_repo.connection, account_target)
+    if account_target and not connectors:
+        raise ValueError("Account has no connected sync sources.")
+
     # The run row must exist before source_status, which references it.
     if runs_repo is not None:
         runs_repo.start(run_id, window, trigger=trigger)
 
-    # Listed before fetching starts, so the log says what is coming.
-    connectors = build_configured()
-
     graph_client = graph or GraphClient()
     log_line("identity: looking up you and your org chain…", force=True)
     with stages.span(IDENTITY) as identity_span:
-        identity = resolve_identity(graph_client, with_chain=with_chain)
+        identity = (
+            Identity() if account_target else resolve_identity(graph_client, with_chain=with_chain)
+        )
         identity_span.items_out = len(identity.people)
         if identity.error:
             identity_span.outcome = "degraded"
@@ -824,6 +847,7 @@ def collect(
             scopes_repo,
             max_items=max_items,
             runs_repo=runs_repo,
+            read_imap_cursor=items_repo.imap_cursor,
             initial_lookback_days=initial_lookback_days,
             initial_max_items=initial_max_items,
             on_result=source_done,
@@ -832,16 +856,19 @@ def collect(
             connectors=connectors,
         )
         items = [item for result in results for item in result.items]
-        calendar_connector = next(
-            (c for c in connectors if isinstance(c, OutlookCalendarConnector)), None
-        )
-        calendar_deleted_ids, calendar_refreshed, calendar_lookup_errors = _reconcile_calendar(
-            results,
-            items_repo,
-            calendar_connector,
-            FetchContext(window=window, me=identity.me),
-        )
-        items.extend(calendar_refreshed)
+        calendar_deleted_ids: list[str] = []
+        calendar_lookup_errors = 0
+        for entry in connectors:
+            bound = entry if isinstance(entry, AccountConnector) else None
+            inner = bound.inner if bound else entry
+            if isinstance(inner, OutlookCalendarConnector):
+                deleted, refreshed, errors = _reconcile_calendar(
+                    results, items_repo, inner,
+                    FetchContext(window=window, me=bound.identity if bound else identity.me), bound,
+                )
+                calendar_deleted_ids.extend(deleted)
+                items.extend(refreshed)
+                calendar_lookup_errors += errors
         fetch_span.items_in = len(results)
         fetch_span.items_out = len(items)
         # Per-source counts are in `source_status` too, but carrying them here
@@ -864,6 +891,8 @@ def collect(
             items_repo,
             run_id=run_id,
             calendar_deleted_ids=calendar_deleted_ids,
+            gmail_unread={key: flag for r in results for key, flag in r.gmail_unread.items()},
+            additional_cursors=tuple(r.imap_cursor for r in results if r.imap_cursor),
         )
         cluster_span.items_out = clusters
         cluster_span.detail.update(

@@ -1,0 +1,362 @@
+# Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
+# SPDX-License-Identifier: MIT
+"""Exercise account lifecycle through its HTTP API and real SQLite with an isolated vault."""
+
+import base64
+import json
+
+import httpx
+import keyring
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from chief_of_staff.api.deps import db_dep
+from chief_of_staff.api.routes import connections as api
+from chief_of_staff.auth.graph_auth import GraphAuth
+from chief_of_staff.auth.secrets import SecretStore
+from chief_of_staff.connectors.account_factory import build_scoped_connector
+from chief_of_staff.deployment import load_deployment
+from chief_of_staff.storage.connection_accounts import AccountRepo
+from chief_of_staff.storage.db import connect
+from chief_of_staff.storage.migrate import migrate
+
+
+@pytest.fixture
+def fixture(tmp_path, monkeypatch):
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    data = {}
+    monkeypatch.setattr(keyring, "get_password", lambda service, name: data.get((service, name)))
+    monkeypatch.setattr(
+        keyring, "set_password", lambda service, name, value: data.update({(service, name): value})
+    )
+    monkeypatch.setattr(
+        keyring, "delete_password", lambda service, name: data.pop((service, name), None)
+    )
+    path = tmp_path / "deployment.json"
+    monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(path))
+    db = connect(tmp_path / "db")
+    migrate(db)
+    app = FastAPI()
+    app.include_router(api.router)
+    app.dependency_overrides[db_dep] = lambda: db
+    with TestClient(app) as client:
+        yield client, db, path
+    db.close()
+
+
+def spec(kind, method, name=None, **extra):
+    return {"id": name or kind, "type": kind, "label": name or kind, "authMethod": method, **extra}
+
+
+def profile(path, *entries):
+    path.write_text(json.dumps({"schemaVersion": 1, "connections": list(entries)}))
+
+
+def new(client, cid):
+    base = f"/connections/{cid}/accounts"
+    response = client.post(base)
+    assert response.status_code == 201, response.text
+    return base + "/" + response.json()["id"]
+
+
+def test_gmail_restart_rotation_and_sibling(fixture, monkeypatch):
+    from chief_of_staff.errors import AuthError
+    from chief_of_staff.integrations import gmail_imap
+
+    client, _db, path = fixture
+    original = spec("gmail", "app-password")
+    profile(path, original)
+
+    def validate(email, key):
+        if key == "b" * 16:
+            raise AuthError("gmail", "invalid")
+
+    monkeypatch.setattr(gmail_imap, "verify_mailbox", validate)
+    first, second = new(client, "gmail"), new(client, "gmail")
+    for address, url in (("first@gmail.com", first), ("second@gmail.com", second)):
+        assert (
+            client.post(
+                url + "/verify", json={"email": address, "credential": "a" * 16}
+            ).status_code
+            == 200
+        )
+    assert (
+        client.post(
+            first + "/verify", json={"email": "first@gmail.com", "credential": "b" * 16}
+        ).status_code
+        == 400
+    )
+    assert (
+        client.post(
+            first + "/verify", json={"email": "other@gmail.com", "credential": "a" * 16}
+        ).status_code
+        == 409
+    )
+    reopened = connect(path.parent / "db")
+    repo = AccountRepo(reopened)
+    acc = repo.account("gmail", first.split("/")[-1])
+    assert acc.store().get_json("gmail.personal.imap")["app_password"] == "a" * 16
+    assert SecretStore().get_json("gmail.personal.imap") is None
+    profile(path, spec("microsoft", "device-code"), dict(original, label="Renamed"))
+    current = load_deployment().connections[-1]
+    assert build_scoped_connector(acc, current, "gmail").is_configured()
+    repo.mark_expired(acc)
+    rows = client.get("/connections").json()["connections"][1]["accounts"]
+    assert [r["status"] for r in rows] == ["reauth_required", "connected"]
+    assert client.delete(first).status_code == 204
+    assert not acc.store().has("gmail.personal.imap")
+    assert len(repo.accounts_for("gmail")) == 1
+    reopened.close()
+
+
+def test_jira_endpoint_change_refuses_stale_submission_and_old_credential(fixture, monkeypatch):
+    from chief_of_staff.integrations.jira.mcp_client import JiraMCPClient
+
+    client, db, path = fixture
+    old, new_endpoint = "https://one.example.test/jira", "https://two.example.test/jira"
+    profile(path, spec("jira", "mcp-basic", endpoint=old))
+    calls = []
+
+    def probe(self, name, args):
+        calls.append((self.url(), self.authorization()))
+        return {"issues": []}
+
+    monkeypatch.setattr(JiraMCPClient, "call_tool", probe)
+    url = new(client, "jira")
+    body = {"email": "test@example.test", "credential": "demo", "expected_endpoint": old}
+    assert client.post(url + "/verify", json=body).status_code == 200
+    assert calls[-1][0] == old
+    account = AccountRepo(db).accounts_for("jira")[0]
+    profile(path, spec("jira", "mcp-basic", endpoint=new_endpoint))
+    with pytest.raises(ValueError, match="Reconnect"):
+        build_scoped_connector(account, load_deployment().connections[0], "jira")
+    assert client.post(url + "/verify", json=body).status_code == 409
+    assert len(calls) == 1
+    assert (
+        client.get("/connections").json()["connections"][0]["accounts"][0]["status"]
+        == "reauth_required"
+    )
+    assert (
+        client.post(
+            url + "/verify", json=dict(body, expected_endpoint=new_endpoint, credential="fresh")
+        ).status_code
+        == 200
+    )
+    assert calls[1][0] == new_endpoint and calls[0][1] != calls[1][1]
+    assert not account.store().has("jira.mcp_authorization")
+
+
+def test_adoption_and_disconnect_do_not_resurrect_legacy_account(fixture):
+    client, _db, path = fixture
+    spec1 = spec("gmail", "app-password", "gmail-1")
+    spec2 = spec("gmail", "app-password", "gmail-2")
+    profile(path, spec1, spec2)
+    SecretStore().set_json(
+        "gmail.personal.imap", {"email": "legacy@gmail.com", "app_password": "z" * 16}
+    )
+    rows = client.get("/connections").json()["connections"]
+    a = rows[0]["accounts"][0]
+    assert a["legacy"] and a["identity"] == "legacy@gmail.com"
+    assert not rows[1]["accounts"]
+    profile(path, spec2, dict(spec1, label="Changed label"))
+    assert client.get("/connections").json()["connections"][1]["accounts"] == [a]
+    assert client.delete("/connections/gmail-1/accounts/" + a["id"]).status_code == 204
+    assert not SecretStore().has("gmail.personal.imap")
+    assert all(not row["accounts"] for row in client.get("/connections").json()["connections"])
+
+
+def test_ms_accounts_have_separate_device_flows_and_principals(fixture, monkeypatch):
+    from chief_of_staff.auth.graph_auth import DeviceCode
+
+    client, db, path = fixture
+    tenant = "21f5d44e-0d74-4d52-a8c8-477d1fd9ab42"
+    profile(path, spec("microsoft", "device-code", tenantId=tenant))
+    current = {"subject": "one", "email": "first@org.test"}
+
+    def start(self):
+        self._store.set("graph.devicecode", "pending")
+        return DeviceCode("user", "https://example.test", "device", 5, 900, "message")
+
+    def finish(self):
+        assert self._store.get("graph.devicecode") == "pending"
+        payload = {
+            "upn": current["email"],
+            "tid": tenant,
+            "oid": current["subject"],
+            "scp": "Mail.Read",
+        }
+        jwt = (
+            "x."
+            + base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
+            + ".x"
+        )
+        self._store.set_json("graph.token", {"access_token": jwt, "refresh_token": "test"})
+        self._store.delete("graph.devicecode")
+        return self.identity()
+
+    monkeypatch.setattr(GraphAuth, "start", start)
+    monkeypatch.setattr(GraphAuth, "poll_once", finish)
+    monkeypatch.setattr(
+        api.GraphClient,
+        "me",
+        lambda self: {"id": current["subject"], "userPrincipalName": current["email"]},
+    )
+    first, second = new(client, "microsoft"), new(client, "microsoft")
+    for url in (first, second):
+        assert client.post(url + "/start", json={"expected_tenant_id": tenant}).status_code == 200
+    assert client.post(first + "/finish").status_code == 200
+    current.update(subject="two", email="second@org.test")
+    assert client.post(second + "/finish").status_code == 200
+    current.update(subject="other", email="first@org.test")
+    assert client.post(first + "/start", json={"expected_tenant_id": tenant}).status_code == 200
+    assert client.post(first + "/finish").status_code == 409
+    left, right = AccountRepo(db).accounts_for("microsoft")
+    assert left.store().get("graph.token") != right.store().get("graph.token")
+    assert GraphAuth(left.store()).principal() == tenant + "/one"
+    assert GraphAuth(right.store()).principal() == tenant + "/two"
+    assert client.delete(first).status_code == 204
+    assert GraphAuth(right.store()).is_authenticated()
+
+
+def test_gateway_verifies_key_before_activation(fixture, monkeypatch):
+    client, db, path = fixture
+    endpoint = "https://llm.example.test/v1"
+    profile(path, spec("gateway", "bearer-key", endpoint=endpoint))
+    calls = []
+
+    class Gateway:
+        def __init__(self, **kw):
+            assert kw["follow_redirects"] is False
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get(self, url, headers=None):
+            calls.append(url)
+            return (
+                httpx.Response(200, json={"data": []})
+                if headers == {"Authorization": "Bearer valid"}
+                else httpx.Response(401)
+            )
+
+    monkeypatch.setattr(api.httpx, "Client", Gateway)
+    url = new(client, "gateway")
+    assert (
+        client.post(
+            url + "/verify", json={"expected_endpoint": endpoint, "credential": "valid"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.post(
+            url + "/verify", json={"expected_endpoint": endpoint, "credential": "bad"}
+        ).status_code
+        == 400
+    )
+    assert calls == [endpoint + "/models"] * 4
+    account = AccountRepo(db).accounts_for("gateway")[0]
+    assert account.store().get("gateway.key") == "valid"
+
+
+def test_legacy_jira_preserves_subject_and_auth_method(fixture, monkeypatch):
+    from chief_of_staff.auth.connect import basic_header
+    from chief_of_staff.integrations.jira.mcp_client import JiraMCPClient
+
+    client, _db, path = fixture
+    endpoint = "https://jira.example.test/mcp"
+    profile(
+        path,
+        spec("jira", "mcp-pat", "pat", endpoint=endpoint),
+        spec("jira", "mcp-basic", "cloud", endpoint=endpoint),
+    )
+    old = SecretStore()
+    old.set("jira.mcp_url", endpoint)
+    old.set("jira.mcp_authorization", basic_header("person@example.test", "old"))
+    rows = client.get("/connections").json()["connections"]
+    assert rows[0]["accounts"] == []
+    account = rows[1]["accounts"][0]
+    assert account["identity"] == "person@example.test"
+    url = "/connections/cloud/accounts/" + account["id"] + "/verify"
+    monkeypatch.setattr(JiraMCPClient, "call_tool", lambda *args: {"issues": []})
+    body = {"expected_endpoint": endpoint, "email": "other@example.test", "credential": "new"}
+    assert client.post(url, json=body).status_code == 409
+    assert old.get("jira.mcp_authorization") == basic_header("person@example.test", "old")
+    assert client.post(url, json=dict(body, email="person@example.test")).status_code == 200
+    assert old.get("jira.mcp_authorization") == basic_header("person@example.test", "new")
+
+
+def test_jira_cloud_accounts_verify_fetch_and_keep_site_and_subject(fixture):
+    from datetime import UTC, datetime
+
+    import respx
+
+    from chief_of_staff.connectors.base import FetchContext, Outcome
+    from chief_of_staff.time_utils import Window
+
+    client, db, path = fixture
+    profile(path, spec("jira", "cloud-api-token", "cloud"))
+    one, two = new(client, "cloud"), new(client, "cloud")
+    alpha = "https://alpha.atlassian.net"
+    beta = "https://beta.atlassian.net"
+    email = "tester@example.test"
+    body = {"site_url": alpha, "email": email, "credential": "example-token"}
+
+    with respx.mock(assert_all_called=False) as mock:
+        assert (
+            client.post(one + "/verify", json=dict(body, site_url=alpha + "/x")).status_code == 422
+        )
+        assert not mock.calls
+        me = mock.get(alpha + "/rest/api/3/myself").respond(json={"accountId": "alpha-id"})
+        mock.get(beta + "/rest/api/3/myself").respond(json={"accountId": "beta-id"})
+        for site in [alpha, beta]:
+            mock.get(site + "/rest/api/3/mypermissions").respond(
+                json={"permissions": {"BROWSE_PROJECTS": {"havePermission": True}}}
+            )
+            mock.get(site + "/rest/api/3/search/jql").respond(
+                json={"issues": [{"key": "DEMO-4", "fields": {"summary": "Known " + site}}]}
+            )
+        for site, url in [(alpha, one), (beta, two)]:
+            response = client.post(url + "/verify", json=dict(body, site_url=site))
+            assert response.status_code == 200, response.text
+            assert response.json()["site_url"] == site
+            assert response.json()["identity"] == email
+        # An existing account can never forward its replacement token to another site.
+        count = len(mock.calls)
+        assert client.post(one + "/verify", json=dict(body, site_url=beta)).status_code == 409
+        assert len(mock.calls) == count
+        now = datetime.now(UTC)
+        ctx = FetchContext(window=Window(now, now, 1, "manual"), me=email)
+        for account, site in zip(AccountRepo(db).accounts_for("cloud"), (alpha, beta), strict=True):
+            connector = build_scoped_connector(account, load_deployment().connections[0], "jira")
+            result = connector.fetch(ctx)
+            assert result.outcome == Outcome.OK
+            assert [(i.external_id, i.title, i.url) for i in result.items] == [
+                ("DEMO-4", "DEMO-4: Known " + site, site + "/browse/DEMO-4")
+            ]
+        account = AccountRepo(db).accounts_for("cloud")[0]
+        initial = account.store().get("jira.mcp_authorization")
+        me.respond(json={"accountId": "another"})
+        assert (
+            client.post(one + "/verify", json=dict(body, credential="replacement")).status_code
+            == 409
+        )
+        assert account.store().get("jira.mcp_authorization") == initial
+        connector = build_scoped_connector(account, load_deployment().connections[0], "jira")
+        assert connector.fetch(ctx).outcome == Outcome.FAILED
+        me.respond(json={"accountId": "alpha-id"})
+        mock.get(alpha + "/rest/api/3/mypermissions").respond(
+            json={"permissions": {"BROWSE_PROJECTS": {"havePermission": False}}}
+        )
+        assert client.post(one + "/verify", json=body).status_code == 400
+        assert account.store().get("jira.mcp_authorization") == initial
+        me.respond(302, headers={"Location": "https://other.example.test/"})
+        assert client.post(one + "/verify", json=body).status_code == 400
+        assert all(
+            call.request.url.host in {"alpha.atlassian.net", "beta.atlassian.net"}
+            for call in mock.calls
+        )

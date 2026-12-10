@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pytest
 
+from chief_of_staff.search import build
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
 from chief_of_staff.storage.vectors_repo import ItemVectorsRepo, VectorWrite, pack, unpack
@@ -74,6 +75,26 @@ class TestStaleness:
         repo._conn.execute("UPDATE items SET content_hash = 'hash-2' WHERE item_key = 'a'")
         assert "a" in pending_keys(repo)
 
+    def test_hybrid_search_uses_current_text_while_reembedding_is_pending(self, repo):
+        conn = repo._conn
+        conn.execute(
+            "UPDATE items SET body = 'Thursday', content_hash = 'hash-2' WHERE item_key = 'a'"
+        )
+        repo.put_many([VectorWrite("a", "hash-2", [1.0, 0.0], loc="slide 7")], model=MODEL)
+        search = build("hybrid", embed=lambda text: [[1.0, 0.0]], model=MODEL)
+
+        [before] = search.search(conn, "Thursday", 10)
+        assert before.loc == "slide 7"
+
+        conn.execute(
+            "UPDATE items SET body = 'Friday', content_hash = 'hash-3' WHERE item_key = 'a'"
+        )
+
+        assert search.search(conn, "Thursday", 10) == []
+        [after] = search.search(conn, "Friday", 10)
+        assert after.body == "Friday"
+        assert after.loc == ""
+
     def test_another_model_has_its_own_coverage(self, repo):
         """Vectors from different models are not interchangeable, so embedding
         under one name leaves the other with nothing."""
@@ -86,8 +107,9 @@ class TestStaleness:
 
 class TestStorage:
     def test_re_embedding_replaces_rather_than_duplicates(self, repo):
-        repo.put_many([VectorWrite("a", "h1", [1.0, 0.0])], model=MODEL)
-        repo.put_many([VectorWrite("a", "h2", [0.0, 1.0])], model=MODEL)
+        repo.put_many([VectorWrite("a", "hash-1", [1.0, 0.0])], model=MODEL)
+        repo._conn.execute("UPDATE items SET content_hash = 'hash-2' WHERE item_key = 'a'")
+        repo.put_many([VectorWrite("a", "hash-2", [0.0, 1.0])], model=MODEL)
         stored = repo.load(MODEL)
         assert stored.keys == ["a"]
         assert unpack(stored.buffer) == [0.0, 1.0]
@@ -108,8 +130,8 @@ class TestStorage:
         """
         repo.put_many(
             [
-                VectorWrite("a", "h", [1.0, 0.0], chunk_index=0, loc="slide 1"),
-                VectorWrite("a", "h", [0.0, 1.0], chunk_index=1, loc="slide 7"),
+                VectorWrite("a", "hash-1", [1.0, 0.0], chunk_index=0, loc="slide 1"),
+                VectorWrite("a", "hash-1", [0.0, 1.0], chunk_index=1, loc="slide 7"),
             ],
             model=MODEL,
         )
@@ -123,8 +145,8 @@ class TestStorage:
     def test_mixed_dimensions_under_one_model_are_refused(self, repo):
         """One model name must mean one geometry. Reshaping anyway would
         compare vectors that share no space and rank the result confidently."""
-        repo.put_many([VectorWrite("a", "h", [1.0, 0.0])], model=MODEL)
-        repo.put_many([VectorWrite("b", "h", [1.0, 0.0, 0.0])], model=MODEL)
+        repo.put_many([VectorWrite("a", "hash-1", [1.0, 0.0])], model=MODEL)
+        repo.put_many([VectorWrite("b", "hash-1", [1.0, 0.0, 0.0])], model=MODEL)
         with pytest.raises(ValueError, match="mixed dimensions"):
             repo.load(MODEL)
 
@@ -132,9 +154,9 @@ class TestStorage:
         assert repo.put_many([], model=MODEL) == 0
 
     def test_a_deleted_item_takes_its_vector_with_it(self, repo):
-        repo.put_many([VectorWrite("a", "h", [1.0, 0.0])], model=MODEL)
+        repo.put_many([VectorWrite("a", "hash-1", [1.0, 0.0])], model=MODEL)
         repo._conn.execute("DELETE FROM items WHERE item_key = 'a'")
-        assert repo.load(MODEL).keys == []
+        assert repo.chunk_count(MODEL) == 0
 
 
 class TestCoverage:

@@ -43,8 +43,9 @@ ANON_HOURLY = 60
 
 
 class GitHubClient:
-    def __init__(self, store: SecretStore | None = None) -> None:
+    def __init__(self, store: SecretStore | None = None, *, allow_environment: bool = True) -> None:
         self._store = store or SecretStore()
+        self._allow_environment = allow_environment
 
     # -- credentials ------------------------------------------------------
 
@@ -55,7 +56,7 @@ class GitHubClient:
         credential store, then the store that onboarding writes to.
         """
         env = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-        if env:
+        if self._allow_environment and env:
             return env
         return self._store.get(CREDENTIAL_NAME) or ""
 

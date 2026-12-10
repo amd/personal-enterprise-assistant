@@ -192,12 +192,15 @@ class ItemVectorsRepo:
         return len(rows)
 
     def load(self, model: str) -> VectorSet:
-        """Every vector for ``model``, with the per-row labels ranking needs.
+        """Current vectors for ``model``, with the per-row labels ranking needs.
 
         One buffer rather than a list of blobs so the caller can reshape it
         into a matrix without a per-row copy. Returns an empty result rather
         than raising when nothing is embedded yet -- "no vectors" is a state
         the backend reports, not a failure.
+
+        An item can change before its vectors are replaced. Only a matching
+        hash can rank the current content or locate a chunk within it.
 
         **``keys`` repeats.** One row is one chunk, so a 14-chunk mail appears
         fourteen times and ``keys[i]`` names the item that row ``i`` belongs
@@ -210,8 +213,13 @@ class ItemVectorsRepo:
         """
         with guard(self._conn):
             rows = self._conn.execute(
-                "SELECT item_key, chunk_index, dim, vec, loc, modality FROM item_vectors "
-                "WHERE model = ? ORDER BY item_key, chunk_index",
+                """
+                SELECT v.item_key, v.chunk_index, v.dim, v.vec, v.loc, v.modality
+                  FROM item_vectors v
+                  JOIN items i ON i.item_key = v.item_key
+                 WHERE v.model = ? AND v.content_hash IS i.content_hash
+                 ORDER BY v.item_key, v.chunk_index
+                """,
                 (model,),
             ).fetchall()
         if not rows:

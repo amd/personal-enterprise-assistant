@@ -163,6 +163,9 @@ class FetchResult:
     # reconciliation data, not telemetry.
     source_snapshot_ids: frozenset[str] | None = field(default=None, repr=False)
 
+    imap_cursor: tuple[str, int] | None = None
+    gmail_unread: dict[str, bool] = field(default_factory=dict, repr=False)
+
     @property
     def ok(self) -> bool:
         return self.outcome in (Outcome.OK, Outcome.PARTIAL)
@@ -206,6 +209,8 @@ class FetchContext:
     #: first run moves a gigabyte, and ``files``, which walks and extracts
     #: hundreds of documents. Use ``progress()`` rather than calling it.
     on_progress: Callable[[int, int], None] | None = None
+
+    read_imap_cursor: Callable[[str], int] | None = None
 
     def progress(self, done: int, total: int) -> None:
         """Report "done of total" to whoever is listening, if anyone is.

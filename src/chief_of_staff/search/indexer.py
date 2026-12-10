@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from ..errors import CosError
+from ..errors import CosError, UpstreamError
 from ..events import emit
 from ..storage.vectors_repo import ItemVectorsRepo, Pending, VectorWrite
 from .vector import Embedder
@@ -89,6 +89,10 @@ EMBED_BATCH = 8192
 # are halved and retried once: an item embedded from less text is worth far
 # more than an item with no vector at all.
 RETRY_DIVISOR = 2
+
+# Leave room below llama-server's 512-token physical batch for special
+# tokens. A UTF-8 byte budget also bounds input that tokenizes one byte at a time.
+PHYSICAL_BATCH_RETRY_BYTES = 480
 
 # Large enough that request overhead stops mattering, small enough that one
 # failure does not cost a hundred items' work.
@@ -289,6 +293,30 @@ def capacity_error(embed: Embedder, *, chars: int = EMBED_CHARS) -> str:
     return ""
 
 
+def _embed_text_batch(
+    embed: Embedder, texts: list[str], model: str
+) -> tuple[list[list[float]], list[str]]:
+    try:
+        return embed(texts), texts
+    except (CosError, ValueError) as exc:
+        emit("index.batch_retrying", model=model, size=len(texts), error=str(exc)[:200])
+
+    halved = [text[: len(text) // RETRY_DIVISOR] for text in texts]
+    try:
+        return embed(halved), halved
+    except UpstreamError as exc:
+        if exc.status != 500 or "physical batch size" not in exc.body.casefold():
+            raise
+
+    # Retry from the original chunks so a short sibling keeps its full text.
+    # Dropping an incomplete UTF-8 code point keeps each prefix valid.
+    capped = [
+        text.encode("utf-8")[:PHYSICAL_BATCH_RETRY_BYTES].decode("utf-8", errors="ignore")
+        for text in texts
+    ]
+    return embed(capped), capped
+
+
 def index_vectors(
     conn: sqlite3.Connection,
     embed: Embedder,
@@ -330,28 +358,22 @@ def index_vectors(
         plans = [(p, embeddable_chunks(p.title, p.body)) for p in group]
         texts = [text for _, parts in plans for _, text in parts]
         try:
-            vectors = embed(texts)
+            vectors, embedded_texts = _embed_text_batch(embed, texts, model)
         except (CosError, ValueError) as exc:
-            emit("index.batch_retrying", model=model, size=len(texts), error=str(exc)[:200])
-            try:
-                vectors = embed([t[: len(t) // RETRY_DIVISOR] for t in texts])
-                shortened += len(group)
-            except (CosError, ValueError) as retry_exc:
-                failed += len(group)
-                last_error = str(retry_exc)[:300]
-                emit(
-                    "index.batch_failed",
-                    model=model,
-                    size=len(texts),
-                    error=last_error[:200],
-                )
-                if on_progress is not None:
-                    on_progress(embedded, failed, len(pending))
-                continue
+            failed += len(group)
+            last_error = str(exc)[:300]
+            emit("index.batch_failed", model=model, size=len(texts), error=last_error[:200])
+            if on_progress is not None:
+                on_progress(embedded, failed, len(pending))
+            continue
 
         writes: list[VectorWrite] = []
         cursor = 0
         for item, parts in plans:
+            shortened += any(
+                chunk_text != embedded_texts[cursor + offset]
+                for offset, (_, chunk_text) in enumerate(parts)
+            )
             for offset, (chunk_index, chunk_text) in enumerate(parts):
                 writes.append(
                     VectorWrite(

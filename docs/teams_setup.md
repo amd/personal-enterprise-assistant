@@ -3,16 +3,14 @@
 [Documentation](README.md) / Teams setup
 
 **Connect Microsoft once for Mail, Calendar and Teams.** There is no separate
-Teams sign-in, API key, or Teams code to obtain. You need your AMD work account
+Teams sign-in, API key, or Teams code to obtain. You need your authorized work or school account
 and access to Microsoft's sign-in service.
 
 ## 1. Get the code in Chief of Staff
 
-Open **Settings > Onboarding**. Choose **Next** from **LLM gateway** to reach
-**Microsoft** (screen 2 of 5). If it already says **Connected**, check the
-account and the Teams status below it; you may already be done.
-
-![Microsoft onboarding in dark mode, with numbered instructions to copy a one-time code, open the sign-in page and wait for confirmation](images/onboarding-microsoft-dark.png)
+Open **Settings → Onboarding** and navigate to the Microsoft connection. Select
+**Work or school account**, then choose **Add account**. To renew an existing
+session, choose **Reconnect** beside the account.
 
 On the Microsoft screen:
 
@@ -33,7 +31,7 @@ for your sign-in.
 ## 2. Enter it on Microsoft's page
 
 Enter the code **from Chief of Staff into the Microsoft page**, then follow
-Microsoft's prompts to sign in with your AMD work account and complete any
+Microsoft's prompts to sign in with your authorized work or school account and complete any
 required MFA or approval. Check the account and application shown before
 continuing; cancel if this is not a sign-in you started.
 
@@ -44,32 +42,19 @@ continuing; cancel if this is not a sign-in you started.
 - Return to Chief of Staff when the browser says you have completed sign-in.
   There is no browser-issued code or token to paste into the app afterward.
 
-## 3. Check Teams, then sync
+## 3. Check the connection
 
-Wait for the app to say **Signed in as…**. When you revisit the Microsoft
-screen, it shows **Connected — signed in as…** and a **Sign in again** button.
-Check the **Mail**, **Calendar** and **Teams** rows beneath it.
-
-![Microsoft onboarding after connection, showing the signed-in account and separate Mail, Calendar and Teams status rows](images/onboarding-teams-dark.png)
-
-**Teams is a status row on Microsoft, not another onboarding screen.**
-The app obtains its Teams session in the background using the Microsoft
-refresh token. You do not provide a second credential.
-
-An OK Teams row means a Teams session is available; it is not proof that all
-messages have been fetched. A cached session can pass this check without a
-fresh message request.
-
-Finish onboarding and choose **Start first sync** when you are ready; on an
-existing setup, run **Sync**. Signing in or closing onboarding does not start
-a sync by itself. Check the sync activity for Teams results or a source failure.
+Return to Chief of Staff and wait for the account to show **Connected**. Teams uses
+the same Microsoft sign-in. Choose **Start first sync** on a new installation or
+**Sync** beside the account. Check the resulting activity for Teams messages or a
+reported source failure.
 
 ## Reconnect or recover
 
 | What you see | What to do |
 |---|---|
-| Microsoft is already connected | No new code is needed. To renew the session, choose **Sign in again** and complete the same browser flow. |
-| “Your Microsoft session has ended” or `expired` | Reconnect on **Settings > Onboarding > Microsoft**. If an automatically opened screen still shows **Signed in**, use **Sign in with a different account** to begin the browser flow again. |
+| Microsoft is already connected | No new code is needed. To renew the session, choose **Reconnect** and complete the same browser flow. |
+| “Your Microsoft session has ended” or `expired` | Reconnect on **Settings > Onboarding > Microsoft**. Choose **Reconnect** next to the affected account. |
 | No code, or sign-in fails before opening the browser | Check network access to Microsoft, then leave and reopen the Microsoft screen. |
 | Browser rejects an expired code | Return to Microsoft onboarding and restart the flow. Use the code currently displayed; reopening before expiry may intentionally show the same still-valid code. |
 | Browser completes, app still waits | Leave the app open for its next check. Avoid running several sign-in attempts at once. If it stays stuck, leave and reopen the Microsoft screen. |
@@ -82,10 +67,9 @@ Prefer a terminal? Microsoft sign-in and a test Teams fetch are in the
 
 ## Limits and credential safety
 
-- **Teams access is best-effort.** Microsoft doesn't offer an approved way for
-  apps like this one to read Teams chats at AMD, so the app uses the same
-  connection the Teams web client uses. Microsoft can change it without
-  notice. A successful Microsoft sign-in does not guarantee Teams availability.
+- **Teams access is best-effort.** The connector uses the Teams web client's session
+  flow. Microsoft can change it and your tenant can restrict it. Check sync results
+  separately for Teams, mail and calendar.
 - **This is recent chat activity, not a complete Teams archive.** The connector
   examines at most 50 conversations and reads text/rich-text history for
   active chats: up to three pages of 50 messages per chat, with a shared cap

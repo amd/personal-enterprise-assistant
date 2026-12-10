@@ -23,7 +23,7 @@ import time
 
 import pytest
 
-from chief_of_staff.config import Settings
+from chief_of_staff.config import ModelSettings, Settings
 from chief_of_staff.models.lemonade import LemonadeStatus, Mode
 from chief_of_staff.models.provider import (
     env_var_name,
@@ -57,13 +57,15 @@ class FakeSupervisor:
 # about the thread wrapper's own behaviour, and `_reassert_cloud_provider`'s
 # logic (not exercised here -- see `TestReassertsTheCloudProvider`) only reads
 # `settings.models`.
-_SETTINGS = Settings()
+def _gateway_settings() -> Settings:
+    return Settings(models={"cloud_base_url": "https://llm-api.example.test/OpenAI"})
+
 
 
 #: Where the one gateway key lives, derived rather than spelled -- the name
 #: is a product of `KEY_NAME`, and a literal here would silently stop
 #: matching the moment that map changes.
-_KEY_ENTRY = key_store_name(_SETTINGS.models.cloud_provider_name)
+_KEY_ENTRY = key_store_name(ModelSettings().cloud_provider_name)
 
 
 @pytest.fixture(autouse=True)
@@ -99,7 +101,7 @@ def no_real_credential_store(monkeypatch):
         "chief_of_staff.auth.secrets.SecretStore.set", lambda self, key, value: None
     )
     monkeypatch.setattr("chief_of_staff.auth.secrets.SecretStore.delete", lambda self, key: None)
-    for provider in onboarding_providers(_SETTINGS):
+    for provider in onboarding_providers(_gateway_settings()):
         monkeypatch.delenv(env_var_name(provider), raising=False)
 
 
@@ -111,7 +113,7 @@ class TestItDoesNotMakeAnythingWait:
         a synchronous spawn would turn a fixed bug back into a worse one."""
         slow = FakeSupervisor(delay=5.0)
         began = time.monotonic()
-        thread = start_in_background(slow, _SETTINGS)  # type: ignore[arg-type]
+        thread = start_in_background(slow, _gateway_settings())  # type: ignore[arg-type]
         elapsed = time.monotonic() - began
 
         assert elapsed < 0.5, f"start_in_background blocked for {elapsed:.2f}s"
@@ -120,7 +122,7 @@ class TestItDoesNotMakeAnythingWait:
 
     def test_it_does_run(self):
         fake = FakeSupervisor()
-        start_in_background(fake, _SETTINGS).join(timeout=5)  # type: ignore[arg-type]
+        start_in_background(fake, _gateway_settings()).join(timeout=5)  # type: ignore[arg-type]
         assert fake.started.is_set()
 
 
@@ -139,7 +141,7 @@ class TestItCannotFailTheService:
         not to run. The degraded state they produce -- model stages skip -- is
         one this application already handles everywhere."""
         fake = FakeSupervisor(raises=boom)
-        thread = start_in_background(fake, _SETTINGS)  # type: ignore[arg-type]
+        thread = start_in_background(fake, _gateway_settings())  # type: ignore[arg-type]
         thread.join(timeout=5)
         assert not thread.is_alive(), "the thread must finish rather than die unhandled"
 
@@ -315,7 +317,7 @@ class TestReassertsTheCloudProvider:
         monkeypatch.setattr("chief_of_staff.models.provider.register_cloud_provider", fake_register)
 
         fake = FakeSupervisor()
-        start_in_background(fake, _SETTINGS).join(timeout=5)  # type: ignore[arg-type]
+        start_in_background(fake, _gateway_settings()).join(timeout=5)  # type: ignore[arg-type]
 
         assert sent["base_url"] == "http://127.0.0.1:13305"
         assert sent["api_key"] == "a-stored-key"
@@ -334,7 +336,7 @@ class TestReassertsTheCloudProvider:
         )
 
         fake = FakeSupervisor()
-        start_in_background(fake, _SETTINGS).join(timeout=5)  # type: ignore[arg-type]
+        start_in_background(fake, _gateway_settings()).join(timeout=5)  # type: ignore[arg-type]
 
     def test_a_raising_registration_does_not_escape_the_thread(self, monkeypatch):
         """Same rule as `TestItCannotFailTheService`, one layer in: a bad key
@@ -351,14 +353,14 @@ class TestReassertsTheCloudProvider:
         monkeypatch.setattr("chief_of_staff.models.provider.register_cloud_provider", boom)
 
         fake = FakeSupervisor()
-        thread = start_in_background(fake, _SETTINGS)  # type: ignore[arg-type]
+        thread = start_in_background(fake, _gateway_settings())  # type: ignore[arg-type]
         thread.join(timeout=5)
         assert not thread.is_alive()
 
     def test_both_providers_are_attempted_and_one_raising_does_not_stop_the_other(
         self, monkeypatch
     ):
-        """`_SETTINGS` carries two onboarding providers by default: the
+        """`_gateway_settings()` carries two onboarding providers by default: the
         default gateway (through `register_cloud_provider`) and whichever
         second registration `Tag.SUMMARIZE` points at (through `set_cloud_key`
         -- see `store_gateway_key`'s docstring for why those differ). Each
@@ -373,7 +375,7 @@ class TestReassertsTheCloudProvider:
         (`KEY_NAME`), which is the point of this change. The test is about
         whether each one gets its own attempt, not about them carrying
         different credentials."""
-        second = onboarding_providers(_SETTINGS)[1]
+        second = onboarding_providers(_gateway_settings())[1]
         monkeypatch.setattr(
             "chief_of_staff.auth.secrets.SecretStore.get",
             lambda self, key: "shared-key" if key == _KEY_ENTRY else None,
@@ -396,7 +398,7 @@ class TestReassertsTheCloudProvider:
         )
 
         fake = FakeSupervisor()
-        start_in_background(fake, _SETTINGS).join(timeout=5)  # type: ignore[arg-type]
+        start_in_background(fake, _gateway_settings()).join(timeout=5)  # type: ignore[arg-type]
 
         # The default raised (through register_cloud_provider) and the second
         # still got its own call (through set_cloud_key).
@@ -418,7 +420,7 @@ class TestReassertsTheCloudProvider:
 
         down = FakeSupervisor(mode=Mode.DOWN)
         down.start = lambda: LemonadeStatus(Mode.DOWN, None, detail="not staged")  # type: ignore[method-assign]
-        start_in_background(down, _SETTINGS).join(timeout=5)  # type: ignore[arg-type]
+        start_in_background(down, _gateway_settings()).join(timeout=5)  # type: ignore[arg-type]
 
     def test_a_never_installed_secondary_provider_falls_back_to_a_full_install(
         self, monkeypatch
@@ -434,7 +436,7 @@ class TestReassertsTheCloudProvider:
         The secondary is reached on the SHARED key, with no entry of its own
         anywhere -- which is the case that used to be skipped outright with
         `reason=no_key` and is the whole defect being fixed here."""
-        default, second = onboarding_providers(_SETTINGS)[:2]
+        default, second = onboarding_providers(_gateway_settings())[:2]
         monkeypatch.setattr(
             "chief_of_staff.auth.secrets.SecretStore.get",
             lambda self, key: "shared-key" if key == _KEY_ENTRY else None,
@@ -467,6 +469,6 @@ class TestReassertsTheCloudProvider:
         )
 
         fake = FakeSupervisor()
-        start_in_background(fake, _SETTINGS).join(timeout=5)  # type: ignore[arg-type]
+        start_in_background(fake, _gateway_settings()).join(timeout=5)  # type: ignore[arg-type]
 
         assert installed == [(second, "shared-key")]

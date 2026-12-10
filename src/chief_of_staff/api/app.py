@@ -43,6 +43,7 @@ from .routes import (
     briefing,
     calendar,
     chat,
+    connections,
     manual,
     models,
     projects,
@@ -65,7 +66,7 @@ TITLE = "Chief of Staff"
 # tightening the models, because the models are already as loose as they can
 # be for exactly this reason.
 _REDACTED_KEYS = ("input", "ctx")
-_SENSITIVE_PREFIX = "/auth/"
+_SENSITIVE_PREFIX = ("/auth/", "/connections/")
 
 
 async def _validation_without_the_input(
@@ -194,6 +195,7 @@ def create_app(
 
     app.include_router(system.router)
     app.include_router(auth.router)
+    app.include_router(connections.router)
     app.include_router(briefing.router)
     app.include_router(calendar.router)
     app.include_router(approvals.router)

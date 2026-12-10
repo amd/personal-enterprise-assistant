@@ -64,7 +64,7 @@ export const TIER_ORDER: readonly Tier[] = ["local", "agenthub", "onprem", "clou
  * there. Lemonade PR 3716 is the fix (`docs/developer/models_and_providers.md`).
  *
  * `amdonprem` is the same idea reached a different way -- AMD's own on-prem
- * surface at `https://llm-api.amd.com/OnPrem`, behind the ordinary gateway
+ * surface at `the configured gateway endpoint`, behind the ordinary gateway
  * certificate and the same subscription key as `amdoai`. Measured on the same
  * day: 13 models discovered, and `amdonprem.Gemma-4-31B` answers a real
  * completion. The tier still means what it said -- off this laptop, on the
@@ -137,25 +137,12 @@ export function tierOf(
   return provider === ON_PREM_PROVIDER ? "onprem" : "cloud";
 }
 
-/** The column heading and the silicon under it.
- *
- * **The sub-line names the hardware and nothing else.** It used to carry a
- * second clause after a middot -- "runs offline", "leaves the machine" -- the
- * privacy consequence of putting a job here. That clause is gone: the column
- * is ~250px wide, so every one of them truncated mid-word ("AMD gateway ·
- * leaves s..."), which is worse than absent, and the activity strip now sits
- * on this line where the truncation used to be. The privacy answer is already
- * carried by the column ordering, the wash and the `TokenBar` below.
- *
- * "AMD on-prem", not "Instinct Coder": the Instinct appliance is unreachable
- * from here (see `ON_PREM_PROVIDER`), and a sub-line naming hardware that is
- * not serving the job is the one thing this field must never do -- it is the
- * line a reader checks to answer "where did my mail just go". */
+/** Keep the location short enough for the endpoint tile at its minimum width. */
 export const TIER_META: Record<Tier, { name: string; where: string }> = {
   local: { name: "This laptop", where: "Ryzen AI" },
   agenthub: { name: "Agent Hub", where: "ThinkCentre X Ultra" },
-  onprem: { name: "On-prem server", where: "AMD on-prem" },
-  cloud: { name: "Cloud", where: "AMD gateway" },
+  onprem: { name: "On-prem server", where: "Enterprise network" },
+  cloud: { name: "Cloud", where: "Cloud gateway" },
 };
 
 /**

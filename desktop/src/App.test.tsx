@@ -8,6 +8,7 @@ import { renderWithClient } from "./test/renderWithClient";
 import App from "./App";
 import { keys } from "./hooks/useApi";
 import { api } from "./lib/api";
+import { connectionsApi } from "./lib/connections";
 import { authApi } from "./lib/authApi";
 import type { GraphHealth, TaskRow } from "./lib/types";
 
@@ -74,12 +75,12 @@ vi.mock("./lib/authApi", async (importOriginal) => {
 // index in component state, so "still on the screen the user reached" is
 // exactly "never unmounted". Its own Tauri and onboarding dependencies are
 // not what this file is about.
-const wizard = vi.hoisted(() => ({ mounts: 0, steps: [] as number[] }));
+const wizard = vi.hoisted(() => ({ mounts: 0, steps: [] as (string | undefined)[] }));
 vi.mock("./components/onboarding/ConnectWizard", () => ({
-  ConnectWizard: (props: { initialStep?: number; onClose?: () => void }) => {
+  ConnectWizard: (props: { initialConnectionId?: string; onClose?: () => void }) => {
     useEffect(() => {
       wizard.mounts += 1;
-      wizard.steps.push(props.initialStep ?? 0);
+      wizard.steps.push(props.initialConnectionId);
     }, []);
     return (
       <div role="dialog" aria-label="Connect wizard">
@@ -110,6 +111,11 @@ const TASKS = [task("k-low", 10, "Low Priority Task"), task("k-high", 90, "High 
 const lastChat = () => rec.chat[rec.chat.length - 1];
 
 beforeEach(() => {
+  vi.spyOn(connectionsApi, "list").mockResolvedValue({
+    schemaVersion: 1,
+    connections: [{ id: "work", type: "microsoft", authMethod: "device-code", label: "Work",
+      accounts: [{ id: "existing", identity: "test@example.org", status: "connected", legacy: true }] }],
+  });
   vi.mocked(api.manual).mockReset().mockResolvedValue({ sections: [], images: {}, cached: false });
   rec.chat.length = 0;
   rec.mounts.count = 0;
@@ -126,6 +132,23 @@ beforeEach(() => {
 });
 
 describe("the auto-opened wizard survives the sign-in it was opened for (#167)", () => {
+  it("opens the affected tenant without probing a legacy session bound to the previous target", async () => {
+    const account = { id: "a", identity: "test@example.org", status: "connected" as const, legacy: false };
+    vi.mocked(connectionsApi.list).mockResolvedValue({
+      schemaVersion: 1,
+      connections: [
+        { id: "first", type: "microsoft", authMethod: "device-code", label: "First", accounts: [account] },
+        { id: "changed", type: "microsoft", authMethod: "device-code", label: "Changed",
+          accounts: [{ ...account, id: "b", status: "reauth_required", legacy: true }] },
+      ],
+    });
+    vi.mocked(authApi.graphHealth).mockClear();
+    renderWithClient(<App />);
+    await screen.findByRole("dialog", { name: "Connect wizard" });
+    expect(wizard.steps).toEqual(["changed"]);
+    expect(authApi.graphHealth).not.toHaveBeenCalled();
+  });
+
   it("stays mounted when Graph health goes needs_sign_in -> ok", async () => {
     vi.mocked(authApi.graphHealth).mockResolvedValue({
       state: "needs_sign_in",
@@ -134,7 +157,7 @@ describe("the auto-opened wizard survives the sign-in it was opened for (#167)",
 
     await screen.findByRole("dialog", { name: "Connect wizard" });
     expect(wizard.mounts).toBe(1);
-    expect(wizard.steps).toEqual([1]);
+    expect(wizard.steps).toEqual(["work"]);
 
     // What `ConnectWizard.refresh()` does after a successful sign-in.
     vi.mocked(authApi.graphHealth).mockResolvedValue({ state: "ok" } as unknown as GraphHealth);

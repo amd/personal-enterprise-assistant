@@ -26,13 +26,41 @@ function Clear-InstallState {
     if (Test-Path -LiteralPath $state) { [IO.Directory]::Delete($state) }
 }
 
-# Work only inside the two fixed program roots. Refuse links before descending.
+# Refuse links before descending into a directory selected for deletion.
 function Assert-UnlinkedTree([IO.FileSystemInfo]$item) {
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
         throw "Cannot clean a linked location: $($item.FullName)"
     }
     if ($item -is [IO.DirectoryInfo]) {
         foreach ($child in $item.EnumerateFileSystemInfos()) { Assert-UnlinkedTree $child }
+    }
+}
+
+function Get-ResetDirectory([string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $item = Get-Item -LiteralPath $path -Force
+    if (-not $item.PSIsContainer) { throw "Expected a directory: $path" }
+    for ($dir = $item; $dir; $dir = $dir.Parent) {
+        if ($dir.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Linked directory: $dir" }
+    }
+    return $item
+}
+
+function Move-DataToRecycleBin($items, [string]$target) {
+    if (-not $items.Count) { return }
+    $archive = Join-Path $local ("Previous ChiefOfStaff data " + [guid]::NewGuid())
+    $null = New-Item -ItemType Directory -Path $archive
+    try {
+        foreach ($item in $items) { Move-Item -LiteralPath $item.FullName -Destination $archive }
+        $bin = (New-Object -ComObject Shell.Application).Namespace(10)
+        $bin.MoveHere($archive, 20)
+        if (Test-Path -LiteralPath $archive) { throw 'Windows could not recycle the previous data.' }
+    } catch {
+        foreach ($item in Get-ChildItem -LiteralPath $archive -Force) {
+            Move-Item -LiteralPath $item.FullName -Destination $target
+        }
+        [IO.Directory]::Delete($archive)
+        throw
     }
 }
 $local = [IO.Path]::GetFullPath($env:LOCALAPPDATA).TrimEnd('\')
@@ -96,31 +124,45 @@ if ($Stage -eq 'clean-programs') {
     return
 }
 if ($Stage -eq 'clear-data') {
+    # CosMsiActions clears Credential Manager after this stage succeeds, even
+    # if an earlier manual cleanup already removed the data directory.
     $target = Join-Path $local 'ChiefOfStaff'
     if ([IO.Path]::GetFullPath($dataRoot).TrimEnd('\') -ne $target) {
         throw 'Only the default ChiefOfStaff user data folder can be cleared.'
     }
-    if (-not [IO.Directory]::Exists($target)) { return }
-    if ((Get-Item -LiteralPath $target -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-        throw "Linked data folder: $target"
-    }
-    $items = @(Get-ChildItem -LiteralPath $target -Force |
-        Where-Object { $_.Name -notin 'vault','installer-state' })
-    if (-not $items.Count) { return }
-    $archive = Join-Path $local ("Previous ChiefOfStaff data " + [guid]::NewGuid())
-    $null = New-Item -ItemType Directory -Path $archive
-    try {
-        foreach ($item in $items) { Move-Item -LiteralPath $item.FullName -Destination $archive }
-        $bin = (New-Object -ComObject Shell.Application).Namespace(10)
-        $bin.MoveHere($archive, 20)
-        if (Test-Path -LiteralPath $archive) { throw 'Windows could not recycle the previous data.' }
-    } catch {
-        foreach ($item in Get-ChildItem -LiteralPath $archive -Force) {
-            Move-Item -LiteralPath $item.FullName -Destination $target
+    $profileDir = Get-ResetDirectory $target
+    $vault = Get-ResetDirectory (Join-Path $target 'vault')
+    if ($vault) { Assert-UnlinkedTree $vault }
+    $roaming = [IO.Path]::GetFullPath($env:APPDATA).TrimEnd('\')
+    $webViews = foreach ($base in (@($local, $roaming) | Select-Object -Unique)) {
+        $webView = Get-ResetDirectory (Join-Path $base 'com.amd.chiefofstaff')
+        if ($webView) {
+            Assert-UnlinkedTree $webView
+            $webView
         }
-        [IO.Directory]::Delete($archive)
-        throw
     }
+
+    if ($profileDir) {
+        $items = @(Get-ChildItem -LiteralPath $target -Force |
+            # InstallFiles may just have deployed this package-owned configuration.
+            Where-Object { $_.Name -notin 'vault','installer-state' -and
+                ($_.PSIsContainer -or $_.Name -notin 'deployment.env','deployment.json') })
+        Move-DataToRecycleBin $items $target
+    }
+    # The vault and WebView can contain credentials. Delete them directly so
+    # the Recycle Bin holds only ordinary app data. The release publisher's
+    # key shares the SecretStore but belongs to the release tooling.
+    if ($vault) {
+        foreach ($entry in $vault.EnumerateFileSystemInfos()) {
+            if ($entry -is [IO.FileInfo] -and
+                $entry.Name -in 'updates.signing.private-key.dpapi','updates.signing.private-key.tmp') { continue }
+            Remove-Item -LiteralPath $entry.FullName -Recurse -Force
+        }
+        if (-not @(Get-ChildItem -LiteralPath $vault.FullName -Force).Count) {
+            [IO.Directory]::Delete($vault.FullName)
+        }
+    }
+    foreach ($webView in $webViews) { Remove-Item -LiteralPath $webView.FullName -Recurse -Force }
     return
 }
 if ($Stage -eq 'snapshot' -or $Stage -eq 'prepare') {

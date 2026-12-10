@@ -35,6 +35,7 @@ from .events import BUS, Event
 from .storage.stage_log import FETCH, current_stage, log_line
 
 SOURCE_LABELS = {
+    "gmail": "Gmail",
     "outlook_mail": "outlook mail",
     "outlook_calendar": "outlook calendar",
     "teams": "teams",

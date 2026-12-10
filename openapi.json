@@ -1,6 +1,78 @@
 {
   "components": {
     "schemas": {
+      "AccountSyncResult": {
+        "properties": {
+          "account_id": {
+            "title": "Account Id",
+            "type": "string"
+          },
+          "failed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Failed",
+            "type": "array"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "account_id",
+          "items",
+          "failed"
+        ],
+        "title": "AccountSyncResult",
+        "type": "object"
+      },
+      "AccountView": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "identity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identity"
+          },
+          "legacy": {
+            "title": "Legacy",
+            "type": "boolean"
+          },
+          "site_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Url"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "identity",
+          "status",
+          "legacy"
+        ],
+        "title": "AccountView",
+        "type": "object"
+      },
       "Activity": {
         "description": "One sync run or one chat turn, with its stages.\n\n`kind` distinguishes them because they are genuinely different shapes: a\nsync is seven stages under a `run_id`, a chat turn is one stage under a\n`thread_id`. `id` is unique within a kind; for chat it identifies the\n*turn*, not the conversation, which is what `thread_id` is for.",
         "properties": {
@@ -707,6 +779,312 @@
         "title": "ChatTurn",
         "type": "object"
       },
+      "ConnectionList": {
+        "properties": {
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectionView"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "schemaVersion": {
+            "title": "Schemaversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schemaVersion",
+          "connections"
+        ],
+        "title": "ConnectionList",
+        "type": "object"
+      },
+      "ConnectionView": {
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "gateway"
+                }
+              }
+            },
+            "then": {
+              "allOf": [
+                {
+                  "properties": {
+                    "endpoint": {
+                      "format": "uri",
+                      "pattern": "^https://",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "endpoint"
+                  ]
+                }
+              ],
+              "properties": {
+                "authMethod": {
+                  "enum": [
+                    "api-key",
+                    "bearer-key"
+                  ]
+                },
+                "tenantId": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "jira"
+                }
+              }
+            },
+            "then": {
+              "else": {
+                "properties": {
+                  "endpoint": {
+                    "format": "uri",
+                    "pattern": "^https://",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "endpoint"
+                ]
+              },
+              "if": {
+                "properties": {
+                  "authMethod": {
+                    "const": "cloud-api-token"
+                  }
+                }
+              },
+              "properties": {
+                "authMethod": {
+                  "enum": [
+                    "cloud-api-token",
+                    "mcp-basic",
+                    "mcp-pat"
+                  ]
+                },
+                "tenantId": {
+                  "type": "null"
+                }
+              },
+              "then": {
+                "properties": {
+                  "endpoint": {
+                    "type": "null"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "microsoft"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "authMethod": {
+                  "enum": [
+                    "device-code"
+                  ]
+                },
+                "endpoint": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "gmail"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "authMethod": {
+                  "enum": [
+                    "app-password"
+                  ]
+                },
+                "endpoint": {
+                  "type": "null"
+                },
+                "tenantId": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "github"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "authMethod": {
+                  "enum": [
+                    "pat"
+                  ]
+                },
+                "endpoint": {
+                  "type": "null"
+                },
+                "tenantId": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
+                  "const": "hackernews"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "authMethod": {
+                  "enum": [
+                    "none"
+                  ]
+                },
+                "endpoint": {
+                  "type": "null"
+                },
+                "tenantId": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        ],
+        "properties": {
+          "accounts": {
+            "items": {
+              "$ref": "#/components/schemas/AccountView"
+            },
+            "title": "Accounts",
+            "type": "array"
+          },
+          "authMethod": {
+            "enum": [
+              "api-key",
+              "bearer-key",
+              "cloud-api-token",
+              "mcp-basic",
+              "mcp-pat",
+              "device-code",
+              "app-password",
+              "pat",
+              "none"
+            ],
+            "title": "Authmethod",
+            "type": "string"
+          },
+          "endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint"
+          },
+          "id": {
+            "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+            "title": "Id",
+            "type": "string"
+          },
+          "instructionsMarkdown": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructionsmarkdown"
+          },
+          "keyRequestUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyrequesturl"
+          },
+          "label": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "tenantId": {
+            "anyOf": [
+              {
+                "pattern": "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenantid"
+          },
+          "type": {
+            "enum": [
+              "gateway",
+              "jira",
+              "microsoft",
+              "gmail",
+              "github",
+              "hackernews"
+            ],
+            "title": "Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "type",
+          "label",
+          "authMethod",
+          "accounts"
+        ],
+        "title": "ConnectionView",
+        "type": "object"
+      },
       "ConnectorAuth": {
         "description": "One row of ``GET /auth/status``: a source and what it says about itself.\n\nNamed ``ConnectorAuth`` rather than ``AuthStatus`` on purpose.\n``connectors.base.AuthStatus`` is a frozen dataclass with the same five\nfields, and the route needs both -- a same-name collision in the one\nmodule that imports each. The frontend would have fared worse: it already\ncarries ``SourceState``, which means *fetch* health rather than auth.\n\n``state`` reuses ``AuthState`` instead of re-declaring a ``Literal``, so a\nnew member cannot be added to one and forgotten in the other.",
         "properties": {
@@ -726,6 +1104,7 @@
               "graph",
               "github",
               "jira",
+              "gmail",
               "none"
             ],
             "title": "Credential",
@@ -770,6 +1149,60 @@
           "credential"
         ],
         "title": "ConnectorAuth",
+        "type": "object"
+      },
+      "Credential": {
+        "additionalProperties": false,
+        "properties": {
+          "credential": {
+            "format": "password",
+            "title": "Credential",
+            "type": "string",
+            "writeOnly": true
+          },
+          "email": {
+            "default": "",
+            "title": "Email",
+            "type": "string"
+          },
+          "expected_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Endpoint"
+          },
+          "expected_tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Tenant Id"
+          },
+          "site_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Site Url"
+          }
+        },
+        "required": [
+          "credential"
+        ],
+        "title": "Credential",
         "type": "object"
       },
       "CredentialStored": {
@@ -1074,6 +1507,42 @@
           "token"
         ],
         "title": "GitHubCredential",
+        "type": "object"
+      },
+      "GmailConnected": {
+        "properties": {
+          "ok": {
+            "const": true,
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "GmailConnected",
+        "type": "object"
+      },
+      "GmailCredential": {
+        "properties": {
+          "app_password": {
+            "format": "password",
+            "maxLength": 64,
+            "title": "App Password",
+            "type": "string",
+            "writeOnly": true
+          },
+          "email": {
+            "maxLength": 254,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "app_password"
+        ],
+        "title": "GmailCredential",
         "type": "object"
       },
       "GraphFinish": {
@@ -2489,6 +2958,35 @@
           "detail"
         ],
         "title": "SyncStarted",
+        "type": "object"
+      },
+      "Target": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_endpoint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Endpoint"
+          },
+          "expected_tenant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Tenant Id"
+          }
+        },
+        "title": "Target",
         "type": "object"
       },
       "TaskContext": {
@@ -4054,6 +4552,52 @@
         ]
       }
     },
+    "/auth/gmail": {
+      "post": {
+        "operationId": "connect_gmail_auth_gmail_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GmailCredential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GmailConnected"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Connect Gmail",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/auth/graph/finish": {
       "post": {
         "description": "Poll the pending sign-in **once**, and say which of the three it is.\n\nOne request, one token-endpoint POST -- never a loop. A handler that\nblocked until the user finished would hold a threadpool worker for up to\nfifteen minutes, and the client cannot cancel it.\n\n409 rather than 200-with-a-flag because pending is not success, and it\ncarries ``retry_after`` because the client is what sets the poll cadence:\npersisting the backed-off interval server-side is necessary but useless if\nnothing reads it back out.",
@@ -4671,6 +5215,373 @@
         "summary": "Rename Session",
         "tags": [
           "chat"
+        ]
+      }
+    },
+    "/connections": {
+      "get": {
+        "operationId": "connections_connections_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectionList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Connections",
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/connections/{connection_id}/accounts": {
+      "post": {
+        "operationId": "add_account_connections__connection_id__accounts_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Add Account",
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/connections/{connection_id}/accounts/{account_id}": {
+      "delete": {
+        "operationId": "disconnect_connections__connection_id__accounts__account_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Disconnect",
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/connections/{connection_id}/accounts/{account_id}/finish": {
+      "post": {
+        "operationId": "finish_connections__connection_id__accounts__account_id__finish_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphFinish"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Finish",
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/connections/{connection_id}/accounts/{account_id}/start": {
+      "post": {
+        "operationId": "start_connections__connection_id__accounts__account_id__start_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Target"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphStart"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Start",
+        "tags": [
+          "connections"
+        ]
+      }
+    },
+    "/connections/{connection_id}/accounts/{account_id}/sync": {
+      "post": {
+        "description": "Fetch only a verified account, using the scheduler's normal single-flight guard.",
+        "operationId": "sync_account_connections__connection_id__accounts__account_id__sync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSyncResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Sync Account",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/connections/{connection_id}/accounts/{account_id}/verify": {
+      "post": {
+        "operationId": "verify_connections__connection_id__accounts__account_id__verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "connection_id",
+            "required": true,
+            "schema": {
+              "title": "Connection Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Credential"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Verify",
+        "tags": [
+          "connections"
         ]
       }
     },

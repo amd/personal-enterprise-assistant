@@ -81,17 +81,28 @@ def initialize_key() -> None:
     print("Updater identity created; private key saved in the Windows secret store.")
 
 
-def build(archive: Path, *, skip_backend: bool = False, bundle_only: bool = False) -> None:
+def build(
+    archive: Path,
+    *,
+    skip_backend: bool = False,
+    bundle_only: bool = False,
+    repository: str | None = None,
+) -> None:
     if bundle_only and not skip_backend:
         raise ValueError("--bundle-only requires --skip-backend and an unchanged shell/backend")
     if not archive.is_file() or archive.suffix.lower() != ".zip":
         raise ValueError("Provide the supported Lemonade embeddable ZIP")
-    origin = subprocess.check_output(
-        ["git", "remote", "get-url", "origin"], cwd=ROOT, text=True  # noqa: S607
-    )
-    repository = origin.strip().rstrip("/").removesuffix(".git")
+    if repository is None:
+        repository = subprocess.check_output(
+            ["git", "remote", "get-url", "origin"],  # noqa: S607
+            cwd=ROOT,
+            text=True,
+        )
+    elif bundle_only:
+        raise ValueError("A repository override requires rebuilding the desktop shell")
+    repository = repository.strip().rstrip("/").removesuffix(".git")
     if not re.fullmatch(r"https://[\w.-]+(?::\d+)?/[\w.-]+/[\w.-]+", repository):
-        raise ValueError("Build releases from a checkout with a credential-free HTTPS origin.")
+        raise ValueError("Supply a credential-free HTTPS distribution repository.")
     releases = repository + "/releases"
     public_key = PUBLIC_KEY.read_text(encoding="utf-8").strip()
     private_key = os.environ.get("TAURI_SIGNING_PRIVATE_KEY") or SecretStore().get(KEY_NAME)
@@ -214,6 +225,7 @@ def build(archive: Path, *, skip_backend: bool = False, bundle_only: bool = Fals
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--init-update-key", action="store_true")
+    parser.add_argument("--repository", help="Generic distribution repository; defaults to origin")
     parser.add_argument("--lemonade-archive", type=Path)
     parser.add_argument("--skip-backend", action="store_true")
     parser.add_argument(
@@ -229,6 +241,7 @@ if __name__ == "__main__":
             args.lemonade_archive.resolve(),
             skip_backend=args.skip_backend,
             bundle_only=args.bundle_only,
+            repository=args.repository,
         )
     elif not args.init_update_key:
         parser.error("--lemonade-archive is required for a build")

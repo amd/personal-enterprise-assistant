@@ -67,7 +67,7 @@ describe("authApi", () => {
 
   it("forwards the endpoint for an on-prem Jira", async () => {
     const body = captureBody();
-    const url = "https://mcp-platform.amd.com/mcp/xilinx_atlassian";
+    const url = "https://jira.example.org/mcp";
     await authApi.jira({ token: "pat", url });
     expect(body()).toEqual({ email: "", token: "pat", url });
   });

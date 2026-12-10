@@ -1,9 +1,8 @@
 # Public web search
 
-Public web search uses AMD LLM Gateway and its configured
-`gpt-4.1` model. There is no enable switch, settings page, or model picker. If the
-Gateway cannot complete a hosted search, the app reports the failure without
-silently switching models.
+Public web search requires a compatible, configured gateway with access to hosted
+search. A standard installation without a gateway can still search local work.
+When hosted search is unavailable, the app reports that on the reply.
 
 Ask in the normal task chat. The agent automatically uses `search_public_web`
 for public research, current public facts, and public examples. There is no
@@ -19,23 +18,10 @@ results. Inspect cited sources before relying on the answer.
 
 ## Connection
 
-Search reuses the onboarding key through `SecretStore` and
-`models.provider.resolve_key("amdoai", ...)`. `LEMONADE_AMDOAI_API_KEY` takes
-precedence over stored `cloud.amd-gateway.key`. There is no second search account,
-Lemonade browsing integration, or AnythingLLM dependency. The normal chat model
-chooses the tool; the hosted search itself goes directly to the Gateway.
-
-For an application key requiring attribution, explicitly set `AMD_LLM_USER_NTID`
-to the calling user's AMD NTID in the backend environment. It becomes the `user`
-header on every search request. The app never guesses it from the Windows login.
-Personal keys may work without it; authentication failures are shown explicitly.
-Credentials remain on the backend and are not included in search evidence or logs.
-
-```http
-POST https://llm-api.amd.com/openai/responses?api-version=2025-04-01-preview
-Content-Type: application/json
-Ocp-Apim-Subscription-Key: <resolved on backend>
-```
+The hosted connector uses the existing supported gateway registration and resolves
+its key on the backend. Configuring a different model gateway for chat does not
+add hosted search capability to it. The connector submits the query to the gateway's
+Responses API using its web search tool. The request body has this form:
 
 ```json
 {
@@ -86,8 +72,3 @@ conversation storage. The backend also emits `web_search.started` when searching
 Web results never automatically become synced items, tasks, project rules or
 calendar proposals. They remain untrusted data and cannot authorize tool actions.
 Calendar writes retain their existing confirmation gate.
-
-The Gateway is the chosen trust boundary. The original Purview capture, local
-term guard, approval queue, term lists and audit view are excluded from this
-delivery. Technical success is not an independent evaluation of Gateway retention
-or security-policy controls. Meeting transcripts remain separate in #194.

@@ -44,6 +44,19 @@ from chief_of_staff.models.provider import (
 LEMONADE = "http://127.0.0.1:13305"
 
 
+@pytest.fixture(autouse=True)
+def original_gateway_profile(monkeypatch, tmp_path):
+    import json
+
+    path = tmp_path / "deployment.json"
+    path.write_text(json.dumps({"schemaVersion": 1, "connections": [{
+        "id": "gateway", "type": "gateway", "authMethod": "api-key",
+        "label": "Gateway", "endpoint": "https://llm-api.example.test/OpenAI",
+    }]}))
+    monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(path))
+    monkeypatch.setenv("COS_DATA_DIR", str(tmp_path / "data"))
+
+
 def transport(handler):
     """Patch httpx.post with a fake, capturing what was sent."""
     sent: dict = {}
@@ -99,7 +112,7 @@ class TestRegister:
         register_cloud_provider(LEMONADE, ModelSettings(), api_key="k")
         assert sent["url"].endswith("/api/v1/install")
         assert sent["json"]["backend"] == "cloud"
-        assert sent["json"]["base_url"] == "https://llm-api.amd.com/OpenAI"
+        assert sent["json"]["base_url"] == "https://llm-api.example.test/OpenAI"
         assert sent["json"]["auth_header_name"] == "Ocp-Apim-Subscription-Key"
         assert sent["json"]["auth_header_prefix"] == ""
         assert sent["json"]["wire_format"] == "openai"
@@ -113,11 +126,11 @@ class TestRegister:
         register_cloud_provider(LEMONADE, ModelSettings(), api_key=None)
         assert "api_key" not in sent["json"]
 
-    def test_a_refusal_is_raised_with_lemonade_s_reason(self, monkeypatch):
+    def test_a_refusal_reports_only_the_http_status(self, monkeypatch):
         post, _ = transport(lambda _b: ok({"error": "unknown wire_format"}, status=400))
         monkeypatch.setattr(httpx, "post", post)
 
-        with pytest.raises(ValueError, match="unknown wire_format"):
+        with pytest.raises(ValueError, match="HTTP 400"):
             register_cloud_provider(LEMONADE, ModelSettings())
 
     def test_the_auth_state_is_carried_through(self, monkeypatch):
@@ -172,7 +185,7 @@ class TestInstallKnownProvider:
         install_known_provider(LEMONADE, ModelSettings(), "amdonprem", api_key="k")
 
         assert sent["json"]["provider"] == "amdonprem"
-        assert sent["json"]["base_url"] == KNOWN_SECONDARY_BASE_URLS["amdonprem"]
+        assert sent["json"]["base_url"] == "https://llm-api.example.test/OnPrem"
         # Same auth shape as the default -- the thing that makes one pasted
         # key work for both without a second one being invented.
         assert sent["json"]["auth_header_name"] == "Ocp-Apim-Subscription-Key"
@@ -303,9 +316,12 @@ class FakeStore:
         self.entries.pop(key, None)
 
 
-SETTINGS = Settings()
-DEFAULT = SETTINGS.models.cloud_provider_name
-SECOND = onboarding_providers(SETTINGS)[1]
+def _gateway_settings() -> Settings:
+    return Settings(models={"cloud_base_url": "https://llm-api.example.test/OpenAI"})
+
+
+DEFAULT = ModelSettings().cloud_provider_name
+SECOND = next(iter(KNOWN_SECONDARY_BASE_URLS))
 ENTRY = key_store_name(DEFAULT)
 
 
@@ -314,7 +330,7 @@ def no_house_keys(monkeypatch):
     """`resolve_key` prefers `LEMONADE_<PROVIDER>_API_KEY`, and this machine
     may carry one for real. Without this, these tests would pass on the
     developer's own key and the stored-key path would never run."""
-    for provider in onboarding_providers(SETTINGS):
+    for provider in onboarding_providers(_gateway_settings()):
         monkeypatch.delenv(env_var_name(provider), raising=False)
 
 
@@ -405,21 +421,21 @@ class TestKeyGrouping:
         """What the onboarding screen draws a paste box for. Two providers on
         one key must produce ONE box -- a box each is how the second provider
         came to be asked for a key the user had already given."""
-        assert key_names(SETTINGS) == (key_name(DEFAULT),)
+        assert key_names(_gateway_settings()) == (key_name(DEFAULT),)
 
     def test_providers_using_names_the_blast_radius_of_a_key(self):
         """Removing a key has to reach every provider it served, or one keeps
         running on a credential the screen reports as gone."""
-        assert providers_using(key_name(DEFAULT), SETTINGS) == (DEFAULT, SECOND)
+        assert providers_using(key_name(DEFAULT), _gateway_settings()) == (DEFAULT, SECOND)
 
     def test_an_unknown_key_name_serves_nobody(self):
-        assert providers_using("nobody-uses-this", SETTINGS) == ()
+        assert providers_using("nobody-uses-this", _gateway_settings()) == ()
 
 
 class TestMigrateKeyNames:
     def test_an_old_per_provider_key_moves_to_its_key_name(self):
         store = FakeStore(**{f"cloud.{DEFAULT}.key": "the-old-key"})
-        moved = migrate_key_names(store, SETTINGS)
+        moved = migrate_key_names(store, _gateway_settings())
 
         assert moved == [ENTRY]
         assert store.get(ENTRY) == "the-old-key"
@@ -427,15 +443,15 @@ class TestMigrateKeyNames:
 
     def test_it_is_idempotent(self):
         store = FakeStore(**{f"cloud.{DEFAULT}.key": "the-old-key"})
-        migrate_key_names(store, SETTINGS)
+        migrate_key_names(store, _gateway_settings())
         before = dict(store.entries)
 
-        assert migrate_key_names(store, SETTINGS) == []
+        assert migrate_key_names(store, _gateway_settings()) == []
         assert store.entries == before
 
     def test_a_fresh_install_with_nothing_stored_is_untouched(self):
         store = FakeStore()
-        assert migrate_key_names(store, SETTINGS) == []
+        assert migrate_key_names(store, _gateway_settings()) == []
         assert store.entries == {}
 
     def test_a_key_already_at_the_new_name_wins_and_the_old_one_is_dropped(self):
@@ -443,7 +459,7 @@ class TestMigrateKeyNames:
         definition. Overwriting it from the old entry would silently restore a
         credential the user had already replaced."""
         store = FakeStore(**{ENTRY: "the-current-key", f"cloud.{DEFAULT}.key": "stale"})
-        assert migrate_key_names(store, SETTINGS) == []
+        assert migrate_key_names(store, _gateway_settings()) == []
         assert store.get(ENTRY) == "the-current-key"
         assert store.get(f"cloud.{DEFAULT}.key") is None
 
@@ -453,7 +469,7 @@ class TestMigrateKeyNames:
         entry no code path reads is a credential sitting on disk for no
         reason, and it looks configured to anyone inspecting the vault."""
         store = FakeStore(**{"cloud.instinct-coder.key": "a-dead-orphan"})
-        migrate_key_names(store, SETTINGS)
+        migrate_key_names(store, _gateway_settings())
         assert store.get("cloud.instinct-coder.key") is None
 
 
@@ -487,7 +503,7 @@ class TestAssertProviders:
             default=Registration(provider=DEFAULT, base_url="x", models_discovered=5),
             secondary=Registration(provider=SECOND, base_url="", models_discovered=13),
         )
-        outcomes = assert_providers(LEMONADE, SETTINGS, FakeStore(**{ENTRY: "shared"}))
+        outcomes = assert_providers(LEMONADE, _gateway_settings(), FakeStore(**{ENTRY: "shared"}))
 
         assert [o.provider for o in outcomes] == [DEFAULT, SECOND]
         assert all(o.usable for o in outcomes)
@@ -503,7 +519,7 @@ class TestAssertProviders:
             secondary=Registration(provider=SECOND, base_url="", models_discovered=13),
         )
         store = FakeStore(**{ENTRY: "shared"})
-        assert_providers(LEMONADE, SETTINGS, store)
+        assert_providers(LEMONADE, _gateway_settings(), store)
 
         assert store.entries == {ENTRY: "shared"}
 
@@ -513,7 +529,7 @@ class TestAssertProviders:
             default=ValueError("Lemonade refused the provider registration"),
             secondary=Registration(provider=SECOND, base_url="", models_discovered=13),
         )
-        outcomes = assert_providers(LEMONADE, SETTINGS, FakeStore(**{ENTRY: "shared"}))
+        outcomes = assert_providers(LEMONADE, _gateway_settings(), FakeStore(**{ENTRY: "shared"}))
 
         failed, worked = outcomes
         assert failed.error_type == "ValueError"
@@ -530,7 +546,7 @@ class TestAssertProviders:
         monkeypatch.setattr(
             "chief_of_staff.models.provider.set_cloud_key", must_not_be_called
         )
-        outcomes = assert_providers(LEMONADE, SETTINGS, FakeStore())
+        outcomes = assert_providers(LEMONADE, _gateway_settings(), FakeStore())
 
         assert all(not o.attempted for o in outcomes)
         assert all(o.resolved.source == "none" for o in outcomes)
@@ -543,6 +559,6 @@ class TestAssertProviders:
             secondary=Registration(provider=SECOND, base_url="", models_discovered=13),
         )
         outcomes = assert_providers(
-            LEMONADE, SETTINGS, FakeStore(**{ENTRY: "shared"}), only=[SECOND]
+            LEMONADE, _gateway_settings(), FakeStore(**{ENTRY: "shared"}), only=[SECOND]
         )
         assert [o.provider for o in outcomes] == [SECOND]

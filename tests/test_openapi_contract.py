@@ -164,7 +164,7 @@ class TestEveryEndpointIsDocumented:
         undocumented = [
             r.path
             for r in self._routes(app)
-            if r.response_model is None and r.path not in NO_RESPONSE_MODEL
+            if r.response_model is None and r.status_code != 204 and r.path not in NO_RESPONSE_MODEL
         ]
         assert not undocumented, (
             f"These routes return an undocumented shape: {undocumented}. "

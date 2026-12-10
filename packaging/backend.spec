@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules, copy_metadata
+from chief_of_staff.manual import INDEX, _assemble
 
 root = Path(SPECPATH).parent
 datas, binaries, hiddenimports = [], [], []
@@ -19,13 +20,11 @@ for package in (
     datas += data
     binaries += binary
     hiddenimports += hidden
-# Keep the in-app manual available on a first launch without enterprise network access.
-for source, destination in (
-    ("docs/app_manual.md", "docs"),
-    ("docs/manual", "docs/manual"),
-    ("docs/images", "docs/images"),
-):
-    datas.append((str(root / source), destination))
+# Ship exactly the files the offline manual reads. The wider docs tree also
+# contains distribution-specific screenshots that do not belong in the generic MSI.
+manual = _assemble(lambda name: (root / name).read_bytes())
+for name in [INDEX, *(section.path for section in manual.sections), *manual.images]:
+    datas.append((str(root / name), str(Path(name).parent)))
 datas += copy_metadata("chief-of-staff", recursive=True)
 hiddenimports += collect_submodules("win32ctypes")
 hiddenimports += ["win32timezone", "win32cred", "win32crypt", "win32job", "win32process"]

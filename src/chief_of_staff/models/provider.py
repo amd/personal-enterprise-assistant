@@ -39,12 +39,17 @@ from __future__ import annotations
 import os
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
+from urllib.parse import urljoin
 
 import httpx
 
 from ..config import ModelSettings, Settings, validate_cloud_base_url
 from ..net.tls import ssl_context
+
+if TYPE_CHECKING:
+    from ..deployment import ConnectionSpec
+    from ..storage.connection_accounts import ConnectionAccount
 
 TIMEOUT_S = 60.0
 
@@ -140,9 +145,12 @@ def onboarding_providers(settings: Settings) -> tuple[str, ...]:
     a tag to tell us. An assignment is how a provider gets *used*; it was
     never evidence of whether it should be *reachable*.
     """
+    if not settings.models.cloud_base_url:
+        return ()
     providers = [settings.models.cloud_provider_name]
     for spec in settings.models.assignments.values():
-        if spec.provider_name and spec.provider_name not in providers:
+        if (spec.provider_name and not spec.provider_name.startswith("cos-")
+                and spec.provider_name not in providers):
             providers.append(spec.provider_name)
     for provider in KNOWN_SECONDARY_BASE_URLS:
         if provider not in providers:
@@ -158,7 +166,7 @@ def onboarding_providers(settings: Settings) -> tuple[str, ...]:
 # N-provider mechanism: exactly one entry, because that is exactly how many
 # of these exist today.
 KNOWN_SECONDARY_BASE_URLS: dict[str, str] = {
-    "amdonprem": "https://llm-api.amd.com/OnPrem",
+    "amdonprem": "/OnPrem",
 }
 
 
@@ -199,7 +207,7 @@ KEY_NAME: dict[str, str] = {
 #: key is not addressed anywhere outside this app, so there is nothing to
 #: match and a plain English name is simply clearer above a paste box.
 KEY_LABEL: dict[str, str] = {
-    "amd-gateway": "AMD gateway key",
+    "amd-gateway": "Gateway key",
 }
 
 #: Providers this build no longer registers, whose stored keys are therefore
@@ -359,6 +367,7 @@ def _install(
     *,
     provider: str,
     base_url: str,
+    verified_account: tuple[ConnectionSpec, ConnectionAccount] | None = None,
     auth_header: str,
     auth_prefix: str,
     wire_format: str,
@@ -375,7 +384,14 @@ def _install(
     # Model copies and in-place updates can bypass Pydantic field validation.
     # Validate before handing either a gateway URL or key to Lemonade, including
     # registrations sourced from KNOWN_SECONDARY_BASE_URLS.
-    base_url = validate_cloud_base_url(base_url)
+    if verified_account is None:
+        base_url = validate_cloud_base_url(base_url)
+    else:
+        spec, account = verified_account
+        from .configured_gateways import provider_name
+        if (provider != provider_name(account) or base_url != spec.endpoint
+                or spec.type != "gateway" or not account.usable(spec)):
+            raise ValueError("Provider endpoint differs from the verified connection")
     headers = {"Content-Type": "application/json"}
     if lemonade_key:
         headers["Authorization"] = f"Bearer {lemonade_key}"
@@ -402,13 +418,7 @@ def _install(
         timeout=timeout,
     )
     if response.status_code >= 400:
-        detail = response.text[:300]
-        try:
-            payload = response.json()
-            detail = str(payload.get("error") or payload.get("detail") or detail)
-        except ValueError:
-            pass
-        raise ValueError(f"Lemonade refused the provider registration: {detail}")
+        raise ValueError(f"Lemonade refused provider registration (HTTP {response.status_code})")
 
     payload = response.json() if response.text.strip() else {}
     auth = payload.get("auth_state") or {}
@@ -478,7 +488,7 @@ def install_known_provider(
     return _install(
         lemonade_base_url,
         provider=provider,
-        base_url=KNOWN_SECONDARY_BASE_URLS[provider],
+        base_url=urljoin(settings.cloud_base_url, KNOWN_SECONDARY_BASE_URLS[provider]),
         auth_header=settings.cloud_auth_header,
         auth_prefix=settings.cloud_auth_prefix,
         wire_format=settings.cloud_wire_format.value,
@@ -783,4 +793,8 @@ def assert_providers(
             ProviderOutcome(provider=provider, resolved=resolved, registration=registration)
         )
 
+    if only is None:
+        from .configured_gateways import reconcile
+
+        outcomes.extend(reconcile(lemonade_base_url, settings, lemonade_key, timeout))
     return outcomes

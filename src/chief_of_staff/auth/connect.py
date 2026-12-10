@@ -188,7 +188,9 @@ def _is_secondary_rate_limit(response: httpx.Response) -> bool:
     return "secondary rate limit" in response.text.lower()
 
 
-def store_github(token: str, store: SecretStore | None = None) -> VerifyResult:
+def store_github(
+    token: str, store: SecretStore | None = None, *, require_verified: bool = False
+) -> VerifyResult:
     """Check a pasted GitHub token against ``/user``, then store it if it holds.
 
     **Verified with a direct call, not through ``GitHubClient``**, for two
@@ -209,7 +211,7 @@ def store_github(token: str, store: SecretStore | None = None) -> VerifyResult:
     keep = store or SecretStore()
 
     def settle(verdict: Verdict, account: str = "", detail: str = "") -> VerifyResult:
-        if verdict is not Verdict.REJECTED:
+        if verdict is Verdict.VERIFIED or (not require_verified and verdict is Verdict.UNVERIFIED):
             keep.set(CREDENTIAL_NAME, token)
         return VerifyResult(
             credential=credential,
@@ -306,7 +308,7 @@ def token_header(token: str) -> str:
     ``Token``, not ``Bearer``. Jira Server/DC personal access tokens are
     conventionally ``Bearer`` elsewhere, so this is a detail a reader would
     reasonably get wrong from prior knowledge -- and it is not a guess: at the
-    ``xilinx_atlassian`` endpoint, ``Bearer`` with a valid PAT answers HTTP 401
+    configured token endpoint, ``Bearer`` with a valid PAT answers HTTP 401
     before Jira ever sees the request, while ``Token`` returns issues.
 
     Here rather than in the frontend for the same reason as ``basic_header``:
@@ -328,17 +330,17 @@ def store_jira(
     *,
     email: str = "",
     token: str = "",
+    require_verified: bool = False,
 ) -> VerifyResult:
     """Check a Jira credential, then store it only if the server accepts it.
 
     Three shapes, because the two endpoints want different credentials and a
     third kind of caller wants neither assembled for them:
 
-    * ``email`` + ``token`` -- Atlassian Cloud (``cloud_atlassian``, the
-      default endpoint). Assembled into HTTP Basic by ``basic_header``.
-    * ``token`` alone, with ``url`` -- an on-prem personal access token
-      (``xilinx_atlassian``). Assembled into ``Token <pat>`` by
-      ``token_header``.
+    * ``email`` + ``token`` -- a configured Jira Cloud MCP endpoint.
+      Assembled into HTTP Basic by ``basic_header``.
+    * ``token`` alone, with ``url`` -- an on-prem personal access token.
+      Assembled into ``Token <pat>`` by ``token_header``.
     * ``value`` -- a whole ``Authorization`` header value, scheme included.
       The escape hatch for any server wanting something other than those two,
       and what the CLI's piped form sends.
@@ -398,8 +400,11 @@ def store_jira(
         store=_FixedStore({CREDENTIAL_NAME: value, **({URL_NAME: url} if url else {})})  # type: ignore[arg-type]
     )
 
+    if not probe.url():
+        return _rejected(credential, value, "Choose a Jira endpoint from your deployment profile.")
+
     def settle(verdict: Verdict, account: str = "", detail: str = "") -> VerifyResult:
-        if verdict is not Verdict.REJECTED:
+        if verdict is Verdict.VERIFIED or (not require_verified and verdict is Verdict.UNVERIFIED):
             keep.set(CREDENTIAL_NAME, value)
             if url:
                 keep.set(URL_NAME, url)

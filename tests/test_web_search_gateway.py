@@ -25,6 +25,10 @@ class Store:
 
 @pytest.fixture(autouse=True)
 def no_environment_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    from chief_of_staff.config import Settings
+
+    settings = Settings(models={"cloud_base_url": "https://llm-api.example.test/OpenAI"})
+    monkeypatch.setattr(gateway, "get_settings", lambda: settings)
     monkeypatch.delenv("LEMONADE_AMDOAI_API_KEY", raising=False)
     monkeypatch.delenv("AMD_LLM_USER_NTID", raising=False)
 
@@ -68,7 +72,7 @@ def test_sends_only_explicit_query_with_existing_key_and_user_header(
     assert len(requests) == 1
     request = requests[0]
     assert str(request.url) == (
-        "https://llm-api.amd.com/openai/responses?api-version=2025-04-01-preview"
+        "https://llm-api.example.test/openai/responses?api-version=2025-04-01-preview"
     )
     assert request.headers["Ocp-Apim-Subscription-Key"] == "test-subscription"
     assert request.headers["user"] == "test-ntid"

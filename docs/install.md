@@ -2,9 +2,8 @@
 
 [Documentation](https://github.com/amd/chief-of-staff/blob/main/docs/README.md) / Install
 
-> **AMD internal.** Not for distribution outside AMD. Chief of Staff reads your real
-> mail, calendar and Teams messages, and keeps everything it stores on this machine —
-> see [Where your data goes](#where-your-data-goes).
+Chief of Staff stores synced work data on your PC. The model assignments determine which
+requests go to a remote service. See [Where your data goes](#where-your-data-goes).
 
 Reading this from the install package? The other guides it links to are in the
 [online documentation](https://github.com/amd/chief-of-staff/tree/main/docs).
@@ -14,13 +13,10 @@ Reading this from the install package? The other guides it links to are in the
 You need:
 
 - **Windows 11.**
-- **Your AMD account.** You'll sign in to Microsoft with it.
+- **A work or school Microsoft account** if you plan to connect Microsoft.
 - **About 8 GB of free space** for the local models, which download the first time
   they're used.
-- **An AMD LLM Gateway key.** Request a new personal key for Chief of Staff at
-  [llm.amd.com/key-management](https://llm.amd.com/key-management). The app asks you
-  for it on first launch; [Connect the LLM Gateway](https://github.com/amd/chief-of-staff/blob/main/docs/LLM_gateway_setup.md) walks
-  through it.
+- **A gateway key** if your deployment includes a model gateway and you plan to use it. Follow the instructions on its onboarding screen.
 
 No developer tools are needed. The MSI includes Python, the backend and
 Lemonade. Windows 11 normally includes the required Edge WebView2 Runtime; if MSI
@@ -41,7 +37,7 @@ the app running. If setup cannot close the app, it stops with an error so you ca
 close Chief of Staff and run setup again.
 Setup automatically removes the default per-user 0.1.30 PREVIEW desktop app
 before installing the current version. Leave **Clear existing app data and settings** unchecked
-to keep the old database. Keys and sign-ins are preserved with either choice.
+to keep the old database and saved sign-ins.
 
 The installer installs the desktop app, its private runtime, the local model server
 and a background service for your Windows account. It normally needs no admin
@@ -60,25 +56,28 @@ Installer uninstalls the old MSI, then clears both default application folders,
 including leftover files, before installing the new copy. Custom installation
 locations are preserved. On the first page after Welcome, manual setup offers
 **Clear existing app data and settings**. Leave it unchecked to keep your data.
-Selecting it sends previous user data to the Recycle Bin and keeps your keys and
-sign-ins. In-app updates keep your data automatically. When you reopen the same MSI,
+Selecting it resets app preferences, recycles previous work data, and removes
+locally saved sign-ins and API keys for the current Windows user. You will need
+to reconnect any accounts that used those credentials. In-app updates keep your
+data and credentials automatically. When you reopen the same MSI,
 choose **Reinstall** to replace the program files in one run. **Remove** finishes
-with the application uninstalled. On either choice, checking **Clear existing app data and settings** recycles your data and preserves your keys.
+with the application uninstalled. Both choices offer the same optional reset.
 
 ## 2. Connect your accounts
 
-Open **Chief of Staff**. Onboarding walks you through five screens. You can skip any
+Open **Chief of Staff**. Onboarding follows the list of connections configured for your deployment. You can skip any
 of them and come back later from **Settings → Onboarding**.
 
 | Screen | What you need | Guide |
 |---|---|---|
-| **LLM gateway** | Your AMD gateway key, pasted once | [Connect the LLM Gateway](https://github.com/amd/chief-of-staff/blob/main/docs/LLM_gateway_setup.md) |
-| **Microsoft** | Your AMD account. This also connects Mail, Calendar and Teams | [Connect Microsoft and Teams](https://github.com/amd/chief-of-staff/blob/main/docs/teams_setup.md) |
+| **LLM gateway** | A key issued by the configured service | [Connect the LLM Gateway](https://github.com/amd/chief-of-staff/blob/main/docs/LLM_gateway_setup.md) |
+| **Microsoft** | Your authorized work or school account | [Connect Microsoft and Teams](https://github.com/amd/chief-of-staff/blob/main/docs/teams_setup.md) |
+| **Personal Gmail** | A personal Gmail address and a 16-character app password | — |
 | **GitHub** | A GitHub personal access token. Public repositories need no permissions; for private repositories, follow the permissions shown on the screen | — |
-| **Jira** | An API token. The screen asks whether your Jira is Cloud (`amd.atlassian.net`) or on-prem (`jira.xilinx.com`) | — |
+| **Jira** | For Jira Cloud, your site URL, account email and classic API token. For an organization-managed connection, follow the displayed instructions | — |
 | **Hacker News** | Nothing. Choose topics to follow | — |
 
-Connect the gateway before syncing so the default cloud ranking and chat models can answer.
+Connect a gateway if you select cloud models for ranking or chat.
 The default classification and task extraction models run locally.
 
 ## 3. Choose what to watch, then sync
@@ -173,7 +172,7 @@ On a much older or slower machine, use cloud models for every job in
   `%LOCALAPPDATA%\ChiefOfStaff\cos-v2.db`.
 - Connectors contact their source services to fetch updates. Cloud model calls send
   task context to the configured provider. Public web search sends the search query
-  through AMD's LLM Gateway. Approving a calendar change sends it to Outlook.
+  through the configured gateway. Approving a calendar change sends it to Outlook.
 - Sign-ins and keys are kept in Windows Credential Manager or in a file encrypted to
   your Windows account. They are never stored in the database, a config file or a log.
 
@@ -188,7 +187,7 @@ your data.
 | A blank white window | Install or repair the Microsoft Edge WebView2 Runtime, then reopen the app. |
 | The app opens but everything is empty | On a fresh install, connect a source and choose **Start first sync**. Open **Sync History** to check the result. |
 | A source never shows anything | Check that something is selected for it in **Settings**. |
-| Chat or ranking fails, but mail arrives | Open **Settings → Onboarding → LLM gateway** and check that the key is connected. See [gateway troubleshooting](https://github.com/amd/chief-of-staff/blob/main/docs/LLM_gateway_setup.md#if-something-does-not-work). |
+| Chat or ranking fails, but mail arrives | Check the assigned model. For local models, check that Lemonade is ready. For a configured gateway, check its account under **Settings → Onboarding**. See [gateway troubleshooting](https://github.com/amd/chief-of-staff/blob/main/docs/LLM_gateway_setup.md#if-something-does-not-work). |
 | Teams or Microsoft problems | See [Microsoft troubleshooting](https://github.com/amd/chief-of-staff/blob/main/docs/teams_setup.md#reconnect-or-recover). |
 | The installer reports "access denied" for a logon task | Your PC's security software blocked the background service. The app still works while it's open, but the 7am briefing won't run unless the app is open. Your IT team can allow it. |
 | Install fails or the window stays blank, and support asks for a log | See [diagnostics](https://github.com/amd/chief-of-staff/blob/main/docs/diagnostics.md). Enable tracing, reproduce the issue and review the log before sharing. |

@@ -5,11 +5,16 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UpdateControls, UpdateNotice, UpdateProvider } from "./Updates";
 
-const { check, relaunch } = vi.hoisted(() => ({ check: vi.fn(), relaunch: vi.fn() }));
+const { check, relaunch, native, invoke } = vi.hoisted(() => ({
+  check: vi.fn(), relaunch: vi.fn(), native: vi.fn(), invoke: vi.fn(),
+}));
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()), isTauri: native, invoke,
+}));
 vi.mock("@tauri-apps/plugin-updater", () => ({ check }));
 vi.mock("@tauri-apps/plugin-process", () => ({ relaunch }));
 
-beforeEach(() => { check.mockReset(); relaunch.mockReset(); });
+beforeEach(() => { check.mockReset(); relaunch.mockReset(); invoke.mockReset(); native.mockReturnValue(false); });
 
 function mount() {
   return render(
@@ -87,6 +92,25 @@ describe("updates", () => {
     expect(relaunch).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
     expect(await screen.findByText("You're up to date.")).toBeTruthy();
+  });
+
+  it("uses the native distribution's verified release page when a check fails", async () => {
+    native.mockReturnValue(true);
+    invoke.mockResolvedValue("https://example.test/org/repo/releases");
+    check.mockRejectedValue(new Error("offline"));
+    mount();
+    const link = await screen.findByRole("link", { name: /Download the MSI/ });
+    expect(link.getAttribute("href")).toBe("https://example.test/org/repo/releases");
+    expect(invoke).toHaveBeenCalledWith("update_releases_page");
+  });
+
+  it("withholds the manual download link when the installed route is invalid", async () => {
+    native.mockReturnValue(true);
+    invoke.mockResolvedValue(null);
+    check.mockRejectedValue(new Error("empty endpoints"));
+    mount();
+    expect(await screen.findByText("Ask your administrator for the signed MSI.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Download the MSI/ })).toBeNull();
   });
 
   it("does not contact the updater in browser previews", async () => {

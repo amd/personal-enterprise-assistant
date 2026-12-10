@@ -3,14 +3,78 @@
 
 // Deferred MSI actions run as the installing user. No elevated service/account is used.
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 
 public static class CosMsiActions
 {
+    private const string CredentialService = "ChiefOfStaff";
+    private const string PublisherKey = "updates.signing.private-key";
+    private const uint GenericCredential = 1;
+    private const int ErrorNotFound = 1168;
+
+    // Win32 CREDENTIALW. Only the type, target and username identify ownership.
+    // Keep credential blobs as opaque pointers and never copy them into managed memory.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Credential
+    {
+        public uint Flags, Type;
+        public IntPtr TargetName, Comment;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
+        public uint CredentialBlobSize;
+        public IntPtr CredentialBlob;
+        public uint Persist, AttributeCount;
+        public IntPtr Attributes, TargetAlias, UserName;
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool CredEnumerateW(string filter, uint flags, out uint count,
+                                               out IntPtr credentials);
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern bool CredDeleteW(string target, uint type, uint flags);
+    [DllImport("advapi32.dll")]
+    private static extern void CredFree(IntPtr credentials);
+
+    private static void ClearAppCredentials()
+    {
+        uint count;
+        IntPtr entries;
+        if (!CredEnumerateW(null, 0, out count, out entries))
+        {
+            int error = Marshal.GetLastWin32Error();
+            if (error == ErrorNotFound) return;
+            throw new Win32Exception(error);
+        }
+        try
+        {
+            for (int i = 0; i < count; ++i)
+            {
+                IntPtr entry = Marshal.ReadIntPtr(entries, i * IntPtr.Size);
+                var credential = (Credential)Marshal.PtrToStructure(entry, typeof(Credential));
+                if (credential.Type != GenericCredential) continue;
+                string target = Marshal.PtrToStringUni(credential.TargetName);
+                string user = Marshal.PtrToStringUni(credential.UserName);
+                if (String.IsNullOrEmpty(user) ||
+                    String.Equals(user, PublisherKey, StringComparison.OrdinalIgnoreCase)) continue;
+                // python-keyring stores its current username at the bare service name
+                // and displaced usernames under username@service.
+                if (!String.Equals(target, CredentialService, StringComparison.OrdinalIgnoreCase) &&
+                    !String.Equals(target, user + "@" + CredentialService, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!CredDeleteW(target, GenericCredential, 0))
+                {
+                    int error = Marshal.GetLastWin32Error();
+                    if (error != ErrorNotFound) throw new Win32Exception(error);
+                }
+            }
+        }
+        finally { CredFree(entries); }
+    }
+
     // Windows CreateProcess/CLR argument quoting, including trailing backslashes.
     public static string QuoteArgument(string value)
     {
@@ -117,6 +181,9 @@ public static class CosMsiActions
                     throw new TimeoutException("MSI lifecycle action timed out");
                 }
                 AppendLog(log, stdout.Result + stderr.Result);
+                // Run only after the lifecycle script validates the profile and
+                // finishes the file reset, including when the profile was absent.
+                if (process.ExitCode == 0 && stage == "clear-data") ClearAppCredentials();
                 return process.ExitCode;
             }
         }

@@ -47,6 +47,8 @@ function plural(n: number, one: string, many: string): string {
 
 function sourceText(source: string, n: number): string {
   switch (source) {
+    case "gmail":
+      return `Read ${plural(n, "message", "messages")} from Gmail`;
     case "outlook_mail":
       return `Processed ${plural(n, "email", "emails")}`;
     case "outlook_calendar":

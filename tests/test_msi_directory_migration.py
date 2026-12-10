@@ -19,6 +19,10 @@ from pathlib import Path
 
 import pytest
 
+from chief_of_staff.auth.secrets import KEYRING_MAX_CHARS, SecretStore
+from chief_of_staff.integrations.github import client as github
+from chief_of_staff.integrations.jira import mcp_client as jira
+
 ROOT = Path(__file__).resolve().parents[1]
 WIX = Path(os.environ.get("LOCALAPPDATA", "")) / "tauri/WixTools314"
 NS = "http://schemas.microsoft.com/wix/2006/wi"
@@ -31,11 +35,12 @@ def run(args, **kwargs):
 
 
 @pytest.fixture
-def migration_fixture(tmp_path):
+def migration_fixture(tmp_path, request):
     if os.environ.get("COS_MSI_MIGRATION_TESTS") != "1":
         pytest.skip("Set COS_MSI_MIGRATION_TESTS=1 for isolated real-MSI rehearsals")
     if os.name != "nt" or not (WIX / "candle.exe").exists():
         pytest.skip("Windows and cached WiX 3 required")
+    actions, _ = request.getfixturevalue("isolated_msi_lifecycle")
     family = uuid.uuid4()
     registry = "Software\\CosMigrationTests\\" + family.hex
     profile = tmp_path / "profile"
@@ -52,15 +57,13 @@ def migration_fixture(tmp_path):
         '{ if (a.Length > 0 && a[0] == "fail") return 1603; '
         'if (a.Length > 0 && a[0] == "hold") System.Threading.Thread.Sleep(30000); '
         'if (a.Length == 3 && (a[0] == "clean-programs" || a[0] == "clear-data")) { '
-        'var p = new System.Diagnostics.ProcessStartInfo("powershell.exe"); '
+        f'var p = new System.Diagnostics.ProcessStartInfo(@"{actions}"); '
         "p.UseShellExecute = false; p.CreateNoWindow = true; "
         f'p.EnvironmentVariables["LOCALAPPDATA"] = @"{profile}"; '
+        f'p.EnvironmentVariables["APPDATA"] = @"{profile / "roaming"}"; '
         f'p.EnvironmentVariables["COS_DATA_DIR"] = @"{profile / "ChiefOfStaff"}"; '
-        'p.Arguments = @"-NoProfile -NonInteractive -ExecutionPolicy Bypass -File ""'
-        + str(ROOT / "packaging/msi-lifecycle.ps1")
-        + '"" -Stage " + a[0] + @" -InstallDir ""'
-        + str(profile / "Chief of Staff")
-        + '"" -Transaction " + a[2]; '
+        'p.EnvironmentVariables["COS_VERBOSE"] = "0"; '
+        'p.Arguments = a[0] + @" ""' + str(profile / "Chief of Staff") + '"" " + a[2]; '
         "using (var child = System.Diagnostics.Process.Start(p)) "
         "{ child.WaitForExit(); return child.ExitCode; } } "
         'if (a.Length > 1 && a[0] == "configure") '
@@ -403,10 +406,7 @@ def test_distinct_packages_with_same_version_replace_in_one_run(migration_fixtur
     assert (profile / "Chief of Staff/desktop.exe").is_file()
 
 
-@pytest.mark.parametrize("checked", [False, True])
-def test_manual_remove_honors_data_checkbox(migration_fixture, checked):
-    profile, build, install = migration_fixture
-    msi = build("1.0.1")
+def skip_fixture_dialogs(msi):
     # Keep full UILevel for the real execute conditions. Skip fixture dialogs so
     # msiexec can consume the same checkbox property without human interaction.
     installer = pytest.importorskip("win32com.client").Dispatch("WindowsInstaller.Installer")
@@ -426,6 +426,68 @@ def test_manual_remove_honors_data_checkbox(migration_fixture, checked):
         view.Close()
     db.Commit()
     del view, db
+
+
+@pytest.mark.parametrize("checked", [False, True])
+@pytest.mark.parametrize("reinstall", [False, True], ids=["upgrade", "reinstall"])
+def test_manual_setup_honors_reset_for_credentials(
+    migration_fixture, isolated_msi_lifecycle, monkeypatch, checked, reinstall
+):
+    profile, build, install = migration_fixture
+    old = build("1.0.0")
+    new = old if reinstall else build("1.0.1")
+    skip_fixture_dialogs(new)
+    install(old)
+
+    monkeypatch.setenv("LOCALAPPDATA", str(profile))
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    _, service = isolated_msi_lifecycle
+    store = SecretStore(service=service)
+    data = profile / "ChiefOfStaff"
+    data.mkdir()
+    database = data / "cos-v2.db"
+    database.write_bytes(b"test database")
+    fixtures = {
+        github.CREDENTIAL_NAME: "fixture-github-token",
+        jira.CREDENTIAL_NAME: "Basic " + "x" * KEYRING_MAX_CHARS,
+        jira.URL_NAME: "https://jira.example.test/mcp",
+        "graph.token": "g" * (KEYRING_MAX_CHARS + 1),
+        "cloud.amd-gateway.key": "fixture-gateway-key",
+    }
+    try:
+        for key, value in fixtures.items():
+            store.set(key, value)
+        assert (data / "vault/jira.mcp_authorization.dpapi").is_file()
+
+        properties = []
+        if reinstall:
+            properties.extend(["REINSTALL=ALL", "REINSTALLMODE=amus", "COS_MANUAL_REINSTALL=1"])
+        if checked:
+            properties.append("COS_CLEAR_MAINTENANCE=1" if reinstall else "COS_CLEAR_DATA=1")
+        install(new, *properties, ui="/qf")
+
+        assert database.exists() is not checked
+        assert github.GitHubClient(store).token() == (
+            "" if checked else fixtures[github.CREDENTIAL_NAME]
+        )
+        jira_client = jira.JiraMCPClient(store)
+        assert jira_client.authorization() == ("" if checked else fixtures[jira.CREDENTIAL_NAME])
+        assert jira_client.url() == (
+            jira.legacy_default_url() if checked else fixtures[jira.URL_NAME]
+        )
+        for key in ("graph.token", "cloud.amd-gateway.key"):
+            assert store.get(key) == (None if checked else fixtures[key])
+    finally:
+        for key in fixtures:
+            store.delete(key)
+
+
+@pytest.mark.parametrize("checked", [False, True])
+def test_manual_remove_honors_data_checkbox(migration_fixture, checked):
+    profile, build, install = migration_fixture
+    msi = build("1.0.1")
+    skip_fixture_dialogs(msi)
     install(msi)
     data = profile / "ChiefOfStaff"
     vault = data / "vault"
@@ -447,5 +509,5 @@ def test_manual_remove_honors_data_checkbox(migration_fixture, checked):
         args.append("COS_CLEAR_MAINTENANCE=1")
     run(args)
     assert not (profile / "Chief of Staff/desktop.exe").exists()
-    assert key.read_bytes() == b"test key"
+    assert key.exists() is not checked
     assert database.exists() is not checked

@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..errors import AuthError, ConfigError, CosError, JiraToolError
+from ..integrations.jira.cloud import JiraCloudClient
 from ..integrations.jira.mcp_client import JiraMCPClient
 from .base import (
     AuthState,
@@ -113,7 +114,7 @@ class JiraConnector:
     name = SOURCE
     credential = "jira"
 
-    def __init__(self, client: JiraMCPClient | None = None) -> None:
+    def __init__(self, client: JiraMCPClient | JiraCloudClient | None = None) -> None:
         self._client = client or JiraMCPClient()
 
     # -- contract ---------------------------------------------------------

@@ -1,89 +1,15 @@
 # Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 
-"""Jira access through AMD's hosted cloud-atlassian MCP server.
-
-The server is a remote HTTP endpoint, not a subprocess, which is why this is a
-reasonable thing to ship: there is nothing to install alongside the app, and
-the credential is a single header value.
-
-**There are two endpoints, and which one you want depends on where your issues
-live.** An earlier version of this docstring said ``cloud_atlassian`` was "the
-only Atlassian this app supports"; that was measured false and is retracted
-rather than quietly deleted, because the next reader would otherwise re-derive
-it -- and the claim cost real time, by sending somebody whose Jira is
-on-prem through a Cloud sign-in that could never have worked.
-
-``cloud_atlassian`` is AMD Cloud Atlassian (``amd.atlassian.net``). It takes an
-Atlassian Cloud account email plus an API token minted at
-``id.atlassian.com/manage-profile/security/api-tokens``, sent as HTTP Basic.
-
-``xilinx_atlassian`` (``ONPREM_URL``) is Xilinx Jira (``jira.xilinx.com``),
-on the same MCP platform. It takes a Personal Access Token minted at
-``jira.xilinx.com/secure/ViewProfile.jspa``, sent as ``Token <pat>``.
-
-**Both are confirmed working** by driving ``call_tool("jira_search", ...)``
-against them and getting real issues back (verified 2026-10-06).
-
-The *scheme* for the on-prem endpoint is ``Token``, not ``Bearer``, and that is
-not a guess: ``Bearer`` with a valid PAT answers HTTP 401 at the endpoint,
-before Jira sees it. Jira Server/DC PATs are conventionally ``Bearer``
-elsewhere, so this is exactly the kind of detail a reader would reasonably get
-wrong from prior knowledge.
-
-How to tell a real endpoint from a typo: the platform answers ``404 {"error":
-"Server not found"}`` for a server it does not host and ``401 {"error":
-"Unauthorized"}`` for one it does. That distinction is how ``xilinx_atlassian``
-was found, and it costs no credential to repeat.
-
-**But the kind of token matters, and the failure mode is misleading.** That mint
-page offers both *"Create API token"* and *"Create API token with scopes"*. A
-**scoped** token minted without Jira scopes authenticates to the site, works for
-Confluence, and is refused by Jira -- so the same credential answers 200 on
-``/wiki/rest/api/user/current`` and 401 on every Jira REST path, and every
-``cloud_atlassian`` tool call comes back ``isError`` carrying Jira's own
-``Unable to get current user account ID: Unauthorized (401)``. A **classic**
-(unscoped) token works for both. The two are distinguishable in Atlassian's UI
-only by a "View scopes" link on the scoped one. See issue #60.
-
-That split reads exactly like a missing product entitlement and was once
-diagnosed as one here -- wrongly. The account has Jira; the token did not. When a
-tool call fails this way the connector reports ``AuthState.FORBIDDEN``, because
-it is not a credential the user mistyped, but the remedy is theirs: mint the
-other kind of token.
-
-One claim that used to stand here was measured false and is retracted rather than
-quietly deleted, because the next reader would otherwise re-derive it: it said
-``tools/list`` answering 200 with a real token and 401 with a bogus one proved the
-endpoint authenticates. It does not -- the gateway's Basic check is a
-**token-length heuristic**. A well-formed *fake* 192-character token answers 200;
-a 16-character one answers "API token appears too short". No probe that stops
-before a real tool call evidences anything about a credential.
-
-Three things here are not incidental.
-
-**The read-only allowlist is enforced here, not by convention.** The server
-advertises write tools -- create, update, transition, delete. The PRD allows
-writes to exactly one place, the Outlook calendar, and every other source is
-read-only. ``call_tool`` refuses anything outside ``READ_TOOLS``, so a future
-agent that hallucinates ``jira_delete_issue`` gets an exception rather than a
-deleted issue.
-
-**The TLS context is ours.** The MCP SDK builds its own httpx client by
-default, which would use certifi and fail behind the corporate proxy that
-re-signs traffic with an internal CA. The factory hook injects the truststore
-context the rest of the app uses.
-
-**The sync wrapper survives an existing event loop.** The MCP handshake is
-async and ``fetch()`` is not. ``asyncio.run`` raises if a loop is already
-running, which is exactly the situation inside LangGraph -- so when there is a
-running loop the work goes to a dedicated thread with its own.
+"""Read-only Jira MCP transport. Check an actual allowed tool to verify credentials.
+A server can accept a handshake or list tools without authenticating the presented identity.
 """
 
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import hashlib
 import json
 from typing import Any
 
@@ -99,13 +25,24 @@ SERVICE = "jira"
 CREDENTIAL_NAME = "jira.mcp_authorization"
 URL_NAME = "jira.mcp_url"
 
-DEFAULT_URL = "https://mcp-platform.amd.com/mcp/cloud_atlassian"
+# Before profiles, a missing URL meant exactly one shipped endpoint. Match its
+# digest locally so a new or edited profile cannot redirect a legacy credential.
+_LEGACY_TARGET_SHA256 = "9f546b58901b3d278a3781de0b7879174a3017254e71e3e8a45b44752560645e"
 
-# Xilinx Jira (`jira.xilinx.com`) on the same platform. Named here beside the
-# default rather than carried in the UI, because it is the same class of fact:
-# a deployment endpoint this application knows about, which the onboarding
-# screen and the CLI both have to agree on.
-ONPREM_URL = "https://mcp-platform.amd.com/mcp/xilinx_atlassian"
+
+def legacy_default_url() -> str:
+    from ...deployment import load_deployment
+
+    for spec in load_deployment().connections:
+        if (
+            spec.type == "jira"
+            and spec.auth_method == "mcp-basic"
+            and spec.endpoint
+            and hashlib.sha256(spec.endpoint.encode()).hexdigest() == _LEGACY_TARGET_SHA256
+        ):
+            return spec.endpoint
+    return ""
+
 
 # Every tool this application may ever call. Read-only by construction: adding
 # a name here is a deliberate act, and `test_jira_allowlist` fails on anything
@@ -148,10 +85,10 @@ class JiraMCPClient:
         return self._store.get(CREDENTIAL_NAME) or ""
 
     def url(self) -> str:
-        return self._store.get(URL_NAME) or DEFAULT_URL
+        return self._store.get(URL_NAME) or legacy_default_url()
 
     def is_configured(self) -> bool:
-        return bool(self.authorization())
+        return bool(self.authorization() and self.url())
 
     # -- calling ----------------------------------------------------------
 
@@ -253,7 +190,7 @@ def _client_factory(
         timeout=timeout if timeout is not None else httpx.Timeout(TIMEOUT_S),
         auth=auth,
         verify=ssl_context(),
-        follow_redirects=True,
+        follow_redirects=False,
     )
 
 

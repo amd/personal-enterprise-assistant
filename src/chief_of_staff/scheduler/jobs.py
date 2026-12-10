@@ -85,6 +85,7 @@ class SyncOutcome:
     # and for a better reason: zero overwhelmingly means "every open PR was
     # already reviewed and none of them changed", which is the designed common
     # case on a 30-minute cadence. The `review.*` events carry the split.
+    failed_sources: tuple[str, ...] = ()
     reviews_written: int = 0
 
     @property
@@ -203,6 +204,7 @@ def run_sync(
     narrate: bool = True,
     review: bool | None = None,
     settings: Settings | None = None,
+    account_target: tuple[str, str] | None = None,
 ) -> SyncOutcome:
     """One full pass, or a refusal if one is already under way."""
     config = settings or get_settings()
@@ -226,6 +228,7 @@ def run_sync(
                 # `None` means "whatever the setting says", so a caller that does
                 # not care about reviews does not have to know the setting exists.
                 config.code_review_on_sync if review is None else review,
+                **({"account_target": account_target} if account_target else {}),
             )
     finally:
         clear_progress()
@@ -276,6 +279,7 @@ def _collect(
     with_chain: bool,
     narrate: bool = True,
     review: bool = True,
+    account_target: tuple[str, str] | None = None,
 ) -> SyncOutcome:
     from .. import connectors  # noqa: F401  -- importing registers them
     from ..briefing.collect import collect, new_run_id
@@ -346,10 +350,15 @@ def _collect(
         reviews_repo=ReviewsRepo(conn),
         router=router,
         run_id=run_id,
+        # The run table stores the trigger family. Events retain the subtype.
+        trigger=TRIGGER_SCHEDULE if trigger in (
+            TRIGGER_TASK_REFRESH, TRIGGER_INDEX, TRIGGER_CATCH_UP
+        ) else trigger,
         max_items=max_items,
         with_chain=with_chain,
         narrate=narrate,
         review=review,
+        account_target=account_target,
         initial_lookback_days=settings.initial_lookback_days,
         initial_max_items=settings.initial_max_items,
     )
@@ -367,7 +376,7 @@ def _collect(
     # rather than next run's problem. It was moved out of the pass-wide
     # transaction first and for the same reason that transaction is now gone
     # entirely -- minutes of model time under the write lock.
-    embedded = index_pass(settings, conn, base_url)
+    embedded = 0 if account_target else index_pass(settings, conn, base_url)
 
     # `sync.finished` is deliberately NOT emitted here. It belongs to
     # `run_sync`, after the lock is released -- see the comment there.
@@ -382,6 +391,7 @@ def _collect(
         latency_ms=result.latency_ms,
         embedded=embedded,
         reviews_written=result.reviews.reviewed,
+        failed_sources=result.failed,
     )
 
 

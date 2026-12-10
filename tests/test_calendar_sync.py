@@ -92,7 +92,7 @@ class SnapshotGraph(GraphClient):
 def sync_app(tmp_path, monkeypatch):
     graph = SnapshotGraph()
     connector = OutlookCalendarConnector(graph)
-    monkeypatch.setattr(collector, "build_configured", lambda: [connector])
+    monkeypatch.setattr(collector, "for_collection", lambda *_: [connector])
     token = "calendar-sync-regression-token"
     monkeypatch.setattr(security, "current_token", lambda: token)
     settings = Settings(data_dir=tmp_path, timezone="America/Los_Angeles", api_port=8765)

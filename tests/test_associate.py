@@ -415,7 +415,7 @@ class TestCollectRunsTheStage:
             def fetch(self, ctx):
                 return FetchResult(source=self.name, items=[], outcome=Outcome.OK)
 
-        monkeypatch.setattr(mod, "build_configured", lambda: [Quiet()])
+        monkeypatch.setattr(mod, "for_collection", lambda *_: [Quiet()])
         monkeypatch.setattr(mod, "resolve_identity", lambda *a, **k: mod.Identity())
         monkeypatch.setattr(mod, "GraphClient", lambda: None)
         mod.collect(

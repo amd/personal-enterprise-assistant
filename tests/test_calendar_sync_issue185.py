@@ -115,7 +115,7 @@ class FakeCalendarGraph(GraphClient):
 def test_reconcile_missing_appointment_after_sync(tmp_path, monkeypatch, mode):
     graph = FakeCalendarGraph()
     connector = OutlookCalendarConnector(client=graph)
-    monkeypatch.setattr(collector, "build_configured", lambda: [connector])
+    monkeypatch.setattr(collector, "for_collection", lambda *_: [connector])
     token = "test-token-for-calendar-issue-185"
     monkeypatch.setattr(security, "current_token", lambda: token)
     settings = Settings(data_dir=tmp_path, timezone="UTC", api_port=8765)

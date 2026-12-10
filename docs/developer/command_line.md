@@ -20,10 +20,10 @@ cos setup              # migrate the database, then run the same checks
 ## Sign in
 
 ```powershell
-cos auth gateway      # the AMD gateway key, pasted; never echoed or logged
+cos auth gateway      # legacy configured gateway
 cos auth graph        # Microsoft device code -- also enables Teams
 cos auth github       # a fine-grained PAT; see permissions below
-cos auth jira         # see below
+cos auth jira --help  # legacy Jira MCP options
 cos auth status       # what is connected
 ```
 
@@ -37,22 +37,14 @@ completing the browser sign-in. To force a fresh sign-in, `cos auth signout` the
 `cos auth graph` — this removes the Graph credential, so Mail and Calendar go
 offline too until you finish.
 
-**GitHub.** A PAT is effectively required on the corporate network: the anonymous
-quota is 60 requests/hour per IP, and the shared NAT exhausts it. Public repositories
-need no permissions; for private repositories select each repository and grant read
-access to Metadata, Issues and Pull requests.
+**GitHub.** Anonymous requests share a per-IP rate limit. For private repositories,
+select each repository and grant the token read access to Metadata, Issues and Pull requests.
 
-**Jira comes in two flavours.** Pick the one where your issues live; the wrong one is
-refused with *"Jira resolved it to no account with access"*, which looks like a
-permissions problem.
-
-| your Jira | token from | command |
-|---|---|---|
-| `amd.atlassian.net` (Cloud) | `id.atlassian.com/manage-profile/security/api-tokens` | `cos auth jira --email you@example.com` (token on stdin) |
-| `jira.xilinx.com` (on-prem) | `jira.xilinx.com/secure/ViewProfile.jspa` → Personal Access Tokens | `cos auth jira --url https://mcp-platform.amd.com/mcp/xilinx_atlassian` |
-
-For on-prem, paste `Token` followed by a space and your PAT at the prompt. The
-scheme is `Token`, not `Bearer`; `Bearer` answers HTTP 401.
+**Jira Cloud.** In **Settings → Onboarding → Jira Cloud**, choose **Add account**.
+Enter the site URL, the email address associated with your Atlassian account and a classic
+API token. Use the account's **Sync** action to test it. The legacy `cos auth jira`
+command configures an MCP connector. For an organization-managed Jira MCP service,
+use the endpoint and authentication method supplied by your administrator.
 
 **Checking Teams** without calling a model (prints real message content — run it
 privately):

@@ -6,7 +6,7 @@
 Split deliberately in two:
 
 * **Settings** (here) -- machine/deployment facts: paths, ports, timezone,
-  budgets, the task-tag -> model table. Loaded from env + a TOML file.
+  budgets and task-tag assignments. Loaded from the environment and an optional .env file.
 * **User config** (``storage.settings_repo`` / ``scopes`` table) -- onboarding
   choices: which repos, projects, chats and topics are in scope, and the system
   prompts that guide prioritization. Those live in SQLite because the UI edits
@@ -18,6 +18,7 @@ Secrets are in neither. They live in Windows Credential Manager, reached through
 
 from __future__ import annotations
 
+import hashlib
 import os
 from enum import StrEnum
 from functools import lru_cache
@@ -106,7 +107,7 @@ class ModelSpec(BaseModel):
 
     # Which physical Lemonade answers this tag's calls, when it is not the one
     # this install resolves locally. A full base URL
-    # (`http://192.168.1.29:13305`), or empty for the default: whatever
+    # (`http://192.0.2.29:13305`), or empty for the default: whatever
     # `LemonadeSupervisor.find_existing()` finds on this machine. Orthogonal to
     # `provider_name`/`wire_format` above -- those pick which registration on a
     # Lemonade serves the call, this picks which Lemonade gets asked at all.
@@ -117,6 +118,11 @@ class ModelSpec(BaseModel):
     host: str = ""
 
 
+# Fingerprints of the gateway used by existing installations.
+LEGACY_GATEWAY_HOST_SHA256 = "6ca1021b196f5e5500f91a5299181660505c05be566b1dc1c768cb1f0767ba9f"
+LEGACY_GATEWAY_URL_SHA256 = "2fa7e15b6008b84d01e37fced1542c4cc940916ecf3a6cec74482535ef8d914a"
+
+
 def validate_cloud_base_url(value: str) -> str:
     """Permit cloud registrations only on AMD's sanctioned HTTPS gateway.
 
@@ -125,7 +131,7 @@ def validate_cloud_base_url(value: str) -> str:
     accepted by one URL parser and interpreted differently by Lemonade's.
     The error deliberately excludes the supplied URL, which may carry secrets.
     """
-    error = "cloud_base_url must use https://llm-api.amd.com with no credentials, query or fragment"
+    error = "cloud_base_url must use the approved HTTPS gateway without credentials or parameters"
     if any(char.isspace() or ord(char) < 33 or 127 <= ord(char) <= 159 for char in value):
         raise ValueError(error)
     if any(char in value for char in ("\\", "?", "#")):
@@ -134,12 +140,33 @@ def validate_cloud_base_url(value: str) -> str:
         parsed = urlsplit(value)
     except ValueError:
         raise ValueError(error) from None
-    if parsed.scheme != "https" or parsed.netloc.lower() not in (
-        "llm-api.amd.com",
-        "llm-api.amd.com:443",
-    ):
+    # This legacy destination is pinned independently of administrator-editable
+    # metadata. Old global credentials may never be used with a newly supplied host.
+    authority = parsed.netloc.lower().removesuffix(":443")
+    if parsed.scheme != "https" or hashlib.sha256(authority.encode()).hexdigest() != LEGACY_GATEWAY_HOST_SHA256:
         raise ValueError(error)
     return value
+
+
+def legacy_gateway_endpoint() -> str:
+    """Find the original pinned service only when provisioned by the distribution."""
+    from .deployment import ProfileError, load_deployment
+
+    try:
+        profile = load_deployment()
+    except ProfileError:
+        # Surface this error at the onboarding API without disabling local storage.
+        return ""
+    for entry in profile.connections:
+        if entry.type == "gateway" and entry.auth_method == "api-key" and entry.endpoint:
+            try:
+                validate_cloud_base_url(entry.endpoint)
+                if hashlib.sha256(entry.endpoint.encode()).hexdigest() != LEGACY_GATEWAY_URL_SHA256:
+                    continue
+            except ValueError:
+                continue
+            return entry.endpoint
+    return ""
 
 
 class ModelSettings(BaseModel):
@@ -147,7 +174,7 @@ class ModelSettings(BaseModel):
     # Grok/Phi and is routable; the Anthropic one serves Claude and is not
     # (Claude 500s on the OpenAI surface, so it cannot simply be moved).
     cloud_provider_name: str = "amdoai"
-    cloud_base_url: str = "https://llm-api.amd.com/OpenAI"
+    cloud_base_url: str = Field(default_factory=legacy_gateway_endpoint)
     cloud_wire_format: WireFormat = WireFormat.OPENAI
     # Not Authorization, and the key is sent bare with no "Bearer " prefix.
     cloud_auth_header: str = "Ocp-Apim-Subscription-Key"
@@ -156,7 +183,7 @@ class ModelSettings(BaseModel):
     @field_validator("cloud_base_url")
     @classmethod
     def _cloud_base_url(cls, value: str) -> str:
-        return validate_cloud_base_url(value)
+        return validate_cloud_base_url(value) if value else ""
 
     # Per-tag assignment. Used directly in EXPLICIT mode, and used to generate
     # resources/router/cos-router.json in POLICY mode -- one source of truth.
@@ -206,7 +233,7 @@ class ModelSettings(BaseModel):
             # `ENDPOINT_MODEL` in `desktop/src/components/hero/`, once it
             # ships.
             #
-            # `amdonprem` is https://llm-api.amd.com/OnPrem: AMD's own on-prem
+            # `amdonprem` is the legacy on-prem service: AMD's own on-prem
             # surface, behind the ordinary gateway certificate and the same
             # subscription key as `amdoai`, so it needs no new trust and no
             # new credential. 13 models discovered, `GLM-5.3-Flash` among
@@ -688,6 +715,24 @@ class Settings(BaseSettings):
         self.log_dir.mkdir(parents=True, exist_ok=True)
 
 
+def load_settings() -> Settings:
+    """Read existing COS_* settings for a fresh startup or model assignment reset."""
+    override = os.environ.get("COS_DEPLOYMENT_FILE")
+    if override is not None:
+        path = Path(override)
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError("COS_DEPLOYMENT_FILE must name an existing absolute file")
+    elif (local := os.environ.get("LOCALAPPDATA")) and (
+        path := Path(local) / "ChiefOfStaff" / "deployment.env"
+    ).is_file():
+        pass
+    elif program_data := os.environ.get("ProgramData"):
+        path = Path(program_data) / "ChiefOfStaff" / "deployment.env"
+    else:
+        return Settings()
+    return Settings(_env_file=path, _env_file_encoding="utf-8")  # type: ignore[call-arg]
+
+
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
-    return Settings()
+    return load_settings()

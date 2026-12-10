@@ -2,26 +2,16 @@
 
 [Documentation](../README.md) / [Developer setup](development.md) / Models and providers
 
-How Chief of Staff picks a model for each job, how the AMD gateway is registered as
-a cloud provider, and how the bundled Lemonade server is run. For the user-facing
-key setup, see [Connect the LLM Gateway](../LLM_gateway_setup.md).
+Chief of Staff routes model requests through its bundled Lemonade server. For end-user
+gateway setup, see [Connect a model gateway](../LLM_gateway_setup.md).
 
 ## Model routing
 
-Every LLM call names its model directly — the registry name
-`ModelSettings.assignments` holds for that tag, e.g. `amdoai.gpt-6-sol` or
-`Qwen3-8B-GGUF` — and dispatches to Lemonade's `POST /chat/completions`. There is no
-routing policy to install: a wrong or missing model is an ordinary HTTP error on the
-same request, never a silent fall-through to a model nobody chose.
-
-Shipped defaults (`src/chief_of_staff/config.py`):
-
-| tag | model | where |
-|---|---|---|
-| `classify`, `extract` | `Qwen3-8B-GGUF` | local |
-| `dictate` | `Qwen3-4B-Instruct-2507-GGUF` | local |
-| `rank`, `code_review`, `chat`, `associate` | `amdoai.gpt-6-sol` | cloud |
-| `summarize` | `amdonprem.GLM-5.3-Flash` | AMD on-prem |
+Each completion request names the registry model assigned to its task tag in
+`ModelSettings.assignments`. A local model might be named `Qwen3-8B-GGUF`; a remote
+model includes its provider prefix. Lemonade dispatches the request at
+`POST /chat/completions`. Check `cos lemonade policy` for the assignments on your
+installation and use the model picker to select a model available to that installation.
 
 Search embeddings are not a tag; they use `ModelSettings.embedding_model`
 (`nomic-embed-text-v1-GGUF` by default) on `/api/v1/embeddings`.
@@ -34,14 +24,9 @@ the catalogue.
 
 ### Which cloud models can be called
 
-AMD's gateway exposes two surfaces:
-
-- **`/OpenAI`** — GPT, DeepSeek, Grok, Kimi, Phi. OpenAI wire, callable from
-  `/chat/completions`. This is the default.
-- **`/Anthropic`** — Claude. Anthropic wire, **not callable from here**: Lemonade
-  serves that wire only from `/v1/messages`, which nothing here calls, and Claude
-  returns 500 on the OpenAI surface. `is_dispatchable()` refuses such assignments
-  up front.
+Cloud models used by this route must expose the OpenAI-compatible chat completions
+API. Lemonade serves Anthropic-format registrations through `/v1/messages`.
+`is_dispatchable()` checks the wire format when validating an assignment.
 
 The `chat` tag sends function tools, and whether a deployment accepts them changes
 over time. Reassigning `chat` to a cloud model probes the deployment
@@ -58,44 +43,22 @@ over time. Reassigning `chat` to a cloud model probes the deployment
 
 ## Cloud provider setup
 
-```powershell
-cos auth gateway          # paste the APIM key; stored in this app's vault, never echoed
-cos lemonade provider     # registers it with Lemonade and verifies
-```
+Declare a `gateway` connection in the [deployment profile](../deployment_profiles.md).
+Set `endpoint` to the model service's HTTPS base URL. Use `api-key` for a subscription-key
+header or `bearer-key` for bearer authentication. Users enter and verify their own keys
+under **Settings → Onboarding**. The app stores a verified key in SecretStore and
+registers the corresponding account with Lemonade. Select an available model from
+that provider for each job that should use it.
 
-`cos auth gateway` reads from stdin and reports only a length and a `sha256[:12]`
-fingerprint. It verifies by registering with Lemonade and checking
-`models_discovered`, and rolls back a key that resolves nothing — unless an
-environment variable is taking precedence, which reports the same zero.
+For example, a deployment whose OpenAI-compatible API lives at
+`https://models.example.org/v1/chat/completions` should set its gateway endpoint
+to `https://models.example.org/v1`. Lemonade appends `/chat/completions` when
+dispatching a request. A missing or repeated path segment may return HTTP 404
+even with a valid key.
 
-`cos lemonade provider` sends `ModelSettings.cloud_base_url` and the header settings
-to Lemonade's `POST /v1/install`, then reports `models_discovered` — the only honest
-success signal, since a provider with no usable key registers fine and serves
-nothing. The app's first onboarding screen stores and registers a pasted key the same
-way.
-
-**One key, two providers.** `amdoai` (`/OpenAI`) and `amdonprem` (`/OnPrem`) are two
-surfaces of the same gateway behind one subscription key. Both map to a single vault
-entry, `amd-gateway` (`models/provider.KEY_NAME`); never copy the key into a second
-entry.
-
-**The key does not survive a Lemonade restart on its own.** The registration persists
-to Lemonade's config; a key supplied over the API lives only in `lemond`'s memory. The
-service re-asserts every stored key whenever it starts the sidecar, and
-`cos lemonade provider` does the same by hand. Setting `LEMONADE_<PROVIDER>_API_KEY`
-in `lemond`'s environment also persists, and takes precedence over a pasted key.
-
-The registration `cos lemonade provider` sends:
-
-```jsonc
-{"backend": "cloud", "provider": "amdoai",
- "base_url": "https://llm-api.amd.com/OpenAI",      // no /v1; Lemonade appends /chat/completions
- "auth_header_name": "Ocp-Apim-Subscription-Key",   // not Authorization
- "auth_header_prefix": "",                          // bare key, no "Bearer "
- "wire_format": "openai"}
-```
-
-A wrong base-URL suffix yields an APIM 404 that reads like an auth failure.
+Lemonade keeps a key supplied through its API in memory. Chief of Staff supplies
+verified keys again when the model runtime starts. If a registered provider shows no
+models, check the account, endpoint and model access before assigning a job to it.
 
 ## The Lemonade sidecar
 
@@ -118,15 +81,7 @@ Set `lemonade.enabled` to `false` to never spawn one.
 
 `lemonade.bundle_url`, `bundle_sha256` and `bundle_version` can point the bootstrap at
 a patched build without code changes; empty (the default) means the public release
-pinned in `models/lemonade.py`. Two upstream Lemonade PRs are why that exists:
-
-| PR | What it gives us |
-|---|---|
-| **3704** | per-request token telemetry — the per-model spend and speed in `GET /usage` |
-| **3716** | a certificate fix needed to reach the `instinct-coder` provider's CA |
-
-Once both are in a public release, bump the pinned version and the `instinct-coder`
-assignment noted in `config.py` can be restored.
+pinned in `models/lemonade.py`.
 
 ### Tuning commands
 

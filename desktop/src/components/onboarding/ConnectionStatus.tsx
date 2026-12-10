@@ -75,6 +75,7 @@ const COLOUR: Record<Tone, string> = {
 
 /** "outlook_mail" reads as a database column; this is for a person. */
 const LABELS: Record<string, string> = {
+  gmail: "Gmail",
   outlook_mail: "Mail",
   outlook_calendar: "Calendar",
   teams: "Teams",

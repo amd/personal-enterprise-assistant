@@ -234,6 +234,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/gmail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Connect Gmail */
+        post: operations["connect_gmail_auth_gmail_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/graph/finish": {
         parameters: {
             query?: never;
@@ -600,6 +617,128 @@ export interface paths {
          * @description A name the user chose, which the first-message rule must not overwrite.
          */
         post: operations["rename_session_chat_sessions__thread_id__rename_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Connections */
+        get: operations["connections_connections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connection_id}/accounts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Account */
+        post: operations["add_account_connections__connection_id__accounts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connection_id}/accounts/{account_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disconnect */
+        delete: operations["disconnect_connections__connection_id__accounts__account_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connection_id}/accounts/{account_id}/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Finish */
+        post: operations["finish_connections__connection_id__accounts__account_id__finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connection_id}/accounts/{account_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start */
+        post: operations["start_connections__connection_id__accounts__account_id__start_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connection_id}/accounts/{account_id}/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sync Account
+         * @description Fetch only a verified account, using the scheduler's normal single-flight guard.
+         */
+        post: operations["sync_account_connections__connection_id__accounts__account_id__sync_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/connections/{connection_id}/accounts/{account_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify */
+        post: operations["verify_connections__connection_id__accounts__account_id__verify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1349,6 +1488,28 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccountSyncResult */
+        AccountSyncResult: {
+            /** Account Id */
+            account_id: string;
+            /** Failed */
+            failed: string[];
+            /** Items */
+            items: number;
+        };
+        /** AccountView */
+        AccountView: {
+            /** Id */
+            id: string;
+            /** Identity */
+            identity: string | null;
+            /** Legacy */
+            legacy: boolean;
+            /** Site Url */
+            site_url?: string | null;
+            /** Status */
+            status: string;
+        };
         /**
          * Activity
          * @description One sync run or one chat turn, with its stages.
@@ -1687,6 +1848,40 @@ export interface components {
             /** Web Search Status */
             web_search_status?: ("completed" | "unavailable") | null;
         };
+        /** ConnectionList */
+        ConnectionList: {
+            /** Connections */
+            connections: components["schemas"]["ConnectionView"][];
+            /** Schemaversion */
+            schemaVersion: number;
+        };
+        /** ConnectionView */
+        ConnectionView: {
+            /** Accounts */
+            accounts: components["schemas"]["AccountView"][];
+            /**
+             * Authmethod
+             * @enum {string}
+             */
+            authMethod: "api-key" | "bearer-key" | "cloud-api-token" | "mcp-basic" | "mcp-pat" | "device-code" | "app-password" | "pat" | "none";
+            /** Endpoint */
+            endpoint?: string | null;
+            /** Id */
+            id: string;
+            /** Instructionsmarkdown */
+            instructionsMarkdown?: string | null;
+            /** Keyrequesturl */
+            keyRequestUrl?: string | null;
+            /** Label */
+            label: string;
+            /** Tenantid */
+            tenantId?: string | null;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "gateway" | "jira" | "microsoft" | "gmail" | "github" | "hackernews";
+        } & (unknown & unknown & unknown & unknown & unknown & unknown);
         /**
          * ConnectorAuth
          * @description One row of ``GET /auth/status``: a source and what it says about itself.
@@ -1707,7 +1902,7 @@ export interface components {
              * Credential
              * @enum {string}
              */
-            credential: "graph" | "github" | "jira" | "none";
+            credential: "graph" | "github" | "jira" | "gmail" | "none";
             /** Detail */
             detail: string | null;
             /** Remedy */
@@ -1715,6 +1910,25 @@ export interface components {
             /** Source */
             source: string;
             state: components["schemas"]["AuthState"];
+        };
+        /** Credential */
+        Credential: {
+            /**
+             * Credential
+             * Format: password
+             */
+            credential: string;
+            /**
+             * Email
+             * @default
+             */
+            email: string;
+            /** Expected Endpoint */
+            expected_endpoint?: string | null;
+            /** Expected Tenant Id */
+            expected_tenant_id?: string | null;
+            /** Site Url */
+            site_url?: string | null;
         };
         /**
          * CredentialStored
@@ -1942,6 +2156,24 @@ export interface components {
         GitHubCredential: {
             /** Token */
             token: string;
+        };
+        /** GmailConnected */
+        GmailConnected: {
+            /**
+             * Ok
+             * @constant
+             */
+            ok: true;
+        };
+        /** GmailCredential */
+        GmailCredential: {
+            /**
+             * App Password
+             * Format: password
+             */
+            app_password: string;
+            /** Email */
+            email: string;
         };
         /** GraphFinish */
         GraphFinish: {
@@ -2593,6 +2825,13 @@ export interface components {
             detail: string;
             /** Started */
             started: boolean;
+        };
+        /** Target */
+        Target: {
+            /** Expected Endpoint */
+            expected_endpoint?: string | null;
+            /** Expected Tenant Id */
+            expected_tenant_id?: string | null;
         };
         /**
          * TaskContext
@@ -3403,6 +3642,39 @@ export interface operations {
             };
         };
     };
+    connect_gmail_auth_gmail_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GmailCredential"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GmailConnected"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     graph_finish_auth_graph_finish_post: {
         parameters: {
             query?: never;
@@ -3796,6 +4068,223 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSession"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    connections_connections_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectionList"];
+                };
+            };
+        };
+    };
+    add_account_connections__connection_id__accounts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_connections__connection_id__accounts__account_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_connections__connection_id__accounts__account_id__finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphFinish"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_connections__connection_id__accounts__account_id__start_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Target"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GraphStart"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sync_account_connections__connection_id__accounts__account_id__sync_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountSyncResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_connections__connection_id__accounts__account_id__verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                connection_id: string;
+                account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Credential"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountView"];
                 };
             };
             /** @description Validation Error */

@@ -398,6 +398,12 @@ class TestCloudProviderKeyLookup:
     under test is *which key gets passed to it*.
     """
 
+    @pytest.fixture
+    def settings(self, tmp_path):
+        return Settings(data_dir=tmp_path, models={
+            "cloud_base_url": "https://llm-api.example.test/OpenAI",
+        })
+
     @staticmethod
     def _capture(monkeypatch):
         """Stub the registration and hand back what it was called with."""

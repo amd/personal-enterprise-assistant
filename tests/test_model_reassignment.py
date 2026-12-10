@@ -176,7 +176,7 @@ TOOLS_UNSUPPORTED = (
 # **Two of these four are not registered on this machine, and an earlier
 # revision of this file did not say so** -- which let a reader take the list
 # for a measurement. What is actually live here, measured 2026-10-06:
-# `amd` (base `https://llm-api.amd.com/Unified/v1`, 0 models discovered) and
+# `amd` (base `https://llm-api.example.test/Unified/v1`, 0 models discovered) and
 # `amdoai` (48 models). That is the whole set. There is no `amdgw` and no
 # `instinct-coder`, so neither one's presence below is evidence of anything
 # about this gateway.

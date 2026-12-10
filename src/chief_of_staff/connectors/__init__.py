@@ -10,6 +10,7 @@ Importing this package registers every connector as a side effect, so
 from . import (  # noqa: F401
     files,
     github,
+    gmail,
     hackernews,
     jira,
     onenote,

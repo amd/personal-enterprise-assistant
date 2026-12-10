@@ -27,7 +27,7 @@ from ...scheduler.jobs import (
 )
 from ...storage.stage_log import latest_progress
 from ..deps import Config, Db
-from ..schemas import Health, ServiceStatus, SyncProgress, SyncStarted
+from ..schemas import AccountSyncResult, Health, ServiceStatus, SyncProgress, SyncStarted
 from ..sse import event_stream
 
 router = APIRouter(tags=["system"])
@@ -148,3 +148,17 @@ def sync_progress() -> dict[str, Any] | None:
 async def events(request: Request) -> EventSourceResponse:
     """Server-sent events: every stage of the pipeline, as it happens."""
     return EventSourceResponse(event_stream(request))
+
+@router.post("/connections/{connection_id}/accounts/{account_id}/sync", response_model=AccountSyncResult)
+def sync_account(connection_id: str, account_id: str, settings: Config) -> AccountSyncResult:
+    """Fetch only a verified account, using the scheduler's normal single-flight guard."""
+    try:
+        result = run_sync(
+            account_target=(connection_id, account_id), settings=settings,
+            extract=False, narrate=False, review=False, with_chain=False,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if not result.ran:
+        raise HTTPException(status_code=409, detail=result.reason)
+    return AccountSyncResult(account_id=account_id, items=result.items, failed=result.failed_sources)

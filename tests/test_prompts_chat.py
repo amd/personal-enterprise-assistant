@@ -33,16 +33,18 @@ import json
 import re
 import sqlite3
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from langchain_core.callbacks import CallbackManagerForLLMRun
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from chief_of_staff.agent.conversation import Conversation
 from chief_of_staff.config import Settings
+from chief_of_staff.connectors.base import FetchResult, Outcome
 from chief_of_staff.events import BUS
 from chief_of_staff.prompts.chat import (
     STATIC,
@@ -53,7 +55,9 @@ from chief_of_staff.prompts.chat import (
 )
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
+from chief_of_staff.storage.runs_repo import RunsRepo
 from chief_of_staff.storage.tasks_repo import TasksRepo
+from chief_of_staff.time_utils import Window
 
 ME = "me@example.com"
 TZ = "America/Los_Angeles"
@@ -108,6 +112,10 @@ class TestStaticBlockIsStatic:
 
     def test_it_holds_no_volatile_text(self):
         assert "Today is" not in STATIC
+
+    def test_current_work_questions_require_fresh_tool_evidence(self):
+        assert "check the store with a tool in this turn" in STATIC
+        assert "Prefer newer relevant evidence" in STATIC
 
     def test_it_holds_no_format_placeholders(self):
         """``STATIC`` is emitted verbatim, never ``.format``ed. A surviving
@@ -378,6 +386,58 @@ def conversation(db, settings):
         settings=settings,
         thread_id="chat-focus",
     )
+
+
+@pytest.mark.parametrize("newer_outcome", [None, Outcome.FAILED, Outcome.SKIPPED])
+def test_prompt_keeps_last_completed_refresh_during_later_attempt(
+    conversation, db, newer_outcome
+):
+    runs = RunsRepo(db)
+    window = Window(start=SYNCED, end=SYNCED, lookback_hours=24, reason="nominal")
+    runs.start("completed", window)
+    runs.start("later", window)
+    runs.record_source("completed", FetchResult(source="outlook_mail"))
+    db.execute(
+        "UPDATE runs SET started_at = ?, finished_at = ?, outcome = 'ok' "
+        "WHERE run_id = 'completed'",
+        ("2026-10-09T15:00:00Z", "2026-10-09T15:30:00Z"),
+    )
+    db.execute("UPDATE runs SET started_at = ? WHERE run_id = 'later'", ("2026-10-09T16:00:00Z",))
+    if newer_outcome:
+        runs.record_source("later", FetchResult(source="outlook_mail", outcome=newer_outcome))
+        outcome = "failed" if newer_outcome is Outcome.FAILED else "ok"
+        runs.finish("later", outcome=outcome, latency_ms=1)
+
+    assert conversation._system_prompt().endswith(
+        "It was last synced at Friday 09 October 2026, 08:30."
+    )
+
+
+@pytest.mark.parametrize("answer", ["Still Thursday.", ""])
+def test_reply_only_reports_evidence_from_the_current_turn(conversation, answer):
+    conversation._gate = SimpleNamespace(proposals=SimpleNamespace(batch=lambda _: ()))
+    messages = [
+        HumanMessage(content="When is the handoff?"),
+        AIMessage(content="", tool_calls=[{"name": "search_items", "args": {}, "id": "1"}]),
+        AIMessage(content="Thursday."),
+        HumanMessage(content="Has the handoff changed?"),
+        AIMessage(content=answer),
+    ]
+
+    reply = conversation._reply(messages, "batch")
+
+    assert reply.tools_used == ()
+    assert reply.text == answer
+
+
+def test_local_chat_prompt_before_microsoft_sign_in(conversation, monkeypatch):
+    from chief_of_staff.errors import AuthError
+
+    def unsigned(_gate):
+        raise AuthError("graph", "Not signed in.")
+
+    monkeypatch.setattr(StubGate, "me", property(unsigned))
+    assert "Their address is unknown." in conversation._system_prompt()
 
 
 def drain(q: Any) -> list[Any]:

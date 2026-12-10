@@ -93,32 +93,20 @@ export const authApi = {
   graphFinish: () =>
     request<GraphFinish>("/auth/graph/finish", { method: "POST" }, POLL_TIMEOUT_MS),
 
+  gmail: (email: string, appPassword: string) =>
+    request<{ ok: boolean }>("/auth/gmail", {
+      method: "POST",
+      body: JSON.stringify({ email, app_password: appPassword }),
+    }),
+
   github: (values: Record<string, string>) =>
     request<CredentialStored>("/auth/github", {
       method: "POST",
       body: JSON.stringify({ token: values.token ?? "" }),
     }),
 
-  /** A Jira credential, as plain fields -- never as a finished header.
-   *
-   * Two endpoints, distinguished by whether an `email` is present:
-   *
-   * - **Atlassian Cloud** (`cloud_atlassian`, `url` empty): account email plus
-   *   API token. The backend assembles HTTP Basic.
-   * - **Xilinx Jira** (`xilinx_atlassian`, `url` set): a personal access token
-   *   alone. The backend assembles `Token <pat>`.
-   *
-   * **Deliberately not assembled here**, in either shape. A frontend that
-   * base64'd the Cloud pair would hold the finished header in a JS string and
-   * in a React state tree; one that prefixed `Token ` would make what the user
-   * pasted differ from what is sent, which is the difference that makes a
-   * rejection impossible to reason about from the screen. The backend builds
-   * both (`auth/connect.basic_header` / `token_header`), and the same values
-   * cross the same wire either way.
-   *
-   * `url` is forwarded rather than hardcoded empty. It used to be pinned to
-   * `""`, which silently made the Cloud endpoint the only reachable one from
-   * the UI no matter what the screen offered. */
+  /** Legacy Jira credentials use either email and an API token or a personal
+   * access token. The backend constructs the appropriate authorization header. */
   jira: (values: Record<string, string>) =>
     request<CredentialStored>("/auth/jira", {
       method: "POST",
@@ -130,7 +118,7 @@ export const authApi = {
     }),
 
   /** `name` is a KEY name, not a provider -- empty means this install's
-   * first ("amd-gateway"). One paste registers every provider that key
+   * first configured key. One paste registers every provider that key
    * serves; see `GatewayKey` for why the two are not the same list. */
   gateway: (values: Record<string, string>) =>
     request<CredentialStored>("/auth/gateway", {

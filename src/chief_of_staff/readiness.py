@@ -332,9 +332,21 @@ def _cloud_provider(settings: Settings, base_url: str) -> Step:
         return Step("cloud provider", State.WARN, "cannot check, Lemonade not running", remedy)
 
     from .auth.secrets import SecretStore
+    from .models.configured_gateways import reconcile
     from .models.provider import register_cloud_provider, resolve_key
 
     store = SecretStore()
+    accounts = reconcile(base_url, settings, store.get("lemonade.api_key"), 5.0)
+    if accounts:
+        available = sum(item.usable for item in accounts)
+        return Step(
+            "cloud provider", State.OK if available == len(accounts) else State.WARN,
+            f"{available} of {len(accounts)} gateway registrations have available models",
+            "" if available == len(accounts) else "Check the gateway in Settings > Onboarding",
+        )
+    if not settings.models.cloud_base_url:
+        return Step("cloud provider", State.OK, "No verified cloud gateway configured")
+
     # `resolve_key`, not a locally spelled `f"cloud.{provider}.key"`. Keys are
     # addressed by key *name* -- `amdoai` resolves to `cloud.amd-gateway.key` --
     # and `migrate_key_names` deletes the old per-provider entry once it has

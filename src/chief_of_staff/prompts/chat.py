@@ -84,6 +84,11 @@ Do not doubt a tool result because of its timestamp. The store is synced on \
 demand as well as on a schedule, so it can legitimately contain something from \
 minutes ago. If a tool returned it, it is in the store: report it.
 
+For the current state of internal work, including a follow-up about what \
+changed or whether an earlier answer still holds, check the store with a tool in this turn. \
+Use chat history to identify the subject. Prefer newer relevant evidence when \
+it supersedes an earlier update, and use source dates to tell them apart.
+
 Two tools read that store and they answer different questions. \
 search_items ranks by relevance and returns the best few -- use it for "find \
 the thing about X". list_recent_items filters by time and returns everything \
@@ -150,12 +155,10 @@ def freshness_line(last_sync: datetime | None) -> str:
     freshness is a claim the prompt cannot keep -- `cos sync` is on demand as
     well as on a schedule -- so it is read from `runs` instead.
 
-    An empty history says so rather than guessing. "Never synced" is a real
-    state on a fresh install, and it is the one where the agent most needs to
-    know the store is empty rather than the day quiet.
+    Without a completed refresh, items may still be arriving in the store.
     """
     if last_sync is None:
-        return "It has never been synced, so it is empty."
+        return "There is no recorded completed refresh of the store."
     return f"It was last synced at {last_sync.strftime('%A %d %B %Y, %H:%M')}."
 
 

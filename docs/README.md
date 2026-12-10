@@ -5,7 +5,7 @@ The [in-app manual](app_manual.md) is available from **Help** in the lower-left 
 ## Get started
 
 1. [Install Chief of Staff](install.md)
-2. [Connect the LLM Gateway](LLM_gateway_setup.md): get your key and paste it once
+2. [Connect a model gateway](LLM_gateway_setup.md) if your deployment supplies one
 3. [Connect Microsoft and Teams](teams_setup.md): one sign-in covers Mail, Calendar and Teams
 4. [Using Chief of Staff](user_guide.md): the workspace, tasks, chat and dictation
 

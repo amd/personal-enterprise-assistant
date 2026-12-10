@@ -117,15 +117,16 @@ Both are read, and `set()` clears the other, so a stale copy can never win.
 
 | Source | Flow |
 |---|---|
-| AMD LLM Gateway | subscription key, one entry (`amd-gateway`) for `amdoai` and `amdonprem` |
-| Microsoft Graph (mail, calendar, people) | device code against AMD's pre-authorized client |
+| Model gateway | Deployment-specified authentication, with a verified key stored per account |
+| Microsoft Graph (mail, calendar, people) | device code using the configured organizational sign-in flow |
 | Teams | FOCI token swap, free once Graph is signed in |
-| Jira | Cloud API token or on-prem PAT, via AMD's MCP platform |
+| Personal Gmail | IMAP with a Google app password |
+| Jira | Jira Cloud site, email and classic API token, or an organization-configured Jira MCP service |
 | GitHub | fine-grained PAT; private repositories require read access to Metadata, Issues and Pull requests |
 | Hacker News | none |
 
-**Teams rides an API Microsoft does not support for third parties.** AMD's tenant
-blocks Graph `Chat.Read`, so reads swap the Graph refresh token for one scoped to
+**Teams rides an API Microsoft does not support for third parties.** The connector
+swaps the Graph refresh token for one scoped to
 `api.spaces.skype.com`. Every failure becomes `AuthState.UNAVAILABLE` and the briefing
 continues without it.
 

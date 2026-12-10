@@ -37,6 +37,7 @@ from typing import Any
 from langchain_core.tools import BaseTool, tool
 
 from ... import search
+from ...errors import UpstreamError
 from ...events import emit
 from ...search import Backend
 from ...search.keyword import columns, row_to_hit
@@ -95,10 +96,9 @@ def build_read_tools(
 
     ``backend`` decides how ``search_items`` finds things. Given ``settings``
     and a ``base_url`` it builds the one named by ``models.search_backend``
-    -- hybrid by default, so a paraphrase can match -- and **falls back to
-    keyword search when the embedder cannot be built**, because a chat agent
-    whose tools fail to construct is a worse outcome than one that retrieves
-    less well.
+    -- hybrid by default, so a paraphrase can match -- and falls back to
+    keyword search when the embedder cannot be built or Lemonade cannot
+    embed a query.
 
     That fallback is a real downgrade, so it is not silent: the chosen backend
     is emitted. An earlier version of this defaulted to keyword search
@@ -261,7 +261,7 @@ def build_read_tools(
 
         Args:
             since_hours: How far back to look. 24 is today-ish, 168 a week.
-            source: Optional filter -- outlook_mail, teams, github, jira,
+            source: Optional filter -- gmail, outlook_mail, teams, github, jira,
                 outlook_calendar, hackernews.
             author: Optional case-insensitive substring of the sender's name
                 or address.
@@ -359,8 +359,9 @@ def build_read_tools(
             return json.dumps({"error": str(exc)})
 
         want = min(max(int(limit), 1), MAX_ROWS)
-        with guard(conn):
-            hits = finder.search(conn, str(query), want, dates=dates)
+
+        def lookup(using: Backend) -> tuple[list[search.Hit], bool]:
+            hits = using.search(conn, query, want, dates=dates)
             # A window that matches nothing is far more likely to be the model's
             # arithmetic than a claim about the corpus, and an empty list reads
             # as "you do not have this" -- which is exactly the wrong answer to
@@ -369,7 +370,21 @@ def build_read_tools(
             # honest about what it found.
             stale = bool(dates and not hits)
             if stale:
-                hits = finder.search(conn, str(query), want)
+                hits = using.search(conn, query, want)
+            return hits, stale
+
+        with guard(conn):
+            try:
+                hits, stale = lookup(finder)
+            except UpstreamError as exc:
+                emit(
+                    "search.backend_degraded",
+                    wanted=finder.name,
+                    using=search.FALLBACK,
+                    stage="query",
+                    status=exc.status,
+                )
+                hits, stale = lookup(search.build(search.FALLBACK))
         return json.dumps(
             [
                 {

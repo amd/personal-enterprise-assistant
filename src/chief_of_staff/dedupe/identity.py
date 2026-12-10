@@ -109,10 +109,11 @@ def item_refs(item: Item, known_projects: frozenset[str] | None = None) -> set[s
     ``ORCH-12054`` land in the same cluster as the issue itself.
     """
     refs = extract(f"{item.title}\n{item.body}", known_projects)
-    if item.source == "jira" and item.external_id:
-        refs.add(f"jira:{item.external_id.upper()}")
+    external_id = item.raw.get("cos_external_id", item.external_id)
+    if item.source == "jira" and external_id:
+        refs.add(f"jira:{external_id.upper()}")
     if item.source == "github" and item.external_id:
-        refs.add(f"github:{item.external_id.lower()}")
+        refs.add(f"github:{external_id.lower()}")
     # A local document's URL is its path, and a path is full of things that
     # look like keys without being them -- a folder named "ISO-9001", a
     # customer directory that happens to match a project prefix. The *text* of
@@ -120,6 +121,8 @@ def item_refs(item: Item, known_projects: frozenset[str] | None = None) -> set[s
     # ticket actually lives.
     if item.url and item.source != "files":
         refs |= extract(item.url, known_projects)
+    if namespace := item.raw.get("cos_namespace"):
+        return {f"{namespace}{ref}" for ref in refs}
     return refs
 
 

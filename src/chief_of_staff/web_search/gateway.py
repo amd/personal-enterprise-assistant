@@ -1,7 +1,7 @@
 # Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 
-"""Bounded AMD Gateway Responses API provider for public search.
+"""Bounded Gateway Responses API provider for public search.
 
 Only the supplied query is sent: never a task, local evidence or
 chat history. A successful answer requires a completed hosted *search*, rather
@@ -20,12 +20,13 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ..auth.secrets import SecretStore
+from ..config import get_settings
+from ..models.configured_gateways import legacy_owner, verified_accounts
 from ..models.provider import KeyStore, resolve_key
 from ..net.tls import ssl_context
+from ..storage.db import get_connection
 from ..time_utils import isoformat, utc_now
 
-ENDPOINT = "https://llm-api.amd.com/openai/responses"
 API_VERSION = "2025-04-01-preview"
 DEFAULT_MODEL = "gpt-4.1"
 TIMEOUT_S = 15.0
@@ -35,16 +36,16 @@ MAX_OUTPUT_TOKENS = 4096
 ANSWER_INSTRUCTIONS = "Answer concisely in at most 300 words, with source citations."
 
 _ERRORS = {
-    "missing_credentials": "Connect an AMD Gateway key in Settings before searching.",
-    "authentication": "AMD Gateway refused authentication. Check the configured key and user.",
-    "rate_limited": "AMD Gateway rate limit reached. Try a new search later.",
-    "unsupported": "AMD Gateway could not serve web search with the selected model and tool.",
-    "timeout": "AMD Gateway search timed out. No automatic retry was made.",
-    "network": "AMD Gateway search could not be reached. No automatic retry was made.",
-    "malformed": "AMD Gateway search returned an invalid response or received invalid options.",
+    "missing_credentials": "Connect a web search gateway in Settings before searching.",
+    "authentication": "Gateway refused authentication. Check the configured key and user.",
+    "rate_limited": "Gateway rate limit reached. Try a new search later.",
+    "unsupported": "Gateway could not serve web search with the selected model and tool.",
+    "timeout": "Gateway search timed out. No automatic retry was made.",
+    "network": "Gateway search could not be reached. No automatic retry was made.",
+    "malformed": "Gateway search returned an invalid response or received invalid options.",
     "no_search": "No completed web search was returned; this answer is not web-verified.",
     "empty": "The completed search returned no completed assistant answer.",
-    "incomplete": "AMD Gateway did not complete the response; no verified answer is shown.",
+    "incomplete": "Gateway did not complete the response; no verified answer is shown.",
 }
 
 
@@ -122,7 +123,7 @@ def _parse(body: object, model: str) -> dict[str, Any]:
         details = body.get("incomplete_details")
         if isinstance(details, dict) and details.get("reason") == "max_output_tokens":
             result["error"] = (
-                "AMD Gateway reached the answer output limit; no complete answer is shown."
+                "Gateway reached the answer output limit; no complete answer is shown."
             )
         return result
 
@@ -193,6 +194,31 @@ def _parse(body: object, model: str) -> dict[str, Any]:
     return result
 
 
+def _target(store: KeyStore | None) -> tuple[str, str]:
+    settings = get_settings()
+    base = settings.models.cloud_base_url
+    if not base:
+        return "", ""
+    # The Responses API uses this exact lower-case path on the original
+    # service. Only the pinned legacy registration supports this integration.
+    from ..config import validate_cloud_base_url
+
+    validate_cloud_base_url(base)
+    endpoint = "https://" + urlsplit(base).netloc + "/openai/responses"
+    if store is not None:
+        return endpoint, resolve_key("amdoai", store).key
+    if settings.db_path.is_file():
+        db = get_connection(settings.db_path)
+        accounts = verified_accounts(db)
+        if accounts:
+            owner = legacy_owner(db, accounts)
+            for _, account in accounts:
+                if account.id == owner:
+                    return endpoint, account.store().get("gateway.key") or ""
+    # Environment-only legacy installs predate the account registry.
+    return endpoint, os.environ.get("LEMONADE_AMDOAI_API_KEY", "")
+
+
 def search(
     query: str,
     *,
@@ -210,10 +236,10 @@ def search(
     if (not query.strip() or len(query) > 2000 or not model.strip() or len(model) > 200
             or any(unicodedata.category(char).startswith("C") for char in model)):
         return _result("", "malformed")
-    key = resolve_key("amdoai", store if store is not None else SecretStore())
-    if not key.usable:
+    endpoint, key = _target(store)
+    if not key or not endpoint:
         return _result(model, "missing_credentials")
-    headers = {"Ocp-Apim-Subscription-Key": key.key, "Content-Type": "application/json"}
+    headers = {"Ocp-Apim-Subscription-Key": key, "Content-Type": "application/json"}
     ntid = os.environ.get("AMD_LLM_USER_NTID", "")
     if ntid:
         if not ntid.isascii() or any(char.isspace() or ord(char) < 32 for char in ntid):
@@ -224,7 +250,7 @@ def search(
             verify=ssl_context(), timeout=TIMEOUT_S, follow_redirects=False, transport=transport,
         ) as client:
             response = client.post(
-                ENDPOINT, params={"api-version": API_VERSION}, headers=headers,
+                endpoint, params={"api-version": API_VERSION}, headers=headers,
                 json={"model": model, "input": query, "tools": [{"type": "web_search"}],
                       "tool_choice": "required", "max_output_tokens": MAX_OUTPUT_TOKENS,
                       "instructions": ANSWER_INSTRUCTIONS},

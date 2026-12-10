@@ -83,7 +83,7 @@ export function AboutSection() {
     <div>
       <SectionHeading title="About" />
       <p className="text-xs text-zinc-500 dark:text-ink-secondary">
-        {APP_NAME} {pkg.version}
+        {APP_NAME} <span className="text-sm">{pkg.version}</span>
       </p>
       <UpdateControls />
     </div>
@@ -191,9 +191,9 @@ function GeneralSection() {
         <SettingRow label="Backend">
           <div className="flex flex-wrap items-center gap-3">
             <span role="status">
-              {action === "stop" ? "Stopping…" : controls.isError ? "Unavailable" : data ? (
+              {action === "stop" ? "Stoppingâ€¦" : controls.isError ? "Unavailable" : data ? (
                 data.running ? "Running" : "Stopped"
-              ) : "Checking…"}
+              ) : "Checkingâ€¦"}
             </span>
             <button
               type="button"

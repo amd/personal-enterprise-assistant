@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from ..connectors.base import Item
 from ..time_utils import isoformat, utc_now
 from .db import transaction
+from .settings_repo import SettingsRepo
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,6 +73,10 @@ class ItemsRepo:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
 
+    @property
+    def connection(self) -> sqlite3.Connection:
+        return self._conn
+
     @contextmanager
     def atomic(self) -> Iterator[None]:
         """Commit everything inside, or none of it.
@@ -90,6 +95,23 @@ class ItemsRepo:
         """
         with transaction(self._conn):
             yield
+
+    def imap_cursor(self, key: str) -> int:
+        value = SettingsRepo(self._conn).get(key)
+        return value if isinstance(value, int) and value > 0 else 0
+
+    def refresh_gmail_flags(self, unread: dict[str, bool]) -> None:
+        self._conn.executemany(
+            """UPDATE items SET signals_json = json_set(signals_json, '$.is_unread', json(?))
+               WHERE source = 'gmail' AND external_id = ?
+                 AND json_extract(signals_json, '$.is_unread') IS NOT ?""",
+            ((json.dumps(value), external_id, value) for external_id, value in unread.items()),
+        )
+
+    def advance_imap_cursor(self, key: str, uid: int) -> None:
+        # The caller holds the same write transaction as the fetched items.
+        if uid > self.imap_cursor(key):
+            SettingsRepo(self._conn).set(key, uid)
 
     # -- reads ------------------------------------------------------------
 
@@ -142,7 +164,7 @@ class ItemsRepo:
         )
 
     def calendar_events_overlapping(
-        self, starts_at: str, ends_at: str, *, limit: int
+        self, starts_at: str, ends_at: str, *, limit: int, namespace: str | None = None
     ) -> list[str]:
         """Cached Outlook event ids whose stored slots intersect a calendar view."""
         if limit <= 0:
@@ -154,6 +176,7 @@ class ItemsRepo:
                 SELECT external_id
                   FROM items
                  WHERE source = 'outlook_calendar'
+                   AND json_extract(raw_json, '$.cos_namespace') IS ?
                    AND kind = 'event'
                    AND calendar_deleted = 0
                    AND json_extract(raw_json, '$.response') IS NOT 'declined'
@@ -164,7 +187,7 @@ class ItemsRepo:
                  ORDER BY occurs_at, external_id
                  LIMIT ?
                 """,
-                (ends_at, starts_at, limit),
+                (namespace, ends_at, starts_at, limit),
             )
         ]
 

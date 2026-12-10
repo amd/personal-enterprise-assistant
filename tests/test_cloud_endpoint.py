@@ -18,10 +18,10 @@ from chief_of_staff.models.provider import (
 @pytest.mark.parametrize(
     "url",
     [
-        "https://llm-api.amd.com/OpenAI",
-        "https://llm-api.amd.com/OnPrem",
-        "https://llm-api.amd.com/Anthropic/v1",
-        "https://LLM-API.AMD.COM:443/OpenAI/",
+        "https://llm-api.example.test/OpenAI",
+        "https://llm-api.example.test/OnPrem",
+        "https://llm-api.example.test/Anthropic/v1",
+        "https://LLM-API.EXAMPLE.TEST:443/OpenAI/",
     ],
 )
 def test_approved_gateway_surfaces_remain_strings(url):
@@ -30,34 +30,33 @@ def test_approved_gateway_surfaces_remain_strings(url):
 
 INVALID_URLS = [
     "https://example.com/OpenAI",
-    "https://other.amd.com/OpenAI",
-    "https://llm-api.amd.com.evil.example/OpenAI",
-    "https://evil-llm-api.amd.com/OpenAI",
+    "https://other.example.test/OpenAI",
+    "https://llm-api.example.test.evil.example/OpenAI",
+    "https://evil-llm-api.example.test/OpenAI",
     "https://127.0.0.1/OpenAI",
     "https://[::1]/OpenAI",
-    "http://llm-api.amd.com/OpenAI",
-    "//llm-api.amd.com/OpenAI",
-    "llm-api.amd.com/OpenAI",
-    "https://user:password@llm-api.amd.com/OpenAI",
-    "https://@llm-api.amd.com/OpenAI",
-    "https://llm-api.amd.com@evil.example/OpenAI",
-    "https://llm-api.amd.com:8443/OpenAI",
-    "https://llm-api.amd.com:/OpenAI",
-    "https://llm-api.amd.com:bad/OpenAI",
-    "https://llm-api.amd.com./OpenAI",
-    "https://%6clm-api.amd.com/OpenAI",
-    "https://llm-api.amd.com/OpenAI?target=evil",
-    "https://llm-api.amd.com/OpenAI?",
-    "https://llm-api.amd.com/OpenAI#evil",
-    "https://llm-api.amd.com/OpenAI#",
-    " https://llm-api.amd.com/OpenAI",
-    "https://llm-api.amd.com/OpenAI ",
-    "https://llm-api.amd.com\n.evil.example/OpenAI",
-    "https://llm-api.amd.com/\tOpenAI",
-    "https://llm-api.amd.com/\x00OpenAI",
-    "https://llm-api.amd.com\\@evil.example/OpenAI",
-    "https://[llm-api.amd.com/OpenAI",
-    "",
+    "http://llm-api.example.test/OpenAI",
+    "//llm-api.example.test/OpenAI",
+    "llm-api.example.test/OpenAI",
+    "https://user:password@llm-api.example.test/OpenAI",
+    "https://@llm-api.example.test/OpenAI",
+    "https://llm-api.example.test@evil.example/OpenAI",
+    "https://llm-api.example.test:8443/OpenAI",
+    "https://llm-api.example.test:/OpenAI",
+    "https://llm-api.example.test:bad/OpenAI",
+    "https://llm-api.example.test./OpenAI",
+    "https://%6clm-api.example.test/OpenAI",
+    "https://llm-api.example.test/OpenAI?target=evil",
+    "https://llm-api.example.test/OpenAI?",
+    "https://llm-api.example.test/OpenAI#evil",
+    "https://llm-api.example.test/OpenAI#",
+    " https://llm-api.example.test/OpenAI",
+    "https://llm-api.example.test/OpenAI ",
+    "https://llm-api.example.test\n.evil.example/OpenAI",
+    "https://llm-api.example.test/\tOpenAI",
+    "https://llm-api.example.test/\x00OpenAI",
+    "https://llm-api.example.test\\@evil.example/OpenAI",
+    "https://[llm-api.example.test/OpenAI",
 ]
 
 
@@ -67,6 +66,12 @@ def test_unapproved_or_ambiguous_cloud_endpoints_are_rejected(url):
         ModelSettings(cloud_base_url=url)
 
 
+def test_blank_endpoint_disables_registration(monkeypatch):
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: pytest.fail("unexpected request"))
+    with pytest.raises(ValueError, match="cloud_base_url must"):
+        register_cloud_provider("http://127.0.0.1:13305", ModelSettings(cloud_base_url=""))
+
+
 def test_environment_override_cannot_redirect_cloud_traffic(monkeypatch):
     monkeypatch.setenv("COS_MODELS__CLOUD_BASE_URL", "https://evil.example/OpenAI")
     with pytest.raises(ValidationError, match="cloud_base_url must"):
@@ -74,8 +79,8 @@ def test_environment_override_cannot_redirect_cloud_traffic(monkeypatch):
 
 
 def test_environment_override_keeps_approved_gateway_surface(monkeypatch):
-    monkeypatch.setenv("COS_MODELS__CLOUD_BASE_URL", "https://llm-api.amd.com/OnPrem")
-    assert Settings().models.cloud_base_url == "https://llm-api.amd.com/OnPrem"
+    monkeypatch.setenv("COS_MODELS__CLOUD_BASE_URL", "https://llm-api.example.test/OnPrem")
+    assert Settings().models.cloud_base_url == "https://llm-api.example.test/OnPrem"
 
 
 def test_nested_environment_json_cannot_redirect_cloud_traffic(monkeypatch):

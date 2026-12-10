@@ -401,7 +401,7 @@ class TestCollectPublishesPerSource:
             def fetch(self, ctx):
                 return FetchResult(source=self.name, items=[], outcome=Outcome.OK)
 
-        monkeypatch.setattr(mod, "build_configured", lambda: [Fake("a"), Fake("b"), Fake("c")])
+        monkeypatch.setattr(mod, "for_collection", lambda *_: [Fake("a"), Fake("b"), Fake("c")])
         monkeypatch.setattr(mod, "resolve_identity", lambda *a, **k: mod.Identity())
         monkeypatch.setattr(mod, "GraphClient", lambda: None)
 

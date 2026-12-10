@@ -37,6 +37,7 @@ from chief_of_staff.config import Settings
 from chief_of_staff.errors import AuthError
 from chief_of_staff.events import BUS
 from chief_of_staff.models.provider import (
+    KNOWN_SECONDARY_BASE_URLS,
     env_var_name,
     key_name,
     key_store_name,
@@ -50,6 +51,17 @@ AUTH = {"Authorization": f"Bearer {TOKEN}"}
 
 # 68 chars, unique, never a real token -- long enough to be implausible as an
 # accidental substring collision anywhere in a response.
+DEFAULT_URL = "https://jira.example.test/mcp"
+
+
+@pytest.fixture(autouse=True)
+def legacy_jira_profile(monkeypatch):
+    monkeypatch.setenv("COS_MODELS__CLOUD_BASE_URL", "https://llm-api.example.test/OpenAI")
+    monkeypatch.setattr(
+        "chief_of_staff.integrations.jira.mcp_client.legacy_default_url", lambda: DEFAULT_URL
+    )
+
+
 SENTINEL = "ghp_" + "S3NT1NEL" * 8
 
 
@@ -86,7 +98,7 @@ def client(settings, db):
 
 
 @pytest.fixture(autouse=True)
-def fake_credential_backend(monkeypatch):
+def fake_credential_backend(monkeypatch, tmp_path):
     """No test in this file may touch the real OS credential store.
 
     ``SecretStore`` always bottoms out in ``keyring.get_password`` /
@@ -98,6 +110,7 @@ def fake_credential_backend(monkeypatch):
     exactly what was or was not written, keyed the same way the real backend
     is: ``(service, key)``.
     """
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     backing: dict[tuple[str, str], str] = {}
 
     def fake_get(service: str, key: str) -> str | None:
@@ -270,6 +283,7 @@ class TestRegistryWiring:
 
         assert set(registered_names()) == {
             "files",
+            "gmail",
             "github",
             "hackernews",
             "jira",
@@ -298,6 +312,7 @@ class TestStatusRowShape:
         from chief_of_staff.connectors.base import AuthState, AuthStatus
 
         rows_by_source = {
+            "gmail": AuthStatus(source="gmail", state=AuthState.NOT_CONFIGURED),
             "files": AuthStatus(source="files", state=AuthState.OK, account="local disk"),
             "github": AuthStatus(source="github", state=AuthState.OK, account="octocat"),
             "hackernews": AuthStatus(source="hackernews", state=AuthState.NOT_CONFIGURED),
@@ -324,7 +339,7 @@ class TestStatusRowShape:
         for row in rows.values():
             assert set(row) >= {"source", "state", "account", "detail", "remedy", "credential"}
             assert row["state"] in {s.value for s in AuthState}
-            assert row["credential"] in {"graph", "github", "jira", "none"}
+            assert row["credential"] in {"graph", "github", "jira", "gmail", "none"}
 
 
 class TestStatusLeak:
@@ -1042,7 +1057,7 @@ class TestStoreJiraUnit:
 
     def test_a_token_without_an_email_is_an_on_prem_pat(self, monkeypatch):
         """The shape the Xilinx Jira screen sends. `Token`, not `Bearer`:
-        measured at the `xilinx_atlassian` endpoint, a valid PAT presented as
+        measured at the on-premises endpoint, a valid PAT presented as
         `Bearer` answers HTTP 401 before Jira sees it."""
         from chief_of_staff.auth.connect import Verdict, store_jira
 
@@ -1053,13 +1068,13 @@ class TestStoreJiraUnit:
         store = FakeSecretStore()
         pat = "N" * 44
         result = store_jira(
-            url="https://mcp-platform.amd.com/mcp/xilinx_atlassian",
+            url="https://jira.example.test/mcp",
             token=pat,
             store=store,
         )
         assert result.verdict == Verdict.VERIFIED
         assert store.get("jira.mcp_authorization") == f"Token {pat}"
-        assert store.get("jira.mcp_url").endswith("/xilinx_atlassian")
+        assert store.get("jira.mcp_url") == "https://jira.example.test/mcp"
 
     def test_the_pat_is_never_stored_bare(self, monkeypatch):
         """What goes on the wire is the header, and that is what is stored and
@@ -1348,7 +1363,6 @@ class TestStoreJiraUnit:
         this asserts the `tools/call` frame exists rather than that
         `tools/list` is absent."""
         from chief_of_staff.auth.connect import store_jira
-        from chief_of_staff.integrations.jira.mcp_client import DEFAULT_URL
 
         store = FakeSecretStore()
         with respx.mock(assert_all_called=False) as mock:
@@ -1368,7 +1382,6 @@ class TestStoreJiraUnit:
         that is swallowed into the same shape as a dropped connection and
         the wizard stores it anyway."""
         from chief_of_staff.auth.connect import Verdict, store_jira
-        from chief_of_staff.integrations.jira.mcp_client import DEFAULT_URL
 
         store = FakeSecretStore()
         with respx.mock(assert_all_called=False) as mock:
@@ -1384,7 +1397,6 @@ class TestStoreJiraUnit:
         (everything becomes UNKNOWN-shaped); this pins that it keeps doing so
         once the two arms are told apart."""
         from chief_of_staff.auth.connect import Verdict, store_jira
-        from chief_of_staff.integrations.jira.mcp_client import DEFAULT_URL
 
         store = FakeSecretStore()
         with respx.mock(assert_all_called=False) as mock:
@@ -1443,7 +1455,6 @@ class TestStoreJiraUnit:
         the header is base64 and so shares no substring with either part.
         """
         from chief_of_staff.auth.connect import basic_header, store_jira
-        from chief_of_staff.integrations.jira.mcp_client import DEFAULT_URL
 
         email = "leak-probe-user@amd.example"
         token = "ATATT-leak-probe-token-0123456789abcdef"
@@ -1488,7 +1499,6 @@ class TestStoreJiraUnit:
         the credential itself is good, so the honest answer is to store it
         and say so, naming only the exception type."""
         from chief_of_staff.auth.connect import Verdict, store_jira
-        from chief_of_staff.integrations.jira.mcp_client import DEFAULT_URL
 
         store = FakeSecretStore()
         with respx.mock(assert_all_called=False) as mock:
@@ -1507,7 +1517,6 @@ class TestStoreJiraUnit:
         (arm (a)) off to re-mint a token forever, because that phrase is only
         correct for arm (b). Both arms must drop it."""
         from chief_of_staff.auth.connect import Verdict, store_jira
-        from chief_of_staff.integrations.jira.mcp_client import DEFAULT_URL
 
         is_error_response = {
             "content": [
@@ -2427,7 +2436,7 @@ class _FakeSupervisor:
 # A test that reads the provider list the same way the route does keeps
 # testing the behaviour through the next rename; one that hardcodes the name
 # tests the config file instead.
-_SECOND_PROVIDER = onboarding_providers(Settings())[1]
+_SECOND_PROVIDER = next(iter(KNOWN_SECONDARY_BASE_URLS))
 _SECOND_ENV = env_var_name(_SECOND_PROVIDER)
 _DEFAULT_PROVIDER = Settings().models.cloud_provider_name
 
@@ -2826,6 +2835,8 @@ class TestForgetGatewayKeyUnit:
         """Point `forget_gateway_key` at a fake Lemonade, and capture the clear."""
         from chief_of_staff.models.provider import Cleared
 
+        monkeypatch.setattr("chief_of_staff.config.get_settings", Settings)
+
         class _Existing:
             def __init__(self, url):
                 self.base_url = url
@@ -3206,3 +3217,36 @@ class TestGatewayRoutes:
         assert client.get("/auth/gateway/health").status_code == 401
         assert client.post("/auth/gateway", json={"key": "x"}).status_code == 401
         assert client.post("/auth/gateway/forget", json={}).status_code == 401
+
+
+def test_gmail_connect_validates_before_replacing_one_secret(client, monkeypatch):
+    from chief_of_staff.auth.gmail_auth import GmailAuth
+    from chief_of_staff.errors import AuthError, CosError
+
+    def verify(email, password):
+        assert email == "fixture@gmail.com"
+        if password.startswith("bad"):
+            raise AuthError("gmail", password)
+        if password.startswith("net"):
+            raise CosError(password)
+        assert password == "abcdefghijklmnop"
+
+    monkeypatch.setattr("chief_of_staff.integrations.gmail_imap.verify_mailbox", verify)
+
+    def submit(email, password):
+        return client.post(
+            "/auth/gmail", json={"email": email, "app_password": password}, headers=AUTH
+        )
+
+    assert submit("fixture@example.test", "abcdefghijklmnop").status_code == 422
+    assert GmailAuth().credentials() is None
+    assert submit("Fixture@Gmail.com", "abcd efgh ijkl mnop").json() == {"ok": True}
+    for password, status_code in [
+        ("short", 422),
+        ("baddefghijklmnop", 400),
+        ("netdefghijklmnop", 503),
+    ]:
+        response = submit("fixture@gmail.com", password)
+        assert response.status_code == status_code
+        assert password not in response.text
+        assert GmailAuth().credentials() == ("fixture@gmail.com", "abcdefghijklmnop")

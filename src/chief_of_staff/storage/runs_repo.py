@@ -153,6 +153,21 @@ class RunsRepo:
         ).fetchone()
         return row
 
+    def last_completed_refresh_at(self) -> datetime | None:
+        """Latest completed run that reached at least one source."""
+        row = self._conn.execute(
+            """
+            SELECT MAX(r.finished_at)
+              FROM runs r
+             WHERE r.outcome IN ('ok', 'degraded')
+               AND EXISTS (
+                    SELECT 1 FROM source_status s
+                     WHERE s.run_id = r.run_id AND s.outcome IN ('ok', 'partial')
+               )
+            """
+        ).fetchone()
+        return parse_iso(row[0]) if row[0] else None
+
     # -- per-source -------------------------------------------------------
 
     def record_source(self, run_id: str, result: FetchResult) -> None:

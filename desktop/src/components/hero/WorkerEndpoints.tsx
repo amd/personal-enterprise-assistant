@@ -12,7 +12,7 @@ import { SkeletonLines } from "../ui/Skeleton";
 import { ActivityLights } from "./ActivityLights";
 import { TokenBar } from "./TokenBar";
 import { useFlicker } from "./useFlicker";
-import { MachineArt } from "./art";
+import { MachineArt } from "./art/MachineArt";
 import {
   activeProfile,
   displayTier,
@@ -488,11 +488,6 @@ function Column({
     >
       {/* The column divider, as a 1px layer rather than a `border-l`.
 
-          A border cannot hold a gradient, and this one has to: it used to run
-          at full strength to the bottom of the column while everything beside
-          it -- the artwork's mask, the wash -- dissolved on the way down, so
-          the rules were the one thing anchoring a panel built to fade out.
-
           Held solid behind the artwork, then gone before the column ends, so
           it disappears at roughly the height the wash does. Not rendered at
           all on the first column, where there is nothing to its left to
@@ -509,37 +504,17 @@ function Column({
           black -- and a single inline style cannot carry two. */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-0 dark:hidden"
+        className="pointer-events-none absolute inset-0 z-0 opacity-[.44] dark:hidden"
         style={{ background: washGradient(wash.light, alpha.light) }}
       />
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 z-0 hidden dark:block"
+        className="pointer-events-none absolute inset-0 z-0 hidden opacity-[.44] dark:block"
         style={{ background: washGradient(wash.dark, alpha.dark) }}
       />
 
-      {/* **Fluid, not the mockup's fixed 236px.**
-
-          The original reason was a full-window band: it had to leave room for
-          `RightDock`'s `basis-1/3` agenda strip at the 680px `minHeight`. That
-          reason is gone -- the panel now sits inside the centre column only
-          (`views/ChatView.tsx`), so the rail and the dock are unaffected by
-          its height. The fluid sizing is kept for the reason that outlived it:
-          what it competes with now is the transcript, and at the 680px floor a
-          fixed 236px of artwork plus this panel's text leaves too little of
-          the conversation on screen to be worth reading.
-          `flex-1` cannot do it -- this is a `shrink-0` child, so it has no
-          height to grow into and no sibling to take it from. `clamp` against
-          `vh` ties the artwork to the only thing that actually varies.
-
-          Note the image is bounded by WIDTH here too, which it was not when
-          this spanned the window: the centre column is `1fr` between a 56px
-          rail and a 480px dock, so each of the three columns is ~250px at a
-          1280px window and the photograph letterboxes inside this box rather
-          than filling it. `MachineArt` reproduces that letterbox geometry
-          exactly, because its glow is positioned against the image's box and
-          not against this one. */}
-      <div className="relative z-10" style={{ height: "clamp(84px, 20vh, 236px)" }}>
+      {/* Keep room for the conversation at the minimum window height. */}
+      <div className="relative z-10" style={{ height: "clamp(84px, 20vh, 165px)" }}>
         <MachineArt tier={tier} dimmed={!active} />
       </div>
 

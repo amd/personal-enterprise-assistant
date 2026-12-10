@@ -9,10 +9,7 @@ The desktop app is the product; the `cos` CLI drives the same pipeline and is ho
 most of it is tested. The FastAPI service, Tauri shell and Lemonade run locally. Source connectors and
 cloud model assignments contact their configured services.
 
-> **AMD internal.** The code hard-codes internal infrastructure — the
-> `llm-api.amd.com` gateway and its APIM header, the `mcp-platform.amd.com` Jira MCP
-> endpoint, AMD's Entra client registration — and names models from the internal
-> catalogue. It reads a real mailbox; see [Architecture](architecture.md#where-the-data-lives).
+The development instance reads its connector endpoints from its [deployment profile](../deployment_profiles.md). See [Architecture](architecture.md#where-the-data-lives) for how it handles mail and other source data.
 
 ## Prerequisites
 
@@ -23,8 +20,8 @@ Windows, plus:
 | Python 3.12+ | the service, the pipeline, the CLI |
 | Node 20.19+ on the 20.x line, or 22.12+ | the desktop front end |
 | [Rust toolchain](https://rustup.rs) | Tauri builds a native shell; `npm run tauri dev` needs `cargo` |
-| An AMD tenant account | Graph sign-in uses AMD's pre-authorized client registration |
-| An [AMD LLM Gateway subscription key](https://llm.amd.com/key-management) | cloud-routed models; see [Connect the LLM Gateway](../LLM_gateway_setup.md) |
+| An authorized work or school Microsoft account | Optional for testing Graph sign-in |
+| A key for a configured model gateway | cloud-routed models; see [Connect the LLM Gateway](../LLM_gateway_setup.md) |
 
 ## Set up the Python side
 

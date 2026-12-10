@@ -7,19 +7,43 @@ import ctypes
 import os
 import subprocess
 import sys
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
+from chief_of_staff.auth.secrets import KEYRING_MAX_CHARS, SecretStore
+from chief_of_staff.config import load_settings
+
+
+def run_stage(tmp_path, actions, name):
+    subprocess.run(
+        [
+            actions,
+            name,
+            str(tmp_path / "Chief of Staff"),
+            "22222222-2222-2222-2222-222222222222",
+        ],
+        env={
+            **os.environ,
+            "LOCALAPPDATA": str(tmp_path),
+            "APPDATA": str(tmp_path / "roaming"),
+            "COS_DATA_DIR": str(tmp_path / "ChiefOfStaff"),
+            "COS_VERBOSE": "0",
+        },
+        check=True,
+        timeout=30,
+    )
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows installer lifecycle")
-def test_manual_setup_folder_cleanup(tmp_path):
+def test_manual_setup_folder_cleanup(tmp_path, isolated_msi_lifecycle, monkeypatch):
+    actions, _ = isolated_msi_lifecycle
     profile = tmp_path / "ChiefOfStaff"
     vault = profile / "vault"
     vault.mkdir(parents=True)
     (vault / "key.dpapi").write_bytes(b"test key")
+    installer_state = profile / "installer-state" / "transaction"
+    installer_state.parent.mkdir()
+    installer_state.write_bytes(b"in progress")
     data = profile / "cos-v2.db"
     data.write_bytes(b"fixture database")
     for name in ("Chief of Staff", "Chief of Staff - PREVIEW"):
@@ -27,30 +51,8 @@ def test_manual_setup_folder_cleanup(tmp_path):
         folder.mkdir()
         (folder / "uninstall.exe").write_bytes(b"fixture")
 
-    def stage(name):
-        subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(ROOT / "packaging/msi-lifecycle.ps1"),
-                "-Stage",
-                name,
-                "-InstallDir",
-                str(tmp_path / "Chief of Staff"),
-                "-Transaction",
-                "22222222-2222-2222-2222-222222222222",
-            ],
-            env={**os.environ, "LOCALAPPDATA": str(tmp_path), "COS_DATA_DIR": str(profile)},
-            check=True,
-            timeout=30,
-        )
-
-    stage("clean-programs")
-    stage("clean-programs")  # already absent
+    run_stage(tmp_path, actions, "clean-programs")
+    run_stage(tmp_path, actions, "clean-programs")  # already absent
     assert list(tmp_path.iterdir()) == [profile]
     root = tmp_path / "Chief of Staff"
     root.mkdir()
@@ -59,14 +61,32 @@ def test_manual_setup_folder_cleanup(tmp_path):
         [sys.executable, "-c", "input()"], cwd=root, stdin=subprocess.PIPE
     ) as holder:
         try:
-            stage("clean-programs")
+            run_stage(tmp_path, actions, "clean-programs")
             assert list(root.iterdir()) == []
         finally:
             holder.communicate(input=b"\n", timeout=15)
     assert data.read_bytes() == b"fixture database"
-    stage("clear-data")
-    assert list(profile.iterdir()) == [vault]
-    assert (vault / "key.dpapi").read_bytes() == b"test key"
+    webview_files = []
+    for base in (tmp_path, tmp_path / "roaming"):
+        path = base / "com.amd.chiefofstaff" / "cache"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"old webview state")
+        webview_files.append(path)
+    # Mirror InstallFiles -> CosClearData -> CosConfigure on a wrapped MSI.
+    deployment = profile / "deployment.env"
+    deployment.write_text("COS_TIMEZONE=Pacific/Guam\n", encoding="utf-8")
+    metadata = profile / "deployment.json"
+    metadata.write_bytes(b'{"schemaVersion":1,"connections":[]}')
+    run_stage(tmp_path, actions, "clear-data")
+    assert metadata.read_bytes() == b'{"schemaVersion":1,"connections":[]}'
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv("COS_DEPLOYMENT_FILE", raising=False)
+    monkeypatch.delenv("COS_TIMEZONE", raising=False)
+    assert load_settings().timezone == "Pacific/Guam"
+    assert not (vault / "key.dpapi").exists()
+    assert not data.exists()
+    assert installer_state.read_bytes() == b"in progress"
+    assert all(not path.exists() for path in webview_files)
     # Shell may create its own Microsoft profile directory during recycling.
     assert not list(tmp_path.glob("Previous ChiefOfStaff data *"))
     result = subprocess.run(
@@ -86,6 +106,55 @@ def test_manual_setup_folder_cleanup(tmp_path):
         env={**os.environ, "COS_TEST_PROFILE": str(tmp_path)},
     )
     assert result.stdout.splitlines() == ["cos-v2.db"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows installer lifecycle")
+@pytest.mark.parametrize("publisher_first", [False, True])
+def test_missing_data_folder_still_clears_runtime_credentials(
+    tmp_path, isolated_msi_lifecycle, publisher_first
+):
+    import keyring
+
+    actions, service = isolated_msi_lifecycle
+    other = f"{service}-unrelated"
+    keys = [
+        (service, "github.token"), (service, "cloud.amd-gateway.key"),
+        (other, "github.token"), (service, "updates.signing.private-key"),
+    ]
+    if publisher_first:
+        keys.reverse()  # keyring puts the first key at a compound target upon collision.
+    try:
+        for target, key in keys:
+            keyring.set_password(target, key, "fixture-only")
+        assert not (tmp_path / "ChiefOfStaff").exists()
+        run_stage(tmp_path, actions, "clear-data")
+        run_stage(tmp_path, actions, "clear-data")
+        assert keyring.get_password(service, "github.token") is None
+        assert keyring.get_password(service, "cloud.amd-gateway.key") is None
+        assert keyring.get_password(other, "github.token") == "fixture-only"
+        assert keyring.get_password(service, "updates.signing.private-key") == "fixture-only"
+    finally:
+        for target, key in keys:
+            if keyring.get_password(target, key) is not None:
+                keyring.delete_password(target, key)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows installer lifecycle")
+def test_reset_preserves_publisher_vault_key(tmp_path, isolated_msi_lifecycle, monkeypatch):
+    actions, service = isolated_msi_lifecycle
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    store = SecretStore(service=service)
+    publisher = "updates.signing.private-key"
+    value = "s" * (KEYRING_MAX_CHARS + 1)
+    try:
+        store.set(publisher, value)
+        store.set("graph.token", "g" * (KEYRING_MAX_CHARS + 1))
+        run_stage(tmp_path, actions, "clear-data")
+        assert store.get("graph.token") is None
+        assert store.get(publisher) == value
+    finally:
+        store.delete(publisher)
+        store.delete("graph.token")
 
 
 def test_release_reset_condition():

@@ -195,7 +195,7 @@ describe("WorkerEndpoints", () => {
     const cloud = within(screen.getByRole("group", { name: "Cloud" }));
 
     expect(laptop.getByText("Ryzen AI")).toBeTruthy();
-    expect(cloud.getByText("AMD gateway")).toBeTruthy();
+    expect(cloud.getByText("Cloud gateway")).toBeTruthy();
     expect(screen.queryByText(/runs offline|leaves the machine/)).toBeNull();
   });
 

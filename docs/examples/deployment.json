@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "connections": [
+    {"id": "microsoft", "type": "microsoft", "label": "Work calendar and mail", "authMethod": "device-code"},
+    {"id": "north", "type": "jira", "label": "Northern support", "authMethod": "mcp-basic", "endpoint": "https://issues.example.test/mcp", "instructionsMarkdown": "Use **your own** account. Contact [support](https://support.example.test/access) for access."},
+    {"id": "south", "type": "jira", "label": "Southern support", "authMethod": "mcp-basic", "endpoint": "https://issues.example.test/mcp"},
+    {"id": "models", "type": "gateway", "label": "Model service", "authMethod": "api-key", "endpoint": "https://models.example.test/v1", "keyRequestUrl": "https://models.example.test/access"},
+    {"id": "gmail", "type": "gmail", "label": "Personal inbox", "authMethod": "app-password"}
+  ]
+}

@@ -161,14 +161,37 @@ class TestRetry:
         # Tried full length, then half.
         assert calls[1] == calls[0] // 2
 
+    def test_persistent_physical_batch_overflow_does_not_drop_short_siblings(self, db):
+        db.execute("UPDATE items SET body = ? WHERE item_key = 'i0'", ("界" * 1_000,))
+        calls: list[list[str]] = []
+
+        def capped(texts):
+            calls.append(list(texts))
+            if any(len(text.encode("utf-8")) > 512 for text in texts):
+                raise UpstreamError("lemonade", 500, "physical batch size (n_ubatch) 512 exceeded")
+            return embedder()(texts)
+
+        outcome = index_vectors(db, capped, MODEL, batch_size=5)
+
+        assert outcome.embedded == 5
+        assert outcome.shortened == 1
+        assert ItemVectorsRepo(db).coverage(MODEL) == (5, 5)
+        assert len(calls) == 3
+        assert text_for("title 1", "body " * 50) in calls[-1]
+
     def test_a_failure_that_survives_the_retry_is_counted(self, db):
+        calls = 0
+
         def broken(texts):
+            nonlocal calls
+            calls += 1
             raise UpstreamError("lemonade", 500, "still too large")
 
         outcome = index_vectors(db, broken, MODEL, batch_size=5)
         assert outcome.failed == 5
         assert outcome.embedded == 0
         assert not outcome.ok
+        assert calls == 2
 
     def test_one_bad_batch_does_not_stop_the_others(self, db):
         seen = {"n": 0}

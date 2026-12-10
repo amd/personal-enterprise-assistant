@@ -27,9 +27,56 @@ forget it.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import subprocess
+import uuid
+from pathlib import Path
 
 import pytest
+
+
+@pytest.fixture(autouse=True)
+def synthetic_legacy_gateway_pins(monkeypatch):
+    """Exercise the shipped pin checks with a reserved test domain."""
+    from chief_of_staff import config
+
+    host = "llm-api.example.test"
+    endpoint = f"https://{host}/OpenAI"
+    monkeypatch.setattr(
+        config, "LEGACY_GATEWAY_HOST_SHA256", hashlib.sha256(host.encode()).hexdigest()
+    )
+    monkeypatch.setattr(
+        config, "LEGACY_GATEWAY_URL_SHA256", hashlib.sha256(endpoint.encode()).hexdigest()
+    )
+
+
+@pytest.fixture
+def isolated_msi_lifecycle(tmp_path_factory):
+    """Use an isolated Credential Manager service even when MSI launches the script."""
+    service = f"ChiefOfStaffMsiTest-{uuid.uuid4().hex}"
+    packaging = Path(__file__).resolve().parents[1] / "packaging"
+    helper = packaging / "msi-actions.cs"
+    content = helper.read_text(encoding="utf-8")
+    production = 'private const string CredentialService = "ChiefOfStaff";'
+    assert content.count(production) == 1, "Refuse to run without credential isolation"
+    isolated = tmp_path_factory.mktemp("msi-lifecycle") / helper.name
+    isolated.write_text(
+        content.replace(production, f'private const string CredentialService = "{service}";'),
+        encoding="utf-8-sig",
+    )
+    executable = isolated.with_name("CosMsiActions.exe")
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    subprocess.run(
+        [
+            compiler, "/nologo", "/target:winexe", "/platform:x64", f"/out:{executable}",
+            f"/resource:{packaging / 'msi-lifecycle.ps1'},CosMsiLifecycle",
+            f"/resource:{packaging / 'lifecycle.ps1'},CosLifecycle",
+            isolated,
+        ],
+        check=True,
+    )
+    return executable, service
 
 
 @pytest.fixture(scope="session", autouse=True)

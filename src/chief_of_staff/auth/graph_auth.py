@@ -170,6 +170,14 @@ class GraphAuth:
             return False
         return bool(token.get("refresh_token")) or token.get("expires_at", 0) > time.time()
 
+    def principal(self) -> str | None:
+        """Stable tenant and directory object for account-bound reconnects."""
+        claims = _decode_claims(self._load().get("access_token", ""))
+        tid, oid = claims.get("tid"), claims.get("oid")
+        if isinstance(tid, str) and isinstance(oid, str) and tid and oid:
+            return f"{tid.lower()}/{oid.lower()}"
+        return None
+
     def identity(self) -> GraphIdentity | None:
         token = self._load()
         if not token:

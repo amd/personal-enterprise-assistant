@@ -46,11 +46,12 @@ from ...auth.connect import (
     store_github,
     store_jira,
 )
+from ...auth.gmail_auth import GmailAuth
 from ...auth.graph_auth import GraphAuth, poll_interval
 from ...auth.secrets import SecretStore
 from ...connectors import build_all, safe_auth
 from ...connectors.base import AuthState, AuthStatus
-from ...errors import AuthError
+from ...errors import AuthError, CosError
 from ...models.provider import (
     key_label,
     key_name,
@@ -68,6 +69,8 @@ from ..schemas import (
     GatewayForget,
     GatewayHealth,
     GitHubCredential,
+    GmailConnected,
+    GmailCredential,
     GraphFinish,
     GraphHealth,
     GraphStart,
@@ -636,6 +639,26 @@ def graph_finish(request: Request) -> dict[str, Any]:
     _cache(request).invalidate()
     _health_cache(request).invalidate()
     return {"upn": identity.upn, "scopes": len(identity.scopes)}
+
+
+@router.post("/gmail", response_model=GmailConnected)
+def connect_gmail(body: GmailCredential, request: Request) -> GmailConnected:
+    email = body.email.strip().lower()
+    password = body.app_password.get_secret_value().replace(" ", "")
+    if not re.fullmatch(r"[a-z0-9.]+@(?:gmail|googlemail)\.com", email):
+        raise HTTPException(422, "Enter a personal Gmail address.")
+    if not re.fullmatch(r"[A-Za-z0-9]{16}", password):
+        raise HTTPException(422, "Enter the 16-character Google app password.")
+    try:
+        GmailAuth().connect(email, password)
+    except AuthError:
+        raise HTTPException(400, "Gmail rejected the address or app password.") from None
+    except CosError:
+        raise HTTPException(503, "Gmail is unavailable. Try again later.") from None
+    except Exception:
+        raise HTTPException(500, "Could not save the Gmail connection.") from None
+    _cache(request).invalidate()
+    return GmailConnected(ok=True)
 
 
 @router.post("/github", response_model=CredentialStored)

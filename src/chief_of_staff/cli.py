@@ -1040,7 +1040,7 @@ def auth_jira(
 
     With ``--email``, stdin is an Atlassian Cloud API token and the Basic
     header is built here -- that is what the default endpoint
-    (``cloud_atlassian``) wants. Without it, stdin is a whole Authorization
+    MCP endpoint wants. Without it, stdin is a whole Authorization
     header value, scheme included, for an on-prem server named by ``--url``.
 
     The secret comes from stdin either way so it stays out of shell history
@@ -1588,7 +1588,7 @@ def _tag_or_embedding(value: str) -> Tag | None:
 def models_set_host(
     tag: str = typer.Argument(..., help="A Tag value (classify, extract, ...) or 'embedding'."),
     url: str = typer.Argument(
-        ..., help="Base URL of the remote Lemonade, e.g. http://192.168.1.29:13305."
+        ..., help="Base URL of the remote Lemonade, e.g. http://192.0.2.29:13305."
     ),
 ) -> None:
     """Point one tag's calls -- or embeddings -- at a different Lemonade.

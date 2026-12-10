@@ -9,6 +9,7 @@ import { ChatView } from "./components/views/ChatView";
 import { SettingsView, SETTINGS_SUBTITLE } from "./components/views/SettingsView";
 import { ManualView, useManual } from "./components/views/ManualView";
 import { Modal } from "./components/ui/Modal";
+import { useConnections, type DeploymentConnection } from "./lib/connections";
 import { ConnectWizard } from "./components/onboarding/ConnectWizard";
 import { AutoOpenedContext } from "./components/onboarding/autoOpened";
 import { TitleBar } from "./components/chrome/TitleBar";
@@ -30,6 +31,18 @@ import { useTextScaleShortcuts } from "./hooks/useTextScale";
 import { APP_NAME } from "./lib/app";
 import type { CalendarEvent } from "./lib/types";
 import { diagnostic } from "./lib/diagnostics";
+
+// An expired sibling needs its own connection's screen even if an earlier
+// connection of the same type is healthy.
+function promptConnection(connections: DeploymentConnection[], type: "microsoft" | "gateway") {
+  const matching = connections.filter((connection) => connection.type === type);
+  return matching.find((connection) => connection.accounts.some((account) => account.status === "reauth_required"))
+    ?? matching[0];
+}
+
+function canReadLegacyHealth(connection?: DeploymentConnection) {
+  return Boolean(connection?.accounts.some((account) => account.legacy && account.status === "connected"));
+}
 
 // Chat is the shell: the day's header and the conversation. The side pane
 // holds the open task list -- including a task's detail, which opens inside
@@ -60,13 +73,27 @@ export default function App() {
   // and `needs_sign_in`, and why the other states are excluded is documented
   // there.
   //
-  // `gatewayHealth` is a second, independent trigger fed into the same gate:
-  // `needs_key` outranks a Graph trigger, because without that key rank,
-  // narrate and chat have no model to call at all -- see
-  // `useAutoConnectPrompt`'s docstring for the full precedence rule.
-  const graphHealth = useGraphHealth();
-  const gatewayHealth = useGatewayHealth();
-  const autoPrompt = useAutoConnectPrompt(graphHealth, gatewayHealth);
+  const directory = useConnections();
+  const connections = directory.isError ? [] : directory.data?.connections ?? [];
+  const microsoft = promptConnection(connections, "microsoft");
+  const gateway = promptConnection(connections, "gateway");
+  const expiredMicrosoft = microsoft?.accounts.some((a) => a.status === "reauth_required");
+  const expiredGateway = gateway?.accounts.some((a) => a.status === "reauth_required");
+  const useLegacyGraph = !expiredMicrosoft && canReadLegacyHealth(microsoft);
+  const useLegacyGateway = !expiredGateway && canReadLegacyHealth(gateway);
+  const graphHealth = useGraphHealth(useLegacyGraph);
+  const gatewayHealth = useGatewayHealth(useLegacyGateway);
+  const graphTrigger = useLegacyGraph ? graphHealth : {
+    isLoading: false, isError: false,
+    data: microsoft ? { state: expiredMicrosoft ? "expired" as const :
+      microsoft.accounts.some((a) => a.status === "connected") ? "ok" as const : "needs_sign_in" as const } : undefined,
+  };
+  const gatewayTrigger = useLegacyGateway ? gatewayHealth : {
+    isLoading: false, isError: false,
+    data: gateway ? { state: !expiredGateway && gateway.accounts.some((a) => a.status === "connected")
+      ? "ok" as const : "needs_key" as const } : undefined,
+  };
+  const autoPrompt = useAutoConnectPrompt(graphTrigger, gatewayTrigger);
   // A dialog, like Settings, rather than a pane: a stage breakdown is seven
   // rows of five columns and neither rail is wide enough to hold one without
   // wrapping the thing being compared.
@@ -266,7 +293,7 @@ export default function App() {
         <AutoOpenedContext.Provider value={true}>
           <ConnectWizard
             key={autoPrompt.step}
-            initialStep={autoPrompt.step}
+            initialConnectionId={autoPrompt.step === 0 ? gateway?.id : microsoft?.id}
             onClose={autoPrompt.dismiss}
           />
         </AutoOpenedContext.Provider>

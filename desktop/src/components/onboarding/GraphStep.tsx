@@ -48,6 +48,7 @@ export function GraphStep({
   onConnected,
   connectedAs,
   force = false,
+  accountAuth,
 }: {
   onConnected: () => void;
   /** Who the stored token belongs to, when there is one. Read from
@@ -68,6 +69,7 @@ export function GraphStep({
    * wizard passes `true` on every mount and cannot tell the two opens apart
    * from where it sits. */
   force?: boolean;
+  accountAuth?: Pick<typeof authApi, "graphStart" | "graphFinish">;
 }) {
   const [flow, setFlow] = useState<GraphStart | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -77,13 +79,8 @@ export function GraphStep({
   // clipboard. Two booleans rather than one with two meanings.
   const [copiedOnce, setCopiedOnce] = useState(false);
   const [upn, setUpn] = useState<string | null>(null);
-  // Read here rather than taken as a prop, deliberately: the usual instinct
-  // is right in general and wrong in this file. This component is built
-  // inside the module-level `STEPS` array in `ConnectWizard.tsx` and called
-  // through `Step.body`, so a prop means widening that signature -- and that
-  // array is the surface issue #38 is rewriting. Same cached query, no extra
-  // request. Do not "fix" this back into a prop.
-  const health = useGraphHealth();
+  const methods = accountAuth ?? authApi;
+  const health = useGraphHealth(!accountAuth);
   const autoOpened = useOpenedAutomatically();
   // One `start` per mount. React 18's StrictMode mounts effects twice in
   // development, and a second `start()` would mint a second device code over
@@ -94,7 +91,7 @@ export function GraphStep({
   useEffect(() => {
     if (started.current) return;
     started.current = true;
-    authApi
+    methods
       // Both rules at once, and neither alone is the behaviour anyone wants.
       // The wizard passes `force` unconditionally (issue #38) because unforced
       // the route short-circuits on a *presence* check and reports "Signed in"
@@ -111,7 +108,7 @@ export function GraphStep({
     // The `started` ref is what keeps this to one call, so these being in the
     // dependency list cannot cause a second start -- they are here because the
     // effect reads them, not because a change should re-run anything.
-  }, [autoOpened, force]);
+  }, [autoOpened, force, methods]);
 
   const polling = flow !== null && !flow.already && upn === null;
 
@@ -121,7 +118,7 @@ export function GraphStep({
     let timer: number | undefined;
 
     const tick = () => {
-      authApi
+      methods
         .graphFinish()
         .then((done) => {
           if (cancelled) return;
@@ -146,7 +143,7 @@ export function GraphStep({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [polling, flow?.interval, onConnected]);
+  }, [polling, flow?.interval, onConnected, methods]);
 
   const copy = useCallback(() => {
     if (!flow?.user_code) return;
@@ -163,7 +160,7 @@ export function GraphStep({
   // `flow.already || upn` arm below renders "Signed in" -- about a session
   // that is dead. Copy added only to the numbered-steps arm would never
   // execute in exactly the case this screen was opened for.
-  const note = health.data ? SESSION_NOTE[health.data.state] : undefined;
+  const note = !accountAuth && health.data ? SESSION_NOTE[health.data.state] : undefined;
   const banner = note ? (
     <p className={`flex items-start gap-2 text-sm ${TONE_TEXT.warn}`}>
       <WarningCircle size={15} weight="fill" className="shrink-0 mt-0.5" />
@@ -176,7 +173,7 @@ export function GraphStep({
       <div className="space-y-3">
         <p className="text-sm text-rose-600 dark:text-rose-400">{error}</p>
         <p className="text-xs text-zinc-500 dark:text-ink-secondary">
-          You can also run <code>cos auth graph</code> in a terminal.
+          Cancel and restart sign-in to request a new code.
         </p>
       </div>
     );
@@ -209,7 +206,7 @@ export function GraphStep({
             setUpn(null);
             setFlow(null);
             setError(null);
-            authApi
+            methods
               .graphStart(true)
               .then(setFlow)
               .catch((cause: unknown) =>

@@ -28,7 +28,7 @@ from chief_of_staff.storage.migrate import migrate
 from chief_of_staff.storage.settings_repo import SettingsRepo
 
 LOCAL = "http://127.0.0.1:13305"
-REMOTE = "http://192.168.1.29:13305"
+REMOTE = "http://192.0.2.29:13305"
 
 
 class _Capture:

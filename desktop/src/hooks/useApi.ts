@@ -76,8 +76,9 @@ export function useAuthStatus(enabled = true) {
  * first second of a Tauri launch and cheaply retryable; `retry: false` would
  * push the first real reading out to the next interval.
  */
-export function useGraphHealth() {
+export function useGraphHealth(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: keys.graphHealth,
     queryFn: authApi.graphHealth,
     refetchInterval: 60_000,
@@ -94,8 +95,9 @@ export function useGraphHealth() {
  * `useAutoConnectPrompt` reads to decide whether the wizard needs to open on
  * the gateway screen before anything else.
  */
-export function useGatewayHealth() {
+export function useGatewayHealth(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: keys.gatewayHealth,
     queryFn: authApi.gatewayHealth,
     refetchInterval: 60_000,

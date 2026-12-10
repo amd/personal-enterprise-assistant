@@ -203,7 +203,7 @@
         <Control Id="Title" Type="Text" X="15" Y="12" Width="335" Height="22" Text="{\WixUI_Font_Title}[ProductName] is already installed" />
         <Control Id="Explain" Type="Text" X="20" Y="48" Width="330" Height="34" Text="Choose Reinstall to replace the application files in this run. Choose Remove to uninstall the application and finish setup." />
         <Control Id="Clear" Type="CheckBox" X="20" Y="92" Width="330" Height="18" Property="COS_CLEAR_MAINTENANCE" CheckBoxValue="1" Text="Clear existing app data and settings" />
-        <Control Id="DataHelp" Type="Text" X="32" Y="116" Width="315" Height="36" Text="Selecting this moves previous user data to the Recycle Bin. Your keys and sign-ins are kept." />
+        <Control Id="DataHelp" Type="Text" X="32" Y="116" Width="315" Height="36" Text="Move app data to the Recycle Bin and delete saved keys, sign-ins and desktop settings. You will need to reconnect your accounts." />
         <Control Id="Reinstall" Type="PushButton" X="145" Y="243" Width="70" Height="17" Default="yes" Text="Reinstall">
           <Publish Property="COS_MANUAL_REINSTALL" Value="1" Order="1">1</Publish>
           <Publish Event="ReinstallMode" Value="amus" Order="2">1</Publish>
@@ -222,7 +222,7 @@
       <Dialog Id="CosDataDlg" Width="370" Height="270" Title="[ProductName] Setup">
         <Control Id="Title" Type="Text" X="15" Y="12" Width="335" Height="22" Text="Existing Chief of Staff data" />
         <Control Id="Clear" Type="CheckBox" X="20" Y="64" Width="330" Height="18" Property="COS_CLEAR_DATA" CheckBoxValue="1" Text="Clear existing app data and settings" />
-        <Control Id="Explain" Type="Text" X="32" Y="89" Width="315" Height="60" Text="Move previous user data and settings to the Recycle Bin. Your keys and sign-ins are kept." />
+        <Control Id="Explain" Type="Text" X="32" Y="89" Width="315" Height="60" Text="Move app data to the Recycle Bin and delete saved keys, sign-ins and desktop settings. You will need to reconnect your accounts." />
         <Control Id="LegacyNotice" Type="Text" X="20" Y="154" Width="330" Height="48" Hidden="yes" Text="Setup will close and uninstall Chief of Staff 0.1.30 before installing [ProductVersion].">
           <Condition Action="show">COS_NSIS_UNINSTALL AND COS_LEGACY_VERSION = "0.1.30"</Condition>
         </Control>

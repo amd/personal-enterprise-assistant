@@ -748,6 +748,9 @@ dependencies = [
 name = "desktop"
 version = "0.3.0"
 dependencies = [
+ "base64 0.22.1",
+ "minisign-verify",
+ "semver",
  "serde",
  "serde_json",
  "tauri",
@@ -757,6 +760,7 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-process",
  "tauri-plugin-updater",
+ "winreg",
 ]
 
 [[package]]
