@@ -38,7 +38,7 @@ from typing import Any
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_openai import ChatOpenAI
 
-from ..config import ModelSettings, Provider, Tag
+from ..config import ModelSettings, Tag, get_settings
 from ..errors import ConfigError
 from ..events import emit
 from .catalogue import target_for
@@ -69,11 +69,12 @@ def build_chat_model(
     spec = settings.assignments[tag]
     base_url = spec.host or base_url
     if prepare_models:
-        from .activities import ModelRequirement, activities_for
+        from .activities import activities_for, job_requirement
 
         activities_for(base_url, api_key=api_key).wait(
-            ModelRequirement(
-                target_for(settings, tag), "chat", cloud=spec.provider is Provider.CLOUD
+            job_requirement(
+                target_for(settings, tag), spec, settings.assignments[Tag.CHAT], tag,
+                get_settings().lemonade.chat_context_size,
             ),
             timeout=timeout,
         )

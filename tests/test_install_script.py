@@ -185,33 +185,12 @@ class TestTheServiceStartsBeforeTheStepsThatNeedIt:
         assert skip < fallback < wait_step
 
 
-class TestTheGatewayKeyIsNotLeftToTheUser:
-    """Three things conspired to make a first install fail at the gateway, in
-    the least legible way available.
-
-    Without the key Lemonade reports the provider as *registered* and serves
-    **zero** models from it, so every chat turn dies on `404 model_not_found:
-    Model 'amdoai.gpt-6-sol' was not found` -- which reaches the user as "The
-    Chief of Staff service hit an unexpected error" and mentions no key. The
-    registration also has to be re-asserted after any Lemonade restart,
-    because the key lives in `lemond` process memory.
-    """
-
+class TestOptionalGatewaySetup:
     def test_the_installer_registers_the_provider(self, script: str):
         assert "lemonade provider" in script
 
-    def test_it_names_both_ways_to_get_the_key(self, script: str):
-        """`cos auth gateway` for a key you have, the import script for one
-        already in `~/.claude.json`. A remedy that names only one sends half
-        the readers looking for something they do not need."""
-        assert "cos auth gateway" in script
-        assert "import_gateway_key.py" in script
-
-    def test_the_remedy_does_not_point_into_a_scripts_directory(self, script: str):
-        """The package has no `scripts/` folder. `install.md` told the reader
-        to run `python scripts/import_gateway_key.py` and the zip shipped five
-        entries, none of them a script -- a dead reference at the one step the
-        install cannot proceed without."""
+    def test_the_installer_points_to_profile_driven_setup(self, script: str):
+        assert "Settings > Onboarding" in script
         assert "scripts/import_gateway_key" not in script
 
 

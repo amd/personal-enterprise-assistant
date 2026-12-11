@@ -8,11 +8,12 @@ interface Section {
   label: string;
 }
 
-export function SectionBrowser({ label, sections, current, onSelect, children }: {
+export function SectionBrowser({ label, sections, current, onSelect, navigationDisabled = false, children }: {
   label: string;
   sections: Section[];
   current: Section;
   onSelect: (id: string) => void;
+  navigationDisabled?: boolean;
   children: ReactNode;
 }) {
   const detailId = useId();
@@ -29,9 +30,10 @@ export function SectionBrowser({ label, sections, current, onSelect, children }:
               key={s.id}
               type="button"
               onClick={() => onSelect(s.id)}
+              disabled={navigationDisabled}
               aria-current={active ? "page" : undefined}
               aria-controls={detailId}
-              className={`block w-full text-left px-2.5 py-1.5 rounded-md text-sm transition-colors ${
+              className={`block w-full text-left px-2.5 py-1.5 rounded-md text-sm transition-colors disabled:opacity-50 ${
                 active
                   ? "bg-zinc-200 dark:bg-surface-hover dark:ring-1 dark:ring-inset dark:ring-control font-medium"
                   : "text-zinc-600 dark:text-ink-secondary hover:bg-zinc-200/60 dark:hover:bg-surface-hover"

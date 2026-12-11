@@ -169,6 +169,9 @@ def legacy_gateway_endpoint() -> str:
     return ""
 
 
+DEFAULT_LOCAL_MODEL = "Qwen3-8B-GGUF"
+
+
 class ModelSettings(BaseModel):
     # AMD's gateway exposes two surfaces. The OpenAI one serves GPT/DeepSeek/
     # Grok/Phi and is routable; the Anthropic one serves Claude and is not
@@ -185,115 +188,15 @@ class ModelSettings(BaseModel):
     def _cloud_base_url(cls, value: str) -> str:
         return validate_cloud_base_url(value) if value else ""
 
-    # Per-tag assignment. Used directly in EXPLICIT mode, and used to generate
-    # resources/router/cos-router.json in POLICY mode -- one source of truth.
+    # Each job starts with an independent local assignment on a fresh installation.
     assignments: dict[Tag, ModelSpec] = Field(
         default_factory=lambda: {
-            # Qwen3 is a reasoning model: thinking tokens come out of the same
-            # budget, so a tight max_tokens yields an EMPTY content field with
-            # finish_reason=stop -- success-shaped, but useless. Verified: 32
-            # tokens returns "", 512 returns "pong". Prompts for these stages
-            # append "/no_think", which removes the thinking pass entirely; the
-            # budgets below are sized to survive it being forgotten.
-            # Measured, not assumed. On six real inbox items -- three
-            # marketing, three genuine requests -- Qwen3-1.7B answered ACTION
-            # to all six. Its 3/6 was the base rate, not judgement: a gate that
-            # never says no is not a gate. Qwen3-8B scored 6/6 on the same set
-            # and gpt-6-sol 5/6, its one error a false negative that would have
-            # dropped real work. So the larger *local* model wins on accuracy
-            # and on cost, and classify shares extract's model.
-            Tag.CLASSIFY: ModelSpec(
-                provider=Provider.LEMONADE, model="Qwen3-8B-GGUF", max_tokens=1024
-            ),
-            Tag.EXTRACT: ModelSpec(
-                provider=Provider.LEMONADE, model="Qwen3-8B-GGUF", max_tokens=4096
-            ),
-            Tag.RANK: ModelSpec(
-                provider=Provider.CLOUD, model="gpt-6-sol",
-                budget_param="max_completion_tokens"
-            ),
-            # Served by the `amdonprem` registration rather than the default
-            # gateway -- a second cloud provider on the same Lemonade, with
-            # its own base URL. It is OpenAI-wire, so the router can still
-            # dispatch it; `amdgw` on the same server is Anthropic-wire and
-            # could not be used here.
-            #
-            # **It took two measurements to land on, and both near-misses
-            # look like the model being broken.** Correcting the record,
-            # because an earlier revision of this comment said it answered
-            # 500 unconditionally and that was wrong twice over:
-            #
-            # 1. Sent with NO system message it answers
-            #    `500 type must be string, but is null` -- a null-handling
-            #    bug in that deployment, not a rule about this model. Every
-            #    tag routed here sends one; `rank` only does because
-            #    `briefing/collect.py` now passes `rank.SYSTEM` where it
-            #    passed `""`. Check that before adding a tag to an on-prem
-            #    routing table.
-            # 2. It is a REASONING model, so a small budget is spent entirely
-            #    on thinking: measured 2026-10-14 at `max_completion_tokens`
-            #    64 it returns `finish_reason: "length"`, empty content and
-            #    `reasoning_tokens: 64`. At 1024 and 4096 it returns real
-            #    JSON. That is hard constraint #7 in a second deployment, and
-            #    it is why the budget below is not negotiable downward.
-            #
-            # `Gemma-4-31B` is the fallback if this one ever stops serving:
-            # same provider, verified against a real completion, and not a
-            # reasoning model, so it answers at any budget.
-            #
-            # Not `chat`: this is the summarizing tag, and chat is the only
-            # tag that sends tools -- it carries the calendar proposal path,
-            # so a model that cannot call them breaks it.
-            Tag.SUMMARIZE: ModelSpec(
-                provider=Provider.CLOUD, model="GLM-5.3-Flash",
-                provider_name="amdonprem",
-                budget_param="max_completion_tokens"
-            ),
-            Tag.CODE_REVIEW: ModelSpec(
-                provider=Provider.CLOUD, model="gpt-6-sol",
-                budget_param="max_completion_tokens"
-            ),
-            # chat is cloud on purpose: it is the surface with the calendar write
-            # path, and a small local model driving a tool loop is unreliable there.
-            # It is also the only tag that sends tools, hence tool_params.
-            #
-            # `tool_params` here is a **boot-time seed, not the source of the
-            # knowledge** -- `assignments.probe_tool_support` supersedes it the
-            # moment chat is reassigned, by asking the deployment. It stays
-            # because a fresh install is a first-class case rather than an edge:
-            # `hydrate` reads stored overrides only, so an install that has never
-            # opened the picker is served entirely by this line, and nothing
-            # probes at startup. Removing it would make the out-of-box state the
-            # broken one.
-            Tag.CHAT: ModelSpec(
-                provider=Provider.CLOUD, model="gpt-6-sol",
-                budget_param="max_completion_tokens",
-                tool_params={"reasoning_effort": "none"},
-            ),
-            # Dictation stays local: raw speech needs only a short cleanup,
-            # not a cloud reasoning pass. The live catalogue confirms this
-            # instruction-only Qwen3 variant at 2.33 GB, versus Gemma 4 E4B's
-            # 5.56 GB. Smaller downloaded Qwen3-0.6B advertises reasoning;
-            # this default avoids depending on a template switch to disable it.
-            # This is catalogue evidence, not a cold/warm latency benchmark.
-            #
-            # Keep the existing 1024-token budget and truncation guard. The
-            # historical Qwen3-8B test used 282 tokens for a 1421-character
-            # utterance, while 256 truncated it; that measurement is NOT a
-            # benchmark of this newer default. Legacy Qwen3 assignments use
-            # the explicit no-thinking template control in models/dictation.py.
-            Tag.DICTATE: ModelSpec(
+            tag: ModelSpec(
                 provider=Provider.LEMONADE,
-                model="Qwen3-4B-Instruct-2507-GGUF",
-                max_tokens=1024,
-            ),
-            # Not tool-bearing, so deliberately absent from TOOL_BEARING_TAGS.
-            # `briefing/associate.py` always sends a system message, because the
-            # Private profile routes this tag on-prem (see Tag.SUMMARIZE above).
-            Tag.ASSOCIATE: ModelSpec(
-                provider=Provider.CLOUD, model="gpt-6-sol",
-                budget_param="max_completion_tokens"
-            ),
+                model=DEFAULT_LOCAL_MODEL,
+                max_tokens=1024 if tag in {Tag.CLASSIFY, Tag.DICTATE} else 4096,
+            )
+            for tag in Tag
         }
     )
 
@@ -410,8 +313,8 @@ class LemonadeSettings(BaseModel):
     # reserving for a worst case that is not in sight yet.
     max_loaded_models: int = 3
 
-    # The context window a *local* chat model is loaded with, when `cos
-    # lemonade context-setup` is run. Shipped llama.cpp defaults load at 4096,
+    # The default local model uses this context on its first load. The CLI
+    # also applies it with `cos lemonade context-setup`. Shipped llama.cpp defaults load at 4096,
     # which a real multi-round tool-calling conversation blows past fast: a
     # 5,616-token prompt is nothing unusual once a few tool results are in the
     # transcript, and the server's answer is a loud 400 ("exceeds the

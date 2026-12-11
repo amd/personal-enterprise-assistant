@@ -49,9 +49,11 @@ from ...auth.connect import (
 from ...auth.gmail_auth import GmailAuth
 from ...auth.graph_auth import GraphAuth, poll_interval
 from ...auth.secrets import SecretStore
+from ...config import Provider
 from ...connectors import build_all, safe_auth
 from ...connectors.base import AuthState, AuthStatus
 from ...errors import AuthError, CosError
+from ...models.configured_gateways import recovery_target
 from ...models.provider import (
     key_label,
     key_name,
@@ -61,7 +63,7 @@ from ...models.provider import (
     resolve_key,
 )
 from ...sidecar import build_supervisor
-from ..deps import Config, Graph
+from ..deps import Config, Db, Graph
 from ..schemas import (
     ConnectorAuth,
     CredentialStored,
@@ -280,13 +282,20 @@ class _GatewayHealthCache:
         self._lock = threading.Lock()
         self._at = 0.0
         self._result: dict[str, Any] | None = None
+        self._required: frozenset[str] = frozenset()
 
-    def result(self, probe: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    def result(
+        self, required: frozenset[str], probe: Callable[[], dict[str, Any]],
+    ) -> dict[str, Any]:
         with self._lock:
             now = time.monotonic()
-            if self._result is not None and now - self._at < _GATEWAY_HEALTH_TTL_S:
+            if (
+                self._result is not None and self._required == required
+                and now - self._at < _GATEWAY_HEALTH_TTL_S
+            ):
                 return self._result
             self._result = probe()
+            self._required = required
             self._at = now
             return self._result
 
@@ -344,7 +353,7 @@ def _provider_row(provider: str, store: SecretStore) -> dict[str, Any]:
     return row
 
 
-def _gateway_health(settings: Any) -> dict[str, Any]:
+def _gateway_health(settings: Any, required: frozenset[str]) -> dict[str, Any]:
     """The reachability probe ``_GatewayHealthCache`` wraps.
 
     One row per ``onboarding_providers(settings)``, each built by
@@ -353,13 +362,10 @@ def _gateway_health(settings: Any) -> dict[str, Any]:
     paste box for. Both views come from one pass so they cannot disagree about
     a provider's state.
 
-    ``state`` is the single trigger the auto-open gate reads: any provider
-    with nothing configured (``"none"``) means ``needs_key``, which outranks
-    reachability entirely -- there is no point reporting "unreachable" about a
-    key that was never going to be used. Only once every provider has
-    *something* does reachability matter, and that one check -- "is there a
-    Lemonade to hand any of this to" -- is shared across all of them rather
-    than probed per provider, because it is the same probe either way.
+    Only providers serving an assigned cloud job can trigger ``needs_key``.
+    The full provider and key lists remain available to configure an optional
+    gateway on a local-only installation. Otherwise ``state`` reports whether
+    Lemonade is reachable.
 
     The migration runs here because this route is polled from the moment the
     app opens, and a key still stored under its old per-provider name is
@@ -387,7 +393,7 @@ def _gateway_health(settings: Any) -> dict[str, Any]:
             }
         )
 
-    if any(row["source"] == "none" for row in providers):
+    if any(row["provider"] in required and row["source"] == "none" for row in providers):
         return {"state": "needs_key", "providers": providers, "keys": keys}
 
     existing = build_supervisor(settings).find_existing()
@@ -722,11 +728,24 @@ def forget_gateway(body: GatewayForget, request: Request, settings: Config) -> d
 
 
 @router.get("/gateway/health", response_model=GatewayHealth)
-def gateway_health(request: Request, settings: Config) -> dict[str, Any]:
+def gateway_health(request: Request, settings: Config, conn: Db) -> dict[str, Any]:
     """Whether every onboarded provider's key is in a state cloud calls can use.
 
     Deliberately does not register anything -- see ``GatewayHealth`` and
     ``_GatewayHealthCache`` for why this stays a presence-and-reachability
     check rather than the real registration call.
     """
-    return _gateway_health_cache(request).result(lambda: _gateway_health(settings))
+    required = frozenset(
+        spec.provider_name or settings.models.cloud_provider_name
+        for spec in settings.models.assignments.values() if spec.provider is Provider.CLOUD
+    )
+    covered, target = recovery_target(conn, required)
+    legacy_required = required - covered
+    result = _gateway_health_cache(request).result(
+        legacy_required, lambda: _gateway_health(settings, legacy_required)
+    )
+    return {
+        **result,
+        "state": "needs_key" if target else result["state"],
+        "recovery_connection_id": target,
+    }

@@ -20,12 +20,6 @@ In **Settings → Appearance**, turn **Demo** on or off. The choice is saved on 
 
 ## Choose how jobs run
 
-| Profile | Intended routing |
-|---|---|
-| **Private** | Keeps jobs off the public cloud; uses local/on-prem hardware. |
-| **Balanced** | Splits jobs across local, Agent Hub, on-prem, and cloud endpoints. |
-| **Turbo** | Routes jobs to cloud models. |
-
-These are real assignment controls, not presentation presets. Available models determine which assignments can be applied; check any reported failure. Use a job's model picker for an individual change.
+**Private**, **Balanced**, and **Turbo** each start with the local `Qwen3-8B-GGUF` model for every job. Pick a model beside a job to customize the selected profile. Switching back to that profile restores your choices. You can also edit assignments and reset an individual job in **Settings → Models**.
 
 Use this layout for a day-at-a-glance overview or to explain model assignments and usage. To select a task, mark it done, or move it to a project, turn Demo off and use the task list and its details in [the user guide](user_guide.md).

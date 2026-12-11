@@ -10,8 +10,8 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...auth.secrets import SecretStore
-from ...config import Provider, Settings, Tag
-from ...models.activities import ModelActivities, ModelRequirement, activities_for
+from ...config import Settings, Tag
+from ...models.activities import ModelActivities, ModelRequirement, activities_for, job_requirement
 from ...models.catalogue import target_of
 from ..deps import Config, lemonade_base_url
 from ..schemas import ModelActivitySnapshot, ModelPrepareRequest, ModelPrepareResponse
@@ -36,9 +36,9 @@ def requirements(settings: Settings, purpose: str) -> list[ModelRequirement]:
         tags = []
     for tag in tags:
         spec = settings.models.assignments[tag]
-        result.append(ModelRequirement(
-            target_of(settings.models, spec), "chat", cloud=spec.provider is Provider.CLOUD,
-            non_thinking=tag is Tag.DICTATE,
+        result.append(job_requirement(
+            target_of(settings.models, spec), spec, settings.models.assignments[Tag.CHAT],
+            tag, settings.lemonade.chat_context_size,
         ))
     if purpose in {"embedding", "pipeline"}:
         result.append(ModelRequirement(settings.models.embedding_model, "embedding"))
@@ -64,9 +64,9 @@ def grouped_requirements(
         tags = []
     for tag in tags:
         spec = settings.models.assignments[tag]
-        result.setdefault(spec.host or base_url, []).append(ModelRequirement(
-            target_of(settings.models, spec), "chat", cloud=spec.provider is Provider.CLOUD,
-            non_thinking=tag is Tag.DICTATE,
+        result.setdefault(spec.host or base_url, []).append(job_requirement(
+            target_of(settings.models, spec), spec, settings.models.assignments[Tag.CHAT],
+            tag, settings.lemonade.chat_context_size,
         ))
     if purpose in {"embedding", "pipeline"}:
         result.setdefault(settings.models.embedding_host or base_url, []).append(

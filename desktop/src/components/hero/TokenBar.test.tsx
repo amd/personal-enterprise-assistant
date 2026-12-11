@@ -60,10 +60,6 @@ const BY_TAG = [
   row("chat", "cloud", 7000, 0),
 ];
 
-/** The real caller (`WorkerEndpoints.tsx`) builds this from `displayTier`,
- * which is profile-aware. These tests exercise the bar as a dumb renderer, so
- * a plain `tierOf` lookup against `ASSIGNMENTS` is the whole resolver needed
- * -- no active profile is in play here. */
 function tierForAssignments(assignments: readonly ModelAssignment[], cloudProvider?: string) {
   return (tag: string): Tier | undefined => {
     const row = assignments.find((r) => r.tag === tag);
@@ -218,11 +214,6 @@ describe("TokenBar hover", () => {
   });
 
   it("attributes a tag to Agent Hub when the caller's resolver says so", () => {
-    // `tierOf(row.target)` can never answer "agenthub" (`tiers.ts`) -- this is
-    // the whole reason `tierFor` is a caller-supplied function rather than a
-    // `cloudProvider` string this component would resolve itself. Here the
-    // resolver plays the part `displayTier` plays for real, routing `extract`
-    // to Agent Hub even though its target is the bare local model name.
     render(
       <TokenBar
         byTag={[row("extract", "local", 1400, 0), row("chat", "cloud", 8600, 0)]}

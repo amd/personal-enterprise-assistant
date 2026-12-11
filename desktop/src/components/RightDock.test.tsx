@@ -59,15 +59,6 @@ const TASKS = [
   },
 ] as unknown as TaskRow[];
 
-/** Enough of `GET /models` for `ModelPanel` to render its "Jobs" heading. */
-const MODELS = {
-  cloud_provider: "amdoai",
-  assignments: [
-    { tag: "chat", target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud", last_used: null },
-  ],
-  available: [{ model: "amdoai.gpt-6-sol", placement: "cloud", downloaded: true, recipe: "cloud" }],
-};
-
 /** `UsageBar` formats `since`/`until` in `timezone`; a missing one renders
  * "Invalid Date" rather than failing, which would pass for the wrong reason. */
 const USAGE = {
@@ -86,7 +77,6 @@ const USAGE = {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.tasks).mockResolvedValue(TASKS);
-  vi.mocked(api.models).mockResolvedValue(MODELS as never);
   vi.mocked(api.usage).mockResolvedValue(USAGE as never);
   vi.mocked(listProjects).mockResolvedValue({ projects: [] } as never);
 });
@@ -125,21 +115,22 @@ describe("RightDock: demo off is the calendar alone", () => {
   });
 });
 
-describe("RightDock: Jobs and tokens under the calendar", () => {
-  it("shows Jobs and the token bar below the agenda with demo off", async () => {
+describe("RightDock: token usage under the calendar", () => {
+  it("shows the token bar below the agenda with Jobs in Settings", async () => {
     renderDock();
-    const jobs = await screen.findByText("Jobs");
-    expect(await screen.findByText("Tokens")).toBeTruthy();
+    const tokens = await screen.findByText("Tokens");
+    expect(screen.queryByText("Jobs")).toBeNull();
+    expect(api.models).not.toHaveBeenCalled();
     // Below the calendar, not above it.
     expect(
-      screen.getByTestId("agenda").compareDocumentPosition(jobs) & Node.DOCUMENT_POSITION_FOLLOWING,
+      screen.getByTestId("agenda").compareDocumentPosition(tokens) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
   it.each([
     ["demo mode, where the hero panel shows them", { demo: true, panel: null }],
     ["an approvals borrow", { demo: false, panel: { kind: "approvals" } as const }],
-  ])("unmounts both during %s, so neither polls", (_label, { demo, panel }) => {
+  ])("does not poll during %s", (_label, { demo, panel }) => {
     setDemoMode(demo);
     renderDock({ panel });
     expect(screen.queryByText("Jobs")).toBeNull();

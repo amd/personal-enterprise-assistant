@@ -18,6 +18,7 @@ from typing import Any
 
 import httpx
 
+from ..config import DEFAULT_LOCAL_MODEL, ModelSpec, Provider, Tag
 from ..errors import AssignmentRejected, UpstreamError
 from .dictation import cleanup_parameters
 
@@ -29,6 +30,23 @@ class ModelRequirement:
     cloud: bool = False
     load_options: dict[str, Any] = field(default_factory=dict)
     non_thinking: bool = field(default=False, compare=False)
+
+
+def job_requirement(
+    model: str, spec: ModelSpec, chat: ModelSpec, tag: Tag, context_size: int,
+) -> ModelRequirement:
+    # A shared resident has one context window. Give its first caller the
+    # same load options whether that caller is chat, a sync job or dictation.
+    options = {}
+    if (
+        model == DEFAULT_LOCAL_MODEL and chat.provider is Provider.LEMONADE
+        and chat.model == model and chat.host == spec.host
+    ):
+        options = {"ctx_size": context_size}
+    return ModelRequirement(
+        model, "chat", cloud=spec.provider is Provider.CLOUD, load_options=options,
+        non_thinking=tag is Tag.DICTATE,
+    )
 
 
 class PreparationError(Exception):
@@ -264,11 +282,14 @@ class ModelActivities:
                 and row.get("backend_health") in {"ready", "busy"}
             ):
                 options = row.get("recipe_options") or {}
-                return all(
-                    options.get(key) == value
-                    for key, value in requirement.load_options.items()
-                    if key != "save_options"
-                )
+                for key, wanted in requirement.load_options.items():
+                    actual = options.get(key)
+                    if key == "ctx_size":
+                        if not isinstance(actual, int) or actual < wanted:
+                            return False
+                    elif key != "save_options" and actual != wanted:
+                        return False
+                return True
         return False
 
     def _check_resource(

@@ -3,23 +3,21 @@
 
 import { useState } from "react";
 import { ArrowsClockwise, Lightning, Lock, Scales, Warning } from "@phosphor-icons/react";
-import { useAssignModel, useModels, useUsage } from "../../hooks/useApi";
-import { setProfileApplying } from "../../hooks/useProfileApply";
+import { useAssignModel, useModels, useResetModel, useUsage } from "../../hooks/useApi";
+import { beginProfileChange, setProfileApplying, useProfileApplying } from "../../hooks/useProfileApply";
 import { useSyncState } from "../SyncListener";
-import { activityLabel } from "../ModelPanel";
+import { activityLabel, ModelPanel } from "../ModelPanel";
 import { Select, type SelectOption } from "../ui/Select";
 import { SkeletonLines } from "../ui/Skeleton";
+import { ErrorBanner } from "../ui/ErrorBanner";
 import { ActivityLights } from "./ActivityLights";
 import { TokenBar } from "./TokenBar";
 import { useFlicker } from "./useFlicker";
 import { MachineArt } from "./art/MachineArt";
+import { needsChange, profileChanges, readPreferences, savePreferences } from "./routingPreferences";
 import {
-  activeProfile,
-  displayTier,
-  endpointModels,
   isFallbackOnly,
   JOB_ORDER,
-  modelForTier,
   PROFILE_ORDER,
   PROFILES,
   type ProfileId,
@@ -34,7 +32,7 @@ import {
   tierOf,
   type Tier,
 } from "./tiers";
-import type { AvailableModel, ModelAssignment } from "../../lib/types";
+import type { AvailableModel, ModelAssignment, ModelStatus } from "../../lib/types";
 
 /** One failed tag from `applyProfile`, carrying the server's own sentence
  * rather than a generic one -- see `refusalReason` at the bottom of this
@@ -55,32 +53,15 @@ const PROFILE_ICON: Record<ProfileId, typeof Lock> = {
   turbo: Lightning,
 };
 
-/**
- * Group the live assignments into the four columns, by `displayTier` rather
- * than `tierOf` alone.
- *
- * This used to be `tiers.ts`'s `groupByTier`, keyed on `tierOf` directly --
- * removed because that can never place a job under Agent Hub (`tiers.ts`
- * explains why `tierOf` must not be taught to). `displayTier` is the one
- * function that knows an active profile can route a tag to `"agenthub"` even
- * though its model is indistinguishable from `"local"` at the API.
- *
- * A tier with no jobs still gets its entry, so the panel always renders four
- * columns. Dropping an empty column would make the layout jump when the last
- * job leaves it, and would quietly hide the fact that nothing runs there.
- */
+/** Keep empty endpoints visible while grouping jobs by their serving machine. */
 function groupByDisplayTier(
   assignments: readonly ModelAssignment[],
-  cloudProvider?: string,
-  /** The profile being applied right now, if any -- see `displayTier`'s own
-   * `override` doc for why the columns must answer from it rather than from
-   * assignments that are still moving. */
-  override?: ProfileId | null,
+  tierFor: (tag: string) => Tier | undefined,
 ): Record<Tier, ModelAssignment[]> {
   const groups = {} as Record<Tier, ModelAssignment[]>;
   for (const tier of TIER_ORDER) groups[tier] = [];
   for (const row of assignments) {
-    const tier = displayTier(row.tag, assignments, cloudProvider, override);
+    const tier = tierFor(row.tag);
     if (tier) groups[tier].push(row);
   }
   return groups;
@@ -110,130 +91,128 @@ function groupByDisplayTier(
  * exist for that one fact.
  */
 export function WorkerEndpoints() {
+  return <RoutingProfiles withEndpoints />;
+}
+
+export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boolean }) {
   const { data, isLoading, error } = useModels();
-  const usage = useUsage(USAGE_DAYS);
-  const sync = useSyncState();
   const assign = useAssignModel();
-  const [applying, setApplying] = useState(false);
-  const [applyFailures, setApplyFailures] = useState<ApplyFailure[]>([]);
-  /**
-   * The profile the user last asked for, and the shipped default until they
-   * ask for one.
-   *
-   * A fallback, never the answer: `activeProfile` still wins wherever the
-   * live assignments match a table, so the control reports what is actually
-   * assigned rather than what was last clicked. This only covers the case
-   * that used to render nothing pressed at all -- assignments matching no
-   * table, which happens after a per-job picker change or a profile apply
-   * that some tags refused (this machine refuses every on-prem one; see the
-   * module doc). Showing the profile the user asked for there is better than
-   * showing none: the warning beside the control already says which jobs did
-   * not move, so the two together read as "you asked for this, and this part
-   * of it did not land".
-   *
-   * `"balanced"` is the seed because it is what the shipped config already
-   * assigns -- on a fresh install `activeProfile` returns it anyway, so this
-   * agrees with the derivation rather than overriding it.
-   */
-  const [chosen, setChosen] = useState<ProfileId>("balanced");
-  /** Which tag `applyProfile` is waiting on right now, or null. One at a
-   * time by construction -- the loop is sequential -- so this is a single
-   * value rather than a set. */
+  const reset = useResetModel();
+  const switchInProgress = useProfileApplying();
+  const [pendingProfile, setPendingProfile] = useState<ProfileId | null>(null);
   const [pendingTag, setPendingTag] = useState<string | null>(null);
+  const [applyFailures, setApplyFailures] = useState<ApplyFailure[]>([]);
+  const [storageError, setStorageError] = useState<unknown>(null);
 
   if (isLoading) return <SkeletonLines count={4} />;
-  // Same rule as `ModelPanel`: a models outage must not take the pane down.
-  if (error || !data) return null;
+  if (error || !data) return withEndpoints ? null : <ErrorBanner error={error} />;
 
-  /**
-   * The profile whose routing the panel should DRAW right now, while its
-   * assignments are still being moved -- or null when nothing is in flight.
-   *
-   * **This is what makes the columns gray out on the click rather than on the
-   * last `PUT`.** `applyProfile` walks eight tags one request at a time and a
-   * model that has to load first makes a single one take seconds; for all of
-   * that time the live assignments still match the profile being left, so
-   * every derivation below -- which column a job sits in, and therefore which
-   * columns are active -- reported the OLD machines as the lit ones. A user
-   * clicking Turbo watched the laptop and on-prem columns stay bright for the
-   * length of the whole loop.
-   *
-   * Set from `chosen`, which `applyProfile` records BEFORE its first request
-   * goes out, so the first render after the click already carries it.
-   */
-  const pendingProfile = applying ? chosen : null;
-  const groups = groupByDisplayTier(data.assignments, data.cloud_provider, pendingProfile);
-  const running = runningTags(sync.live?.stages);
-  const profile = pendingProfile ?? activeProfile(data.assignments, data.cloud_provider) ?? chosen;
-  const endpointCount = TIER_ORDER.filter((tier) => groups[tier].length > 0).length;
+  const status = data;
+  const prefs = readPreferences(status);
+  const profile = prefs.selected;
+  const overrides = prefs.overrides[profile] ?? {};
 
-  /** Move every tag to the profile's routing, one assignment at a time.
-   *
-   * Sequential and awaited: `useAssignModel`'s response rewrites the whole
-   * models cache (`onSuccess` in `useApi.ts`), so firing all eight at once
-   * would have each response's cache write race the others. `data` is read
-   * once per tag rather than refetched between steps, which is safe because
-   * each tag's own current target cannot change from a *different* tag's
-   * assignment landing.
-   *
-   * **Every tag is attempted, never aborted on the first refusal.** This
-   * used to be one `try` wrapping the whole loop, so a single 422 from an
-   * unreachable endpoint (see this file's module doc) threw and skipped
-   * every tag after it in `JOB_ORDER`.
-   * Measured consequence: Private and Balanced differ only in `rank`/
-   * `code_review`/`chat`, which sort after `summarize`, so both profiles
-   * died on `summarize`'s refusal and produced visibly identical state.
-   * Each tag now gets its own `try`, and failures are collected rather than
-   * thrown so the loop keeps going. */
-  async function applyProfile(id: ProfileId): Promise<void> {
-    // Recorded before the first request, not after the last: if some tags
-    // refuse, the live assignments will match no table and `activeProfile`
-    // will answer null, and this is then the only record of what was asked
-    // for.
-    setChosen(id);
-    setApplying(true);
-    // Published outside this component as well as held locally: the Sync
-    // button is `ChatView`'s, a sibling of this panel, and it must not start
-    // a run against a routing table that is half-moved. See
-    // `hooks/useProfileApply.ts`.
-    setProfileApplying(true);
-    const failures: ApplyFailure[] = [];
-    try {
-      const routing = PROFILES[id].routing;
-      for (const tag of JOB_ORDER) {
-        const target = modelForTier(
-          routing[tag],
-          data!.available,
-          data!.assignments,
-          data!.cloud_provider,
-        );
-        const row = data!.assignments.find((a) => a.tag === tag);
-        if (!target || !row || row.target === target) continue;
-        // Announced per tag, not once for the whole run. A model that has to
-        // be loaded before it can answer makes a single `PUT` take seconds,
-        // and the loop is sequential, so without this the panel sits still
-        // for the length of up to eight of them with nothing moving. The
-        // JOBS row for this tag shows a spinner where its model name is --
-        // which is also the row whose value is about to change, so the wait
-        // is marked on the thing being waited for.
-        setPendingTag(tag);
-        try {
-          await assign.mutateAsync({ tag, model: target });
-        } catch (err) {
-          failures.push({ tag, message: refusalReason(err, tag) });
-        }
-      }
-    } finally {
-      setPendingTag(null);
-      setApplying(false);
-      // Outside React's state, so this releases the Sync button even if this
-      // panel has unmounted meanwhile -- demo mode can be switched off
-      // mid-apply, and the loop above keeps running regardless.
-      setProfileApplying(false);
-      setApplyFailures(failures);
+  const unapplied = profileChanges(profile, prefs, status);
+
+  async function writeTarget(tag: string, target: string | null) {
+    const row = status.assignments.find((item) => item.tag === tag);
+    if (!row || !needsChange(row, target)) return;
+    if (target === null) {
+      await reset.mutateAsync(tag);
+    } else {
+      await assign.mutateAsync({ tag, model: target });
     }
   }
 
+  async function editJob(tag: string, model: string | null): Promise<void> {
+    if (!beginProfileChange()) throw new Error("A model assignment is already in progress.");
+    setPendingTag(tag);
+    const next = { ...overrides };
+    if (model === null) delete next[tag];
+    else next[tag] = model;
+    try {
+      // Write the selection before dispatch, so an interruption can be retried.
+      savePreferences({ selected: profile, overrides: { ...prefs.overrides, [profile]: next } });
+      try {
+        await writeTarget(tag, model);
+      } catch (error) {
+        savePreferences(prefs);
+        throw error;
+      }
+      setApplyFailures((failures) => failures.filter((failure) => failure.tag !== tag));
+    } finally {
+      setPendingTag(null);
+      setProfileApplying(false);
+    }
+  }
+
+  async function applyProfile(id: ProfileId): Promise<void> {
+    if (!beginProfileChange()) return;
+    setPendingProfile(id);
+    setApplyFailures([]);
+    setStorageError(null);
+    const failures: ApplyFailure[] = [];
+    try {
+      savePreferences({ ...prefs, selected: id });
+      // Sequential responses each replace the complete assignments cache.
+      for (const { tag, target } of profileChanges(id, prefs, status)) {
+        setPendingTag(tag);
+        try {
+          await writeTarget(tag, target);
+        } catch (error) {
+          failures.push({ tag, message: refusalReason(error, tag) });
+        }
+      }
+    } catch (error) {
+      setStorageError(error);
+    } finally {
+      setPendingTag(null);
+      setPendingProfile(null);
+      setApplyFailures(failures);
+      setProfileApplying(false);
+    }
+  }
+
+  const controls = (
+    <div className={`flex flex-wrap items-center gap-1.5 ${withEndpoints ? "justify-center px-6 pt-4" : ""}`}>
+      <ProfileRow
+        active={profile}
+        applying={switchInProgress}
+        pending={pendingProfile}
+        onChoose={applyProfile}
+      />
+      {switchInProgress && (
+        <span role="status" className="text-xs text-zinc-600 dark:text-ink-secondary">
+          {pendingTag ? `Updating ${activityLabel(pendingTag)}…` : "Updating model assignments…"}
+        </span>
+      )}
+      {storageError != null && <ErrorBanner error={storageError} />}
+      {!switchInProgress && (unapplied.length > 0 || applyFailures.length > 0) && (
+        <span role="status" className="flex items-center gap-1 text-xs text-warn">
+          <Warning size={12} aria-hidden="true" />
+          {applyFailures.length > 0 ? (
+            <span title={describeApplyFailures(applyFailures)}>{describeApplyFailures(applyFailures)}</span>
+          ) : (
+            <span>Assignments differ for {joinNames(unapplied.map(({ tag }) => activityLabel(tag)))}.</span>
+          )}
+          <button className="underline" onClick={() => void applyProfile(profile)}>
+            Retry {PROFILES[profile].label}
+          </button>
+        </span>
+      )}
+    </div>
+  );
+
+  if (!withEndpoints) return (
+    <>
+      {controls}
+      <ModelPanel
+        onAssign={editJob}
+        onReset={(tag) => editJob(tag, null)}
+        isOverridden={(tag) => !!overrides[tag]}
+      />
+    </>
+  );
   return (
     <section
       // `shrink-0` so the panel keeps its own height inside `ChatView`'s
@@ -251,34 +230,47 @@ export function WorkerEndpoints() {
       className="shrink-0 border-b-2 border-zinc-300 dark:border-control"
       aria-label="Worker Endpoints"
     >
-      {/* `pt-4` rather than `pt-3`: the control grew from ~24px to ~40px
-          tall, and at the old padding it sat hard against the window chrome
-          above it. The header below keeps its own `pt-3`, so the gap under
-          the control is unchanged. */}
-      <div className="flex items-center justify-center gap-1.5 px-6 pt-4">
-        <ProfileRow
-          active={profile}
-          applying={applying}
-          pending={pendingProfile}
-          onChoose={applyProfile}
-        />
-        {/* Same icon-plus-tooltip pattern `JobsRow`'s own `refusalReason` used,
-            but naming every stranded tag rather than a generic sentence: a
-            profile apply can refuse some tags and still land the rest (see
-            `applyProfile` above), so "could not apply profile" would hide
-            which jobs actually stayed put. */}
-        {applyFailures.length > 0 && (
-          <span
-            role="img"
-            className="shrink-0 text-warn"
-            aria-label={describeApplyFailures(applyFailures)}
-            title={describeApplyFailures(applyFailures)}
-          >
-            <Warning size={12} aria-hidden="true" />
-          </span>
-        )}
-      </div>
+      {controls}
+      <EndpointDetails
+        data={data}
+        profile={profile}
+        pendingTag={pendingTag}
+        pendingProfile={pendingProfile}
+        overrides={overrides}
+        allLocal={data.assignments.every((row) => row.placement === "local") && !pendingProfile}
+        onAssign={editJob}
+      />
+    </section>
+  );
+}
 
+function EndpointDetails({ data, profile, pendingTag, pendingProfile, overrides, allLocal, onAssign }: {
+  allLocal: boolean;
+  overrides: Record<string, string>;
+  onAssign: (tag: string, model: string) => Promise<void>;
+  data: ModelStatus;
+  profile: ProfileId;
+  pendingTag: string | null;
+  pendingProfile: ProfileId | null;
+}) {
+  const usage = useUsage(USAGE_DAYS);
+  const sync = useSyncState();
+  function tierFor(tag: string) {
+    const custom = overrides[tag];
+    if (custom && pendingProfile) {
+      const placement = data.available?.find((model) => model.model === custom)?.placement;
+      return tierOf(custom, data.cloud_provider, placement);
+    }
+    if (pendingProfile) return "local";
+    const row = data.assignments.find((item) => item.tag === tag);
+    return row ? tierOf(row.target, data.cloud_provider, row.placement) : undefined;
+  }
+  const groups = groupByDisplayTier(data.assignments, tierFor);
+  const running = runningTags(sync.live?.stages);
+  const endpointCount = TIER_ORDER.filter((tier) => groups[tier].length > 0).length;
+
+  return (
+    <>
       {/* `text-accent-ink`, not a hand-picked tint, and not a brand colour
           used directly as ink (a scan in `tests/test_design_tokens.py`
           forbids that outright, and forbids naming it here too -- only a
@@ -297,7 +289,7 @@ export function WorkerEndpoints() {
           Worker Endpoints
         </h2>
         <p className="text-xs text-zinc-500 dark:text-ink-secondary">
-          {PROFILES[profile].subtitle}
+          {allLocal ? "All jobs run locally" : `${PROFILES[profile].label} profile`}
         </p>
       </header>
 
@@ -316,22 +308,23 @@ export function WorkerEndpoints() {
       </div>
 
       <JobsSection
+        onAssign={onAssign}
         assignments={data.assignments}
         available={data.available}
         cloudProvider={data.cloud_provider}
         running={running}
         endpointCount={endpointCount}
         pendingTag={pendingTag}
-        pendingProfile={pendingProfile}
+        tierFor={tierFor}
       />
 
       <TokenBar
         byTag={usage.data?.by_tag}
         assignments={data.assignments}
-        tierFor={(tag) => displayTier(tag, data.assignments, data.cloud_provider, pendingProfile)}
+        tierFor={tierFor}
         days={USAGE_DAYS}
       />
-    </section>
+    </>
   );
 }
 
@@ -446,12 +439,7 @@ function Column({
   // the state word and the dot read `active` instead, and the two differ on
   // purpose -- see the strip's own comment below.
   const busy = rows.some((row) => running.has(row.tag));
-  // A tier with no live assignment can still be reachable (a model just
-  // hasn't been routed there yet) or genuinely unreachable on this machine
-  // (no provider registration exists, so `PUT /models/{tag}` 422s on the
-  // first try -- this file's module doc). `isFallbackOnly` is the same
-  // check `modelForTier` makes before it has to invent a name: neither a
-  // live assignment nor the catalogue holds a model on this tier.
+  // An idle endpoint is available if the catalogue or a live assignment identifies a model there.
   const unavailable = !active && isFallbackOnly(tier, available, assignments, cloudProvider);
   // "Active"/"Ready"/"Unavailable": the column's state is about assignment,
   // not live traffic -- the JOBS section below carries the per-job running
@@ -611,6 +599,7 @@ function Column({
  * replaced with a static reading surface) rather than rewritten, because
  * that version had already worked through the traps below. */
 function JobsRow({
+  onAssign,
   tag,
   row,
   tier,
@@ -625,6 +614,7 @@ function JobsRow({
    * has to be told. */
   applying,
 }: {
+  onAssign: (tag: string, model: string) => Promise<void>;
   tag: string;
   row: ModelAssignment | undefined;
   tier: Tier | undefined;
@@ -637,8 +627,9 @@ function JobsRow({
   // activity light in the panel, so two lights three inches apart never read
   // as two different tempos for one idea of "busy".
   const [squareLit] = useFlicker(1, isRunning);
-  const assign = useAssignModel();
-  const pending = applying || assign.isPending;
+  const busy = useProfileApplying();
+  const [failure, setFailure] = useState<string | null>(null);
+  const pending = applying;
 
   // `className="contents"` rather than a real box: the `<li>` still carries
   // list semantics (so `.closest("li")` keeps working, and `role="list"`/
@@ -674,12 +665,12 @@ function JobsRow({
         >
           {activityLabel(tag)}
         </span>
-        {assign.isError && (
+        {failure && (
           <span
             role="img"
             className="shrink-0 text-warn"
-            aria-label={refusalReason(assign.error, tag)}
-            title={refusalReason(assign.error, tag)}
+            aria-label={failure}
+            title={failure}
           >
             <Warning size={12} aria-hidden="true" />
           </span>
@@ -696,12 +687,6 @@ function JobsRow({
         // the list, so nothing is ever ticked (`ModelPanel.tsx` records the
         // same trap for its own picker).
         //
-        // **This un-presses the profile row above on purpose.** Once this
-        // picker moves a tag off its profile's table, `activeProfile`
-        // (`profiles.ts`) stops matching any profile and the segmented
-        // control shows nothing pressed -- that is the documented design in
-        // `profiles.ts`'s own `activeProfile` doc, not a bug this row needs
-        // to paper over.
         <span className="flex min-w-0 items-center gap-1">
           {/* Spinner on the MODEL, not on the profile row. A `PUT` that has
               to load a model before it answers takes seconds, and the loop
@@ -726,12 +711,15 @@ function JobsRow({
             value={row.target}
             options={choices}
             onChange={(model) => {
-              if (model !== row.target) assign.mutate({ tag, model });
+              if (model !== row.target) {
+                setFailure(null);
+                void onAssign(tag, model).catch((error) => setFailure(refusalReason(error, tag)));
+              }
             }}
             // Disabled while EITHER this row's own change or the profile
             // loop's is in flight: a second choice landing on the first
             // one's rollback would store an assignment nobody made.
-            disabled={pending}
+            disabled={busy}
             ariaLabel={`Model assigned to ${tag}`}
             className="min-w-0 flex-1 font-mono text-xs text-zinc-500 dark:text-ink-secondary"
           />
@@ -792,54 +780,14 @@ function modelOptions(
   assignments: readonly ModelAssignment[],
   cloudProvider?: string,
 ): SelectOption[] {
-  // Each candidate carries the server's `placement` alongside its name, so
-  // the tier below is resolved from the row rather than parsed back out of
-  // the string. A name on its own is not enough: `Qwen3-0.6B-GGUF` is a local
-  // model whose version number contains a dot, and `tierOf` reading that dot
-  // as a provider separator is what put four jobs on it under the Cloud
-  // heading (`tiers.ts`, rule 0).
-  const candidates: { model: string; placement?: string }[] = available?.length
-    ? available.map((row) => ({ model: row.model, placement: row.placement }))
-    : Array.from(
-        new Map(
-          assignments.map((row) => [row.target, { model: row.target, placement: row.placement }]),
-        ).values(),
-      ).sort((a, b) => a.model.localeCompare(b.model));
+  // An assignment can outlive its catalogue entry. Keep its registry name selectable.
+  const placements = new Map(assignments.map((row) => [row.target, row.placement]));
+  for (const row of available ?? []) placements.set(row.model, row.placement);
 
-  // **Union, not just `available` -- this is the one-way door.** An endpoint
-  // whose provider discovers nothing appears in `available` only while some
-  // tag is assigned to it: `api/routes/models.py:103-122` merges config's
-  // current assignments in as a floor, and discovery contributes no rows.
-  // On-prem is in exactly that state here. So a picker built from `available`
-  // alone loses the endpoint the instant its last job leaves, and nothing in
-  // the UI can offer it back -- which is precisely what happened when a
-  // profile click moved `summarize` to the cloud.
-  //
-  // The server may still refuse one of these (the 422 the on-prem literal
-  // gets today). That is correct and already visible through the row's own
-  // `refusalReason` tooltip; a picker that hides a legitimate choice because
-  // the attempt might fail is the failure mode this comment exists to stop.
-  const offered = new Set(candidates.map((row) => row.model));
-  for (const model of endpointModels()) {
-    if (!offered.has(model)) {
-      offered.add(model);
-      // No `placement`: these are literals, not server rows. Every one of
-      // them is a registry name whose prefix `tierOf` reads correctly, which
-      // is why the name-only path is safe for exactly this set and not in
-      // general.
-      candidates.push({ model });
-    }
-  }
-
-  const rows = candidates
-    .map((row) => ({
-      model: row.model,
-      tier: tierOf(row.model, cloudProvider, row.placement),
-    }))
-    // Re-sorted because the appended names arrived after every catalogue row
-    // regardless of tier, and `dividedAbove` below reads adjacency: an
-    // out-of-order row draws a divider mid-section and none where the section
-    // actually changes.
+  const rows = Array.from(placements, ([model, placement]) => ({
+    model,
+    tier: tierOf(model, cloudProvider, placement),
+  }))
     .sort((a, b) => {
       const byTier = TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier);
       return byTier !== 0 ? byTier : a.model.localeCompare(b.model);
@@ -854,6 +802,7 @@ function modelOptions(
 /** The full-width JOBS list: all eight tags, always in `JOB_ORDER`, each
  * naming the machine it runs on and carrying the picker for its model. */
 function JobsSection({
+  onAssign,
   assignments,
   available,
   cloudProvider,
@@ -861,27 +810,26 @@ function JobsSection({
   endpointCount,
   /** The tag whose `PUT` the profile loop is waiting on, or null. */
   pendingTag,
-  /** The profile being applied, or null. Carried so a job's endpoint chip
-   * moves with the columns above it: the two read the same `displayTier`, and
-   * a chip still naming the old machine beside a column that has already gone
-   * grey is the disagreement this panel exists to avoid. */
-  pendingProfile,
+  /** Shared with the column and token displays during a profile switch. */
+  tierFor,
 }: {
+  onAssign: (tag: string, model: string) => Promise<void>;
   assignments: readonly ModelAssignment[];
   available: AvailableModel[] | undefined;
   cloudProvider: string | undefined;
   running: Set<string>;
   endpointCount: number;
   pendingTag: string | null;
-  pendingProfile: ProfileId | null;
+  tierFor: (tag: string) => Tier | undefined;
 }) {
   const byTag = new Map(assignments.map((row) => [row.tag, row]));
   const choices = modelOptions(available, assignments, cloudProvider);
   function renderTag(tag: string, index: number) {
     const row = byTag.get(tag);
-    const tier = displayTier(tag, assignments, cloudProvider, pendingProfile);
+    const tier = tierFor(tag);
     return (
       <JobsRow
+        onAssign={onAssign}
         key={tag}
         tag={tag}
         row={row}

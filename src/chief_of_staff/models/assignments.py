@@ -572,7 +572,8 @@ def hydrate(settings: Settings, conn: sqlite3.Connection) -> list[Tag]:
     The one thing that *is* refused is a cloud spec with no ``provider_name``
     (issue #71): it does not name a model, only a model *within whatever the
     global default provider is*, so applying it would let an environment
-    variable re-point a stored choice. It falls back like an unreadable row,
+    variable re-point a stored choice. An explicit host from an old host-only
+    override is retained on the current default. Otherwise the row is ignored,
     and ``reset`` (``cos models reset``, ``DELETE /models/{tag}``) removes it.
     """
     repo = SettingsRepo(conn)
@@ -589,10 +590,9 @@ def hydrate(settings: Settings, conn: sqlite3.Connection) -> list[Tag]:
             continue
         if spec.provider is Provider.CLOUD and not spec.provider_name:
             default = settings.models.assignments.get(tag)
-            if spec.host and default is not None and default.model == spec.model:
-                # What `set_host` wrote before it pinned: the build default
-                # plus a host. Carrying the host onto today's default keeps
-                # the user's one actual choice without trusting the rest.
+            if spec.host and default is not None:
+                # Old set_host rows copied the then-current build default.
+                # Only the explicit host survives a change of factory model.
                 spec = default.model_copy(update={"host": spec.host})
             else:
                 # Issue #71. An empty provider is filled from

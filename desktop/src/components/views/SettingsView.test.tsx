@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import pkg from "../../../package.json";
 import { DEMO_MODE_KEY } from "../../hooks/useDemoMode";
+import type { ModelStatus } from "../../lib/types";
 import { api } from "../../lib/api";
 import { renderWithClient } from "../../test/renderWithClient";
 import { AboutSection, SettingsView } from "./SettingsView";
@@ -35,6 +36,41 @@ describe("AboutSection", () => {
 });
 
 describe("SettingsView", () => {
+  it("switches job assignments from Models with Demo off", async () => {
+    const local = "local-model";
+    const cloud = "example.chat-model";
+    localStorage.setItem("cos.routingProfiles.v1", JSON.stringify({
+      selected: "balanced", overrides: { turbo: { classify: cloud } },
+    }));
+    const statusFor = (model: string): ModelStatus => ({
+      cloud_provider: "example",
+      assignments: [{ tag: "classify", target: model, model, placement: model === local ? "local" : "cloud",
+        last_used: null, overridden: model !== local }],
+      available: [local, cloud].map((name) => ({
+        model: name, placement: name === local ? "local" : "cloud",
+        downloaded: true, recipe: name === local ? "llamacpp" : "cloud",
+      })),
+    });
+    const models = vi.spyOn(api, "models").mockResolvedValue(statusFor(local));
+    const assign = vi.spyOn(api, "assignModel").mockImplementation(async (_tag, model) => statusFor(model));
+    const reset = vi.spyOn(api, "resetModel").mockResolvedValue(statusFor(local));
+    try {
+      renderWithClient(<SettingsView />);
+      expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Demo" }).checked).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Models" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Turbo" }));
+      await waitFor(() => expect(assign).toHaveBeenCalledWith("classify", cloud));
+      const balanced = screen.getByRole<HTMLButtonElement>("button", { name: "Balanced" });
+      await waitFor(() => expect(balanced.disabled).toBe(false));
+      fireEvent.click(balanced);
+      await waitFor(() => expect(reset).toHaveBeenCalledWith("classify"));
+    } finally {
+      reset.mockRestore();
+      assign.mockRestore();
+      models.mockRestore();
+    }
+  });
+
   it("shows the Choose folder action with its readable label in Files", async () => {
     const scopes = vi.spyOn(api, "scopes").mockResolvedValue([]);
     try {

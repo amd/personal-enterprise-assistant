@@ -1366,7 +1366,7 @@
         "type": "object"
       },
       "GatewayHealth": {
-        "description": "Whether every onboarded provider's key is in a state cloud calls can use.\n\nNot the same question as ``Registration.usable`` in ``models/provider.py``\n-- that asks Lemonade \"did a call just discover models\", which is a\nnetwork round trip this route deliberately avoids (see\n``routes/auth.py: _gateway_health``). This asks the cheaper question a\npolled route can afford: for each provider, is there a key anywhere that\ncould work, and is there a Lemonade to hand it to.\n\n``state`` summarises ``providers`` for the auto-open gate, which only\nneeds one trigger rather than a per-provider read: ``needs_key`` when\n*any* provider's ``source`` is ``\"none\"``, ``unreachable`` when every\nprovider has a key (``env`` or ``stored``) but nothing answered Lemonade's\nown health probe, otherwise ``ok``.\n\n**Both views of the same rows, deliberately.** ``providers`` is the flat\nper-provider list the Settings account list renders among GitHub, Jira and\nMail; ``keys`` groups those same rows under the credential each one uses,\nwhich is what the onboarding screen needs to draw one paste box per key.\nDerived together in one pass so they cannot disagree.",
+        "description": "Whether every onboarded provider's key is in a state cloud calls can use.\n\nNot the same question as ``Registration.usable`` in ``models/provider.py``\n-- that asks Lemonade \"did a call just discover models\", which is a\nnetwork round trip this route deliberately avoids (see\n``routes/auth.py: _gateway_health``). This asks the cheaper question a\npolled route can afford: for each provider, is there a key anywhere that\ncould work, and is there a Lemonade to hand it to.\n\n``needs_key`` means a provider serving an assigned cloud job lacks a key.\nWith all required credentials present (including fully local routing),\n``state`` is ``ok`` when Lemonade is reachable and ``unreachable`` otherwise.\n\n**Both views of the same rows, deliberately.** ``providers`` is the flat\nper-provider list the Settings account list renders among GitHub, Jira and\nMail; ``keys`` groups those same rows under the credential each one uses,\nwhich is what the onboarding screen needs to draw one paste box per key.\nDerived together in one pass so they cannot disagree.",
         "properties": {
           "keys": {
             "default": [],
@@ -1382,6 +1382,17 @@
             },
             "title": "Providers",
             "type": "array"
+          },
+          "recovery_connection_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recovery Connection Id"
           },
           "state": {
             "enum": [
@@ -4076,7 +4087,7 @@
   },
   "info": {
     "title": "Chief of Staff",
-    "version": "0.3.5"
+    "version": "0.3.6"
   },
   "openapi": "3.1.0",
   "paths": {

@@ -208,28 +208,28 @@ describe("useAutoConnectPrompt", () => {
 
   // -- The gateway trigger: a second, independent episode -------------------
 
-  it("opens at step 0 when the gateway needs a key, with no Graph trigger at all", () => {
+  it("opens for the gateway when the gateway needs a key, with no Graph trigger at all", () => {
     const { result } = renderHook(() =>
       useAutoConnectPrompt(health("ok"), gatewayHealth("needs_key")),
     );
     expect(result.current.open).toBe(true);
-    expect(result.current.step).toBe(0);
+    expect(result.current.trigger).toBe("gateway");
   });
 
-  it("gateway needs_key outranks an expired Graph session, and opens at step 0", () => {
+  it("gateway needs_key outranks an expired Graph session, and opens for the gateway", () => {
     const { result } = renderHook(() =>
       useAutoConnectPrompt(health("expired"), gatewayHealth("needs_key")),
     );
     expect(result.current.open).toBe(true);
-    expect(result.current.step).toBe(0);
+    expect(result.current.trigger).toBe("gateway");
   });
 
-  it("an expired Graph session alone opens at step 1 (Microsoft), not step 0", () => {
+  it("an expired Graph session alone opens for Microsoft", () => {
     const { result } = renderHook(() =>
       useAutoConnectPrompt(health("expired"), gatewayHealth("ok")),
     );
     expect(result.current.open).toBe(true);
-    expect(result.current.step).toBe(1);
+    expect(result.current.trigger).toBe("graph");
   });
 
   it("unreachable never opens the gateway trigger, same whitelist rule as Graph", () => {
@@ -259,7 +259,7 @@ describe("useAutoConnectPrompt", () => {
     // shared dismissal key would have left this closed.
     first.rerender({ h: health("expired"), g: gatewayHealth("needs_key") });
     expect(first.result.current.open).toBe(true);
-    expect(first.result.current.step).toBe(1);
+    expect(first.result.current.trigger).toBe("graph");
   });
 
   it("an ok gateway reading re-arms the gateway trigger for its next episode", () => {
@@ -298,29 +298,29 @@ describe("useAutoConnectPrompt", () => {
 
   // -- The open-latch (#167): health opens the wizard, only the user closes it --
 
-  it("stays open at step 1 after needs_sign_in resolves to ok mid-flow", () => {
+  it("stays open for Microsoft after needs_sign_in resolves to ok mid-flow", () => {
     const { result, rerender } = renderHook(
       ({ h }: { h: HealthLike }) => useAutoConnectPrompt(h, gatewayHealth("ok")),
       { initialProps: { h: health("needs_sign_in") } },
     );
     expect(result.current.open).toBe(true);
-    expect(result.current.step).toBe(1);
+    expect(result.current.trigger).toBe("graph");
 
     rerender({ h: health("ok") });
     expect(result.current.open).toBe(true);
-    expect(result.current.step).toBe(1);
+    expect(result.current.trigger).toBe("graph");
   });
 
-  it("stays open at step 0 after the gateway key is saved and reads ok", () => {
+  it("stays open for the gateway after the gateway key is saved and reads ok", () => {
     const { result, rerender } = renderHook(
       ({ g }: { g: GatewayHealthLike }) => useAutoConnectPrompt(health("ok"), g),
       { initialProps: { g: gatewayHealth("needs_key") } },
     );
-    expect(result.current.step).toBe(0);
+    expect(result.current.trigger).toBe("gateway");
 
     rerender({ g: gatewayHealth("ok") });
     expect(result.current.open).toBe(true);
-    expect(result.current.step).toBe(0);
+    expect(result.current.trigger).toBe("gateway");
   });
 
   it("closes only through dismiss(), whatever the readings do meanwhile", () => {
@@ -342,16 +342,16 @@ describe("useAutoConnectPrompt", () => {
     expect(result.current.open).toBe(false);
   });
 
-  it("does not move the step when a different trigger appears while open", () => {
+  it("does not change the target when a different trigger appears while open", () => {
     const { result, rerender } = renderHook(
       ({ g }: { g: GatewayHealthLike }) => useAutoConnectPrompt(health("needs_sign_in"), g),
       { initialProps: { g: gatewayHealth("ok") } },
     );
-    expect(result.current.step).toBe(1);
+    expect(result.current.trigger).toBe("graph");
 
     rerender({ g: gatewayHealth("needs_key") });
     expect(result.current.open).toBe(true);
-    expect(result.current.step).toBe(1);
+    expect(result.current.trigger).toBe("graph");
   });
 
   it("closing after the Graph trigger resolved records no dismissal", () => {
@@ -389,12 +389,12 @@ describe("useAutoConnectPrompt", () => {
   it("after the gateway resolves, closing does not reopen behind the user for Graph", () => {
     // First run: no key and no Microsoft session. The user pastes the key,
     // walks past the Microsoft step and closes -- the wizard must not come
-    // straight back at step 1.
+    // straight back for Microsoft.
     const { result, rerender } = renderHook(
       ({ g }: { g: GatewayHealthLike }) => useAutoConnectPrompt(health("needs_sign_in"), g),
       { initialProps: { g: gatewayHealth("needs_key") } },
     );
-    expect(result.current.step).toBe(0);
+    expect(result.current.trigger).toBe("gateway");
     rerender({ g: gatewayHealth("ok") });
     act(() => result.current.dismiss());
     expect(result.current.open).toBe(false);

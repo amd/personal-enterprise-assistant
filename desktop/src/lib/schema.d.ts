@@ -2033,11 +2033,9 @@ export interface components {
          *     polled route can afford: for each provider, is there a key anywhere that
          *     could work, and is there a Lemonade to hand it to.
          *
-         *     ``state`` summarises ``providers`` for the auto-open gate, which only
-         *     needs one trigger rather than a per-provider read: ``needs_key`` when
-         *     *any* provider's ``source`` is ``"none"``, ``unreachable`` when every
-         *     provider has a key (``env`` or ``stored``) but nothing answered Lemonade's
-         *     own health probe, otherwise ``ok``.
+         *     ``needs_key`` means a provider serving an assigned cloud job lacks a key.
+         *     With all required credentials present (including fully local routing),
+         *     ``state`` is ``ok`` when Lemonade is reachable and ``unreachable`` otherwise.
          *
          *     **Both views of the same rows, deliberately.** ``providers`` is the flat
          *     per-provider list the Settings account list renders among GitHub, Jira and
@@ -2053,6 +2051,8 @@ export interface components {
             keys: components["schemas"]["GatewayKey"][];
             /** Providers */
             providers: components["schemas"]["GatewayProvider"][];
+            /** Recovery Connection Id */
+            recovery_connection_id?: string | null;
             /**
              * State
              * @enum {string}

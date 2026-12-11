@@ -23,6 +23,8 @@ import pkg from "../../../package.json";
 import { APP_NAME } from "../../lib/app";
 import { boundAccelerator } from "../../lib/dictation";
 import { ConnectWizard } from "../onboarding/ConnectWizard";
+import { RoutingProfiles } from "../hero/WorkerEndpoints";
+import { useProfileApplying } from "../../hooks/useProfileApply";
 import { ProjectsSection } from "../settings/ProjectsSection";
 import { UpdateControls } from "../updates/Updates";
 import { EmptyState } from "../ui/EmptyState";
@@ -41,6 +43,7 @@ export const SETTINGS_SUBTITLE = "What each source watches, and how much weight 
 /** Body only -- the title and subtitle are the modal's, so they are not
  * repeated here. */
 export function SettingsView() {
+  const profileApplying = useProfileApplying();
   const sections: { id: string; label: string; render: () => React.ReactNode }[] = [
     // Alphabetical by label.
     { id: "about", label: "About", render: () => <AboutSection /> },
@@ -50,6 +53,12 @@ export function SettingsView() {
     { id: "github", label: "GitHub", render: () => <GitHubSection /> },
     { id: "hackernews", label: "Hacker News", render: () => <HackerNewsSection /> },
     { id: "jira", label: "Jira", render: () => <JiraSection /> },
+    { id: "models", label: "Models", render: () => (
+      <div>
+        <SectionHeading title="Routing profile" detail="Model choices are saved for each profile on this device." />
+        <RoutingProfiles />
+      </div>
+    ) },
     { id: "onboarding", label: "Onboarding", render: () => <ConnectWizard inline /> },
     { id: "projects", label: "Projects", render: () => <ProjectsSection /> },
     { id: "voice", label: "Voice", render: () => <VoiceSection /> },
@@ -59,7 +68,7 @@ export function SettingsView() {
   const current = sections.find((s) => s.id === selected) ?? sections[0];
 
   return (
-    <SectionBrowser label="Settings sections" sections={sections} current={current} onSelect={setSelected}>
+    <SectionBrowser label="Settings sections" sections={sections} current={current} onSelect={setSelected} navigationDisabled={profileApplying}>
       {current.render()}
     </SectionBrowser>
   );

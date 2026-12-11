@@ -31,6 +31,13 @@ export function setProfileApplying(next: boolean): void {
   listeners.forEach((listener) => listener());
 }
 
+/** Synchronous guard shared by Settings, the demo, and individual job edits. */
+export function beginProfileChange(): boolean {
+  if (applying) return false;
+  setProfileApplying(true);
+  return true;
+}
+
 function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);

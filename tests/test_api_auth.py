@@ -2725,6 +2725,7 @@ class TestStoreGatewayKeyUnit:
         so this error never reaches the caller at all. Only a provider with
         no known base URL can produce it."""
         from chief_of_staff.auth.connect import Verdict, store_gateway_key
+        from chief_of_staff.config import ModelSpec, Provider, Tag
         from chief_of_staff.models.provider import Registration
 
         self._patch_supervisor(monkeypatch, "http://127.0.0.1:8000")
@@ -2739,7 +2740,11 @@ class TestStoreGatewayKeyUnit:
             ),
         )
         store = FakeSecretStore()
-        result = store_gateway_key("a-real-key", store, settings=self._settings(tmp_path))
+        settings = self._settings(tmp_path)
+        settings.models.assignments[Tag.SUMMARIZE] = ModelSpec(
+            provider=Provider.CLOUD, provider_name=_SECOND_PROVIDER, model="summary"
+        )
+        result = store_gateway_key("a-real-key", store, settings=settings)
 
         assert result.verdict == Verdict.UNVERIFIED
         assert "not registered with Lemonade" in result.detail
@@ -3098,7 +3103,74 @@ class TestGatewayRoutes:
         assert ("ChiefOfStaff", f"cloud.{_DEFAULT_PROVIDER}.key") not in fake_credential_backend
         assert ("ChiefOfStaff", _KEY_ENTRY) not in fake_credential_backend
 
-    def test_health_needs_key_with_an_empty_store(self, client, monkeypatch):
+    def test_gateway_prompt_tracks_cloud_assignments_without_waiting_for_cache_expiry(
+        self, client, settings, monkeypatch
+    ):
+        from chief_of_staff.config import ModelSpec, Provider, Tag
+
+        monkeypatch.delenv(env_var_name(settings.models.cloud_provider_name), raising=False)
+        monkeypatch.delenv(_SECOND_ENV, raising=False)
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.auth.build_supervisor",
+            lambda settings: _FakeSupervisor("http://127.0.0.1:8000"),
+        )
+        body = client.get("/auth/gateway/health", headers=AUTH).json()
+        assert body["state"] == "ok"
+        assert all(row["source"] == "none" for row in body["providers"])
+
+        settings.models.assignments[Tag.CHAT] = ModelSpec(provider=Provider.CLOUD, model="chat")
+        body = client.get("/auth/gateway/health", headers=AUTH).json()
+        assert body["state"] == "needs_key"
+
+    def test_recovery_follows_the_assigned_gateway_binding(
+        self, client, settings, db, tmp_path, monkeypatch
+    ):
+        from chief_of_staff.config import ModelSpec, Provider, Tag
+        from chief_of_staff.deployment import load_deployment
+        from chief_of_staff.models.configured_gateways import provider_name
+        from chief_of_staff.storage.connection_accounts import AccountRepo
+
+        profile = tmp_path / "gateways.json"
+        monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(profile))
+        gateways = [
+            {"id": name, "label": name, "authMethod": "bearer-key", "type": "gateway",
+             "endpoint": f"https://{name}.example.test/v1"}
+            for name in ("first", "second")
+        ]
+        profile.write_text(json.dumps({"schemaVersion": 1, "connections": gateways}))
+        repo = AccountRepo(db)
+        first, second = [repo.create(spec) for spec in load_deployment().connections]
+        repo.activate(first, first, "verified")
+        repo.activate(second, second, "verified")
+        second.store().set("gateway.key", "synthetic-key")
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.auth.build_supervisor",
+            lambda settings: _FakeSupervisor("http://127.0.0.1:8000"),
+        )
+
+        def health():
+            return client.get("/auth/gateway/health", headers=AUTH).json()
+
+        assert health()["recovery_connection_id"] is None
+        settings.models.assignments[Tag.CHAT] = ModelSpec(
+            provider=Provider.CLOUD, provider_name=provider_name(second), model="test-model"
+        )
+        assert health()["state"] == "ok"
+        assert health()["recovery_connection_id"] is None
+        second.store().delete("gateway.key")
+        assert health()["state"] == "needs_key"
+        assert health()["recovery_connection_id"] == second.connection_id
+        second.store().set("gateway.key", "synthetic-key")
+        repo.mark_expired(second)
+        assert health()["recovery_connection_id"] == second.connection_id
+        gateways[1]["endpoint"] = "https://replacement.example.test/v1"
+        profile.write_text(json.dumps({"schemaVersion": 1, "connections": gateways}))
+        assert health()["recovery_connection_id"] is None
+
+    def test_health_needs_key_with_an_empty_store(self, client, settings, monkeypatch):
+        from chief_of_staff.config import ModelSpec, Provider, Tag
+
+        settings.models.assignments[Tag.CHAT] = ModelSpec(provider=Provider.CLOUD, model="chat")
         # This machine may itself carry house keys in its real environment
         # (hard constraint: an env var wins silently, by design) -- delete
         # both so this test exercises "nothing anywhere" rather than whatever
@@ -3166,7 +3238,7 @@ class TestGatewayRoutes:
         assert response.json()["state"] == "unreachable"
 
     def test_needs_key_outranks_unreachable_when_one_provider_has_nothing(
-        self, client, fake_credential_backend, monkeypatch
+        self, client, settings, fake_credential_backend, monkeypatch
     ):
         """Even with a key missing *and* no reachable Lemonade, the answer is
         `needs_key` -- there is no point reporting "unreachable" about a key
@@ -3175,6 +3247,9 @@ class TestGatewayRoutes:
         Constructed with nothing stored rather than with one provider short:
         with a shared key the providers cannot disagree about the vault, only
         about environment variables, and an env var is not `none`."""
+        from chief_of_staff.config import ModelSpec, Provider, Tag
+
+        settings.models.assignments[Tag.CHAT] = ModelSpec(provider=Provider.CLOUD, model="chat")
         monkeypatch.delenv("LEMONADE_AMDOAI_API_KEY", raising=False)
         monkeypatch.delenv(_SECOND_ENV, raising=False)
         monkeypatch.setattr(

@@ -677,11 +677,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Step "Chat context"
-# A no-op unless chat is assigned to a local model -- the shipped default,
-# gpt-6-sol, has nothing for this to do. If chat is ever moved local,
-# llama.cpp's 4096-token default context fails a real multi-round
-# conversation with a loud 400 ("exceeds the available context size") well
-# before it would feel long. `cos doctor`'s `chat context` row is the check.
+# Size the default local chat model for multi-round conversations. The first-use
+# preparation path also pulls a missing Qwen3-8B and checks its loaded context.
 & $cos lemonade context-setup
 if ($LASTEXITCODE -ne 0) {
     Write-Warn "Could not raise the chat context. Start Lemonade, then run:"
@@ -689,28 +686,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Step "Cloud gateway"
-# Hands Lemonade the stored APIM key so the cloud-routed tags -- chat, rank,
-# code review -- have a model to reach. **Needed more than once, by design:**
-# the provider registration persists in Lemonade's config but the key lives
-# in `lemond` process memory and is cleared on restart, so a Lemonade we
-# attached to rather than spawned has to be told again.
-#
-# This step exists because skipping it fails in the least legible way there
-# is. Without the key, Lemonade reports the provider as registered and serves
-# **zero** models from it, and every chat turn dies on
-# `404 model_not_found: Model 'amdoai.gpt-6-sol' was not found` -- which
-# surfaces to the user as "The Chief of Staff service hit an unexpected
-# error" and says nothing about a key.
-#
-# Non-fatal, and expected to warn on a first pass: `cos auth gateway` has not
-# been run yet on a fresh machine, so there is no key to assert. Re-running
-# this installer after that -- the documented way to work down `cos doctor`'s
-# list -- is what completes it.
+# Restore optional gateway registrations for installations using cloud models.
+# The local job defaults work without a gateway key.
 & $cos lemonade provider
 if ($LASTEXITCODE -ne 0) {
-    Write-Warn "No cloud models yet. Once you have the APIM key:"
-    Write-Warn "  cos auth gateway        (or: python import_gateway_key.py)"
-    Write-Warn "  cos lemonade provider"
+    Write-Note "To use a configured model gateway, connect it in Settings > Onboarding."
 }
 
 

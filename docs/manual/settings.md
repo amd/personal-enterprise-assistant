@@ -8,11 +8,18 @@ Open **Settings** at the bottom left. Select a section to change what the app wa
 - **GitHub** identifies your activity by username. Add the repositories you want to watch.
 - **Hacker News** watches the topics you enter. You can set a weight for each topic.
 - **Jira** accepts project keys to narrow collection. With an empty list, recent issues you are assigned to, reported, or watch can appear from any project you can access.
+- **Models** shows which model handles each job in the selected routing profile. Choose **Private**, **Balanced**, or **Turbo** to switch. Settings stays open while the jobs update.
 - **Onboarding** reopens the connection screens so you can check sign-in or update credentials.
 - **Projects** controls filing instructions and matching order.
 - **Voice** lets you turn dictation on or off, change its shortcut, and select a speech model and backend.
 - **About** shows the installed version and update controls.
 
+
+## Customize a routing profile
+
+Open **Settings → Models** and select a profile. All three profiles start with the local `Qwen3-8B-GGUF` model for every job. To customize a profile, choose a model beside the job you want to change. For example, changing **Ranking sources** in **Balanced** saves that choice on this device for the next time you select Balanced. The other profiles keep their own choices.
+
+Use the reset control beside a customized job to restore that profile’s default for that job. Dictation cleanup requires a supported local model in every profile.
 
 ## Connect mail accounts
 

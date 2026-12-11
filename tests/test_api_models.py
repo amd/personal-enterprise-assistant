@@ -94,13 +94,22 @@ class TestShape:
         """The panel claims to show the whole assignment table, so it must."""
         body = client.get("/models", headers=AUTH).json()
         assert set(by_tag(body)) == {tag.value for tag in Tag}
+        assert {(row["placement"], row["target"]) for row in body["assignments"]} == {
+            ("local", "Qwen3-8B-GGUF")
+        }
 
-    def test_placement_distinguishes_local_from_cloud(self, client):
+    def test_placement_distinguishes_local_from_cloud(self, client, settings):
+        settings.models.assignments[Tag.RANK] = ModelSpec(
+            provider=Provider.CLOUD, model="gpt-6-sol"
+        )
         rows = by_tag(client.get("/models", headers=AUTH).json())
         assert rows["extract"]["placement"] == "local"
         assert rows["rank"]["placement"] == "cloud"
 
-    def test_the_target_is_namespaced_for_a_cloud_model(self, client):
+    def test_the_target_is_namespaced_for_a_cloud_model(self, client, settings):
+        settings.models.assignments[Tag.RANK] = ModelSpec(
+            provider=Provider.CLOUD, model="gpt-6-sol"
+        )
         rows = by_tag(client.get("/models", headers=AUTH).json())
         assert rows["rank"]["target"] == "amdoai.gpt-6-sol"
         assert rows["extract"]["target"] == "Qwen3-8B-GGUF"
@@ -233,5 +242,5 @@ class TestLastUsed:
         -- e.g. a tag reassigned after its last real call ran."""
         ModelRoutesRepo(db).record("rank", "something-else", matched_rule="direct")
         row = by_tag(client.get("/models", headers=AUTH).json())["rank"]
-        assert row["target"] == "amdoai.gpt-6-sol"
+        assert row["target"] == "Qwen3-8B-GGUF"
         assert row["last_used"]["route_to"] == "something-else"

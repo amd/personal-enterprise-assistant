@@ -65,15 +65,14 @@ export interface GatewayHealthLike {
  * than crash the app.
  *
  * **Health decides whether the wizard opens, never whether it stays open.**
- * Once a trigger opens it, the hook *latches*: `open` stays true and `step`
+ * Once a trigger opens it, the hook *latches*: `open` stays true and the trigger
  * stays fixed until `dismiss()` -- the wizard's Close, Finish or Esc. An
  * earlier revision recomputed `open` from every reading, and that is right
  * for a one-screen re-auth prompt but wrong for onboarding: signing in
  * invalidates the health key, the next reading is `ok`, and the wizard was
  * unmounted mid-flow before the user could press Next to reach GitHub, Jira
- * and the rest (#167). Pasting a gateway key did the same at step 0. `step`
- * is captured with the latch for the same reason -- a reading that changes
- * while the wizard is open must not move the user to another screen.
+ * and the rest (#167). Pasting a gateway key had the same effect. A reading
+ * that changes while the wizard is open must not change its starting connection.
  *
  * **Closing dismisses only a trigger that is still live.** One `onClose`
  * serves both the user who gives up and the user who finished, and the
@@ -87,13 +86,8 @@ export interface GatewayHealthLike {
  * behind them at that step would be the nag this gate is built to avoid.
  *
  * **The gateway key is a second, independent trigger, and it outranks this
- * one.** `GET /auth/gateway/health`'s `needs_key` opens the wizard at step 0
- * (the gateway screen, which `ConnectWizard.STEPS` now leads with) rather
- * than step 1 (Microsoft) -- without this key, rank/narrate/chat have no
- * model to call, so it is the one credential whose absence makes the rest of
- * onboarding pointless. When both trigger at once, gateway wins: `open` is
- * true and `step` is 0, and `dismiss()` dismisses *only* the one that is
- * actually showing.
+ * one.** When both credentials need attention, the gateway opens first and
+ * `dismiss()` dismisses only that active trigger.
  *
  * **Its dismissal is a second, separate key, not a wider value under this
  * one.** A single stored string would work only if dismissing one trigger
@@ -109,6 +103,7 @@ export interface GatewayHealthLike {
  */
 const STORAGE_KEY = "cos.autoConnectPrompt.dismissed";
 const GATEWAY_STORAGE_KEY = "cos.autoConnectPrompt.dismissedGateway";
+const FIRST_RUN_STORAGE_KEY = "cos.autoConnectPrompt.dismissedFirstRun";
 
 /** The states that open the wizard. A whitelist, not `!== "ok"`. */
 type Trigger = "expired" | "needs_sign_in";
@@ -170,17 +165,24 @@ function writeGatewayDismissed(value: GatewayTrigger | null): void {
  * gateway trigger) keeps its exact behaviour with no second argument. */
 const NO_GATEWAY_HEALTH: GatewayHealthLike = { isLoading: false, isError: false };
 
+type PromptTrigger = "first-run" | "gateway" | "graph";
+
 export function useAutoConnectPrompt(
   health: HealthLike,
   gatewayHealth: GatewayHealthLike = NO_GATEWAY_HEALTH,
+  firstRun: boolean | null = false,
 ): {
   open: boolean;
-  /** Which `ConnectWizard` screen to open on -- 0 (gateway) when the gateway
-   * trigger is the one showing, 1 (Microsoft) otherwise. Meaningless when
-   * `open` is false, same as every other field here while closed. */
-  step: number;
+  trigger: PromptTrigger | null;
   dismiss: () => void;
 } {
+  const [firstRunDismissed, setFirstRunDismissed] = useState(() => {
+    try {
+      return window.localStorage.getItem(FIRST_RUN_STORAGE_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
   const [dismissed, setDismissed] = useState<Trigger | null>(readDismissed);
   const [seen, setSeen] = useState<AuthState | undefined>(undefined);
 
@@ -229,17 +231,15 @@ export function useAutoConnectPrompt(
   const gatewayOpen = gatewayIsTrigger(gatewayState) && gatewayDismissed !== gatewayState;
   const graphOpen = isTrigger(state) && dismissed !== state;
 
-  // The open-latch -- see the module docstring. Set during render, like the
-  // blocks above, so the frame that first reads a trigger is the frame that
-  // shows the wizard. Gateway outranks Graph: without this key,
-  // rank/narrate/chat have no model to call, so it is the credential whose
-  // absence makes the rest of onboarding pointless. `step` is 0 for the
-  // gateway screen and 1 for Microsoft (`ConnectWizard.STEPS`).
-  const [latched, setLatched] = useState<Latch | null>(null);
+  // Wait for first-sync status before choosing between the full sequence and
+  // a targeted recovery prompt.
+  const [latched, setLatched] = useState<PromptTrigger | null>(null);
   let current = latched;
-  if (current === null && (gatewayOpen || graphOpen)) {
-    current = gatewayOpen ? { trigger: "gateway", step: 0 } : { trigger: "graph", step: 1 };
-    setLatched(current);
+  if (current === null && firstRun !== null) {
+    if (firstRun && !firstRunDismissed) current = "first-run";
+    else if (gatewayOpen) current = "gateway";
+    else if (graphOpen) current = "graph";
+    if (current !== null) setLatched(current);
   }
 
   const dismiss = useCallback(() => {
@@ -255,21 +255,21 @@ export function useAutoConnectPrompt(
     };
     // Still live: an explicit "no thanks" to the trigger that is showing, and
     // only to that one.
-    if (current.trigger === "gateway" && gatewayOpen) return dismissGateway();
-    if (current.trigger === "graph" && graphOpen) return dismissGraph();
-    // Resolved: record nothing for it, but do not reopen behind the user for
-    // a trigger whose step they have just walked past.
+    if (current === "gateway" && gatewayOpen) return dismissGateway();
+    if (current === "graph" && graphOpen) return dismissGraph();
+    if (current === "first-run") {
+      setFirstRunDismissed(true);
+      try {
+        window.localStorage.setItem(FIRST_RUN_STORAGE_KEY, "true");
+      } catch {
+        // The in-memory dismissal still applies.
+      }
+    }
+    // Closing the full sequence or a resolved prompt also dismisses the
+    // remaining live prompts for connections in the wizard.
     if (gatewayOpen) dismissGateway();
     if (graphOpen) dismissGraph();
   }, [current, gatewayOpen, graphOpen, gatewayState, state]);
 
-  // Meaningless while closed, so it defaults to 0 (the gateway screen,
-  // `ConnectWizard.STEPS[0]`) rather than to Graph's index.
-  return { open: current !== null, step: current?.step ?? 0, dismiss };
-}
-
-/** Which trigger opened the wizard, and the screen it opened on. */
-interface Latch {
-  trigger: "gateway" | "graph";
-  step: number;
+  return { open: current !== null, trigger: current, dismiss };
 }

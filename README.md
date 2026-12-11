@@ -31,8 +31,8 @@ The full steps, including updates and uninstalling, are in
   [wait for your approval](docs/user_guide.md#find-your-way-around) before they reach Outlook.
 - **Dictation.** [Speak a chat message](docs/user_guide.md#dictate-a-message), check it, then send.
 - **Public web search.** With a supported gateway, [ask a public research question in chat](docs/web_search.md) and follow the sources in the reply.
-- **Demo mode.** [See which model handles each job](docs/demo_mode.md), and switch
-  between Private, Balanced and Turbo.
+- **Models.** In **Settings → Models**, choose Private, Balanced or Turbo and
+  customize the model for each job. The same profiles are available in [Demo mode](docs/demo_mode.md).
 
 ## Documentation
 

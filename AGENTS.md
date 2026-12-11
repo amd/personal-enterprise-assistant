@@ -260,8 +260,8 @@ error. The authoritative comment lives next to the code; this is the index.
     lemonade context-setup` raises it (`config.chat_context_size`, default
     32768) and persists via `--save-options`; `readiness._chat_context` checks
     it by reading `GET /api/v1/models`' live `context_length` back, not by
-    assuming the setting stuck. A no-op whenever `chat` is on a cloud model,
-    which is the shipped default.
+    assuming the setting stuck. The shipped chat model is local. Context setup
+    is a no-op when the user assigns chat to a cloud model.
 
 30. **A cloud-recipe model cannot serve embeddings at all**, however it is labelled.
     `amdonprem.EmbeddingGemma-300m` and `amdonprem.Qwen3-Embedding-4B` both appear in
@@ -353,7 +353,7 @@ error. The authoritative comment lives next to the code; this is the index.
 36. **A Lemonade cloud key lives in process memory and is lost on every restart.**
     `POST /v1/cloud/auth` never writes it to disk. Supplied that way, the running
     server discovers its cloud models and the next restart discovers none -- so
-    `Tag.CHAT` (`amdoai.gpt-6-sol`) answers `404 model_not_found` while the server is
+    a chat tag assigned to a cloud model answers `404 model_not_found` while the server is
     healthy, every local model works and nothing else changes. Set
     `LEMONADE_<PROVIDER>_API_KEY` in `lemond`'s environment instead; it persists
     across restarts and takes precedence over any runtime key.
