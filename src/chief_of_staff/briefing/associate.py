@@ -49,9 +49,8 @@ EVIDENCE_ITEMS = 3
 EVIDENCE_CHARS = 300
 DETAIL_TITLE_CHARS = 80
 
-# Always sent. `amdonprem` deployments answer `500 type must be string, but is
-# null` without a system message (see `Tag.SUMMARIZE` in config.py), and the
-# Private profile routes this tag on-prem.
+# Always send a system message. Users can assign this job to an on-prem
+# deployment that requires one.
 SYSTEM = (
     "You file a busy engineer's tasks into the projects they have defined. "
     "Each project has a key, a title and instructions saying which tasks belong "

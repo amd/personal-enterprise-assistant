@@ -77,8 +77,8 @@ of them and come back later from **Settings → Onboarding**.
 | **Jira** | For Jira Cloud, your site URL, account email and classic API token. For an organization-managed connection, follow the displayed instructions | — |
 | **Hacker News** | Nothing. Choose topics to follow | — |
 
-Connect a gateway if you select cloud models for ranking or chat.
-The default classification and task extraction models run locally.
+All eight jobs start with the local `Qwen3-8B-GGUF` model. Connect a gateway if
+you want to assign one of its models to a job.
 
 ## 3. Choose what to watch, then sync
 
@@ -162,8 +162,8 @@ It also installs and runs on other PCs, with two limits:
   **Speech backend** to `vulkan` or `cpu`.
 - **Local models run more slowly** without the Ryzen AI NPU.
 
-On a much older or slower machine, use cloud models for every job in
-[Demo mode](https://github.com/amd/chief-of-staff/blob/main/docs/demo_mode.md) by choosing the **Turbo** profile.
+On a slower machine, open **Settings → Models**, choose a profile, and assign
+cloud models to the jobs you want to run remotely. Dictation cleanup runs locally.
 
 ## Where your data goes
 

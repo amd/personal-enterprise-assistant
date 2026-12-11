@@ -2,6 +2,9 @@
 
 A deployment profile describes the connections that appear in onboarding. Administrators can distribute the same Windows app to different organizations and supply different metadata. Users enter their own credentials after installation.
 
+The first-run wizard and **Settings → Onboarding** follow the same connection order. The
+first-run wizard opens before the first sync, and users can return to Settings after dismissing it.
+
 ## Locate or validate a profile
 
 CoS checks an absolute path in `COS_DEPLOYMENT_JSON`, then `%LOCALAPPDATA%\ChiefOfStaff\deployment.json`, then `%ProgramData%\ChiefOfStaff\deployment.json`. The first available file wins. Without a file, a generic installation offers Microsoft work accounts, personal Gmail, GitHub, Jira Cloud and Hacker News. A Windows installation marked by a wrapper requires its distribution's profile. A malformed file, missing explicit override or missing marked profile produces a configuration error.

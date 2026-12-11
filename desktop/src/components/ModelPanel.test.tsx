@@ -1,11 +1,14 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
+import { ON_PREM_PROVIDER } from "./hero/tiers";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, fireEvent, waitFor } from "@testing-library/react";
+import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithClient } from "../test/renderWithClient";
 import { activityLabel, ModelPanel } from "./ModelPanel";
 import { ApiError, api } from "../lib/api";
+
+const onPremModel = `${ON_PREM_PROVIDER}.summarizer`;
 
 /**
  * A refused assignment has to reach the user's eyes.
@@ -21,19 +24,24 @@ vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
   return {
     ...actual,
-    api: { ...actual.api, models: vi.fn(), assignModel: vi.fn(), resetModel: vi.fn() },
+    api: { ...actual.api, models: vi.fn(), usage: vi.fn() },
   };
 });
 
 const models = vi.mocked(api.models);
-const assignModel = vi.mocked(api.assignModel);
-const resetModel = vi.mocked(api.resetModel);
+const assignModel = vi.fn<(tag: string, model: string) => Promise<void>>();
+const resetModel = vi.fn<(tag: string) => Promise<void>>();
+const isOverridden = vi.fn<(tag: string) => boolean>();
+
+function panel() {
+  return <ModelPanel onAssign={assignModel} onReset={resetModel} isOverridden={isOverridden} />;
+}
 
 // The gateway's own sentence, as `PUT /models/chat` passes it through: the
 // route raises `HTTPException(422, str(exc))`, so `ApiError.message` is the
 // refusal verbatim rather than a paraphrase of it.
 const REFUSAL =
-  "'amdoai.gpt-6-astra' cannot serve a tag that sends tools. The deployment " +
+  "'example.tools-unsupported' cannot serve a tag that sends tools. The deployment " +
   "refused every request shape this application can produce, and said: " +
   "HTTP 400: Function tools with reasoning_effort are not supported for this " +
   "model in /v1/chat/completions.";
@@ -42,22 +50,24 @@ const STATUS = {
   assignments: [
     {
       tag: "chat",
-      target: "amdoai.gpt-6-sol",
-      model: "gpt-6-sol",
+      target: "example.chat-model",
+      model: "chat-model",
       placement: "cloud",
       last_used: null,
       overridden: false,
     },
   ],
   available: [
-    { model: "amdoai.gpt-6-sol", placement: "cloud" },
-    { model: "amdoai.gpt-6-astra", placement: "cloud" },
-    { model: "amdoai.gpt-5.4", placement: "cloud" },
+    { model: "example.chat-model", placement: "cloud" },
+    { model: "example.tools-unsupported", placement: "cloud" },
+    { model: "example.second-model", placement: "cloud" },
   ],
 };
 
 beforeEach(() => {
-  vi.clearAllMocks();
+  vi.resetAllMocks();
+  isOverridden.mockReturnValue(false);
+  vi.mocked(api.usage).mockResolvedValue({ by_tag: [] } as never);
   models.mockResolvedValue(STATUS as never);
 });
 
@@ -65,8 +75,6 @@ beforeEach(() => {
  * with an icon each, which a native one cannot do. So choosing is two clicks:
  * open the trigger, then press the option. */
 async function choose(model: string) {
-  const jobs = await screen.findByRole("button", { name: "Jobs" });
-  if (jobs.getAttribute("aria-expanded") === "false") fireEvent.click(jobs);
   fireEvent.click(await screen.findByRole("button", { name: "Model assigned to chat" }));
   fireEvent.click(await screen.findByRole("option", { name: new RegExp(model) }));
 }
@@ -78,11 +86,29 @@ describe("activityLabel", () => {
 });
 
 describe("ModelPanel", () => {
+  it("labels an on-prem assignment and its picker option with the server destination", async () => {
+    const target = onPremModel;
+    models.mockResolvedValue({
+      ...STATUS,
+      cloud_provider: "example",
+      assignments: [{ ...STATUS.assignments[0], tag: "summarize", target }],
+      available: [...STATUS.available, { model: target, placement: "cloud" }],
+    } as never);
+    renderWithClient(panel());
+    expect(await screen.findByText("On-prem server")).toBeTruthy();
+    const picker = screen.getByRole("button", { name: "Model assigned to summarize" });
+    expect(within(picker).getByLabelText("On-prem server")).toBeTruthy();
+    fireEvent.click(picker);
+    const option = screen.getByRole("option", { name: new RegExp(onPremModel) });
+    expect(within(option).getByText("On-prem server")).toBeTruthy();
+    expect(within(option).getByLabelText("On-prem server")).toBeTruthy();
+  });
+
   it("shows why an assignment was refused, in the gateway's own words", async () => {
     assignModel.mockRejectedValue(new ApiError(422, REFUSAL));
-    renderWithClient(<ModelPanel />);
+    renderWithClient(panel());
 
-    await choose("amdoai.gpt-6-astra");
+    await choose("example.tools-unsupported");
 
     const indicator = await screen.findByLabelText(REFUSAL);
     // A tooltip as well as an accessible name: the rail is 264px and the
@@ -91,10 +117,10 @@ describe("ModelPanel", () => {
   });
 
   it("says nothing when the assignment succeeds", async () => {
-    assignModel.mockResolvedValue(STATUS as never);
-    renderWithClient(<ModelPanel />);
+    assignModel.mockResolvedValue(undefined);
+    renderWithClient(panel());
 
-    await choose("amdoai.gpt-6-astra");
+    await choose("example.tools-unsupported");
 
     await waitFor(() => expect(assignModel).toHaveBeenCalled());
     expect(screen.queryByLabelText(/cannot serve/)).toBeNull();
@@ -102,19 +128,19 @@ describe("ModelPanel", () => {
 
   it("clears the indicator when another model is chosen", async () => {
     assignModel.mockRejectedValueOnce(new ApiError(422, REFUSAL));
-    renderWithClient(<ModelPanel />);
+    renderWithClient(panel());
 
-    await choose("amdoai.gpt-6-astra");
+    await choose("example.tools-unsupported");
     await screen.findByLabelText(REFUSAL);
 
-    assignModel.mockResolvedValue(STATUS as never);
-    await choose("amdoai.gpt-5.4");
+    assignModel.mockResolvedValue(undefined);
+    await choose("example.second-model");
 
     // Nothing dismisses it explicitly: `mutate` resets the mutation, so the
     // next attempt is what clears the last one's refusal.
     //
     // It has to be a *different* model. The refusal left the cache untouched,
-    // so the row still reads `amdoai.gpt-6-sol` and re-picking that one is
+    // so the row still reads `example.chat-model` and re-picking that one is
     // caught by the `model !== row.target` guard -- no mutation, nothing
     // reset, indicator still there. That is the honest behaviour rather than
     // the one this test first assumed.
@@ -122,75 +148,42 @@ describe("ModelPanel", () => {
   });
 });
 
-/**
- * A stored choice that broke needs a way back that does not depend on the
- * thing that broke: `DELETE /models/{tag}` hands the tag to the build's
- * default without asking Lemonade, and only an overridden row offers it.
- */
-describe("ModelPanel reset to default", () => {
-  const OVERRIDDEN = {
-    ...STATUS,
-    assignments: [
-      { ...STATUS.assignments[0], overridden: false },
-      {
-        tag: "rank",
-        target: "amdoai.gpt-6-astra",
-        model: "gpt-6-astra",
-        placement: "cloud",
-        last_used: null,
-        overridden: true,
-      },
-    ],
-  };
-  const RESET = {
-    ...OVERRIDDEN,
-    assignments: [
-      OVERRIDDEN.assignments[0],
-      { ...OVERRIDDEN.assignments[1], target: "amdoai.gpt-6-sol", model: "gpt-6-sol", overridden: false },
-    ],
-  };
-
-  async function expand() {
-    fireEvent.click(await screen.findByRole("button", { name: "Jobs" }));
-  }
-
-  it("is offered only on rows holding a stored choice", async () => {
-    models.mockResolvedValue(OVERRIDDEN as never);
-    renderWithClient(<ModelPanel />);
-    await expand();
-
-    expect(await screen.findByRole("button", { name: "Reset rank to default" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Reset chat to default" })).toBeNull();
+describe("ModelPanel reset to profile default", () => {
+  beforeEach(() => {
+    models.mockResolvedValue({
+      ...STATUS,
+      assignments: [
+        { ...STATUS.assignments[0], overridden: true },
+        { ...STATUS.assignments[0], tag: "rank", overridden: false },
+      ],
+    } as never);
+    isOverridden.mockImplementation((tag) => tag === "rank");
   });
 
-  it("resets the tag and shows the status the server returns", async () => {
-    models.mockResolvedValue(OVERRIDDEN as never);
-    resetModel.mockResolvedValue(RESET as never);
-    renderWithClient(<ModelPanel />);
-    await expand();
+  it("is offered only for the active profile's overrides regardless of build defaults", async () => {
+    renderWithClient(panel());
 
-    fireEvent.click(await screen.findByRole("button", { name: "Reset rank to default" }));
+    expect(await screen.findByRole("button", { name: "Reset rank to profile default" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Reset chat to profile default" })).toBeNull();
+  });
 
+  it("resets the job through the active profile", async () => {
+    resetModel.mockResolvedValue(undefined);
+    renderWithClient(panel());
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reset rank to profile default" }));
     await waitFor(() => expect(resetModel).toHaveBeenCalledWith("rank"));
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "Reset rank to default" })).toBeNull(),
-    );
-    expect(
-      screen.getByRole("button", { name: "Model assigned to rank" }).textContent,
-    ).toContain("amdoai.gpt-6-sol");
   });
 
   it("shows the server's reason when the reset fails", async () => {
     const reason = "Could not write the settings table.";
-    models.mockResolvedValue(OVERRIDDEN as never);
     resetModel.mockRejectedValue(new ApiError(500, reason));
-    renderWithClient(<ModelPanel />);
-    await expand();
+    renderWithClient(panel());
 
-    fireEvent.click(await screen.findByRole("button", { name: "Reset rank to default" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reset rank to profile default" }));
 
     const indicator = await screen.findByLabelText(reason);
     expect(indicator.getAttribute("title")).toBe(reason);
-    expect(screen.getByRole("button", { name: "Reset rank to default" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reset rank to profile default" })).toBeTruthy();
   });
 });

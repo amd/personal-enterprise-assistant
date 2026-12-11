@@ -33,6 +33,7 @@ import httpx
 import pytest
 
 from chief_of_staff.config import (
+    DEFAULT_LOCAL_MODEL,
     ModelSettings,
     ModelSpec,
     Provider,
@@ -800,7 +801,7 @@ class TestTheNextCallGoesToTheNewModel:
         router = ModelRouter(BASE_URL, settings)
 
         before = router.complete(Tag.RANK, "ping")
-        assert before.route_to == "amdoai.gpt-6-sol"
+        assert before.route_to == DEFAULT_LOCAL_MODEL
         assert before.routed_correctly
 
         reassign(db, settings, BASE_URL, Tag.RANK, "amdoai.gpt-5-nano")
@@ -863,7 +864,7 @@ class TestItOutlivesTheProcess:
         reassign(db, settings, BASE_URL, Tag.RANK, "amdoai.gpt-5-nano")
 
         restarted = Settings()
-        assert restarted.models.assignments[Tag.RANK].model == "gpt-6-sol"
+        assert restarted.models.assignments[Tag.RANK].model == DEFAULT_LOCAL_MODEL
         hydrate(restarted, db)
         assert restarted.models.assignments[Tag.RANK].model == "gpt-5-nano"
         assert target_for(restarted.models, Tag.RANK) == "amdoai.gpt-5-nano"
@@ -890,7 +891,7 @@ class TestItOutlivesTheProcess:
         SettingsRepo(db).set_assignment_override("rank", {"provider": "made-up"})
         fresh = Settings()
         assert hydrate(fresh, db) == []
-        assert fresh.models.assignments[Tag.RANK].model == "gpt-6-sol"
+        assert fresh.models.assignments[Tag.RANK].model == DEFAULT_LOCAL_MODEL
 
     def test_an_unparseable_settings_row_is_treated_as_absent(self, db):
         db.execute(
@@ -927,7 +928,7 @@ class TestAStoredAssignmentNamesAFixedModel:
 
         restarted = Settings()
         assert hydrate(restarted, db) == []
-        assert restarted.models.assignments[Tag.RANK].model == "gpt-6-sol"
+        assert restarted.models.assignments[Tag.RANK].model == DEFAULT_LOCAL_MODEL
         assert target_for(restarted.models, Tag.RANK) != "amd.gpt-5-nano"
         assert (
             "models.override_unreadable",
@@ -936,7 +937,7 @@ class TestAStoredAssignmentNamesAFixedModel:
 
     def test_a_local_spec_needs_no_provider(self, db):
         SettingsRepo(db).set_assignment_override(
-            "rank", {"provider": "lemonade", "model": "Qwen3-8B-GGUF"}
+            "rank", {"provider": "lemonade", "model": "Qwen3-0.6B-GGUF"}
         )
         restarted = Settings()
         assert hydrate(restarted, db) == [Tag.RANK]
@@ -965,7 +966,7 @@ class TestAStoredChoiceCanBeCleared:
         reset(settings, db, Tag.RANK)
         restarted = Settings()
         assert hydrate(restarted, db) == []
-        assert restarted.models.assignments[Tag.RANK].model == "gpt-6-sol"
+        assert restarted.models.assignments[Tag.RANK].model == DEFAULT_LOCAL_MODEL
 
     def test_it_clears_a_row_hydrate_refused(self, db):
         SettingsRepo(db).set_assignment_override(
@@ -1019,7 +1020,7 @@ class TestAStoredChoiceCanBeCleared:
 
         result = CliRunner().invoke(app, ["models", "reset", "chat"])
         assert result.exit_code == 0, result.output
-        assert "amdoai.gpt-6-sol" in result.output
+        assert DEFAULT_LOCAL_MODEL in result.output
         assert SettingsRepo(db).assignment_overrides() == {}
 
 
@@ -1231,7 +1232,7 @@ class TestChatDiscoversWhatItsDeploymentNeeds:
         monkeypatch.setattr(httpx, "post", sick)
         with pytest.raises(UpstreamError):
             reassign(db, settings, BASE_URL, Tag.CHAT, "amdoai.gpt-5.4")
-        assert settings.assignments[Tag.CHAT].model == "gpt-6-sol"
+        assert settings.assignments[Tag.CHAT].model == DEFAULT_LOCAL_MODEL
         assert SettingsRepo(db).assignment_overrides() == {}
 
     def test_a_throttle_is_never_a_rejected_model(
@@ -1388,7 +1389,7 @@ class TestWhenTheQuestionCannotBeAsked:
         monkeypatch.setattr(httpx, "post", flaky)
         with pytest.raises(UpstreamError):
             reassign(db, settings, BASE_URL, Tag.CHAT, "amdoai.gpt-5.4")
-        assert settings.assignments[Tag.CHAT].model == "gpt-6-sol"
+        assert settings.assignments[Tag.CHAT].model == DEFAULT_LOCAL_MODEL
 
 
 class TestWhatIsNotProbed:
@@ -1413,20 +1414,25 @@ class TestWhatIsNotProbed:
         assert _tool_bearing(lemonade) == []
 
 
-class TestAFreshInstallStillWorks:
-    """`hydrate` reads stored overrides only, and a never-reassigned `chat` is
-    served entirely by the build default. Moving the requirement out of that
-    default without a startup probe would make the out-of-box state broken."""
-
-    def test_the_build_default_still_carries_what_gpt_6_sol_needs(self):
-        fresh = ModelSettings()
-        assert fresh.assignments[Tag.CHAT].tool_params == {"reasoning_effort": "none"}
-
-    def test_a_fresh_chat_model_sends_it(self):
+class TestChatRequestParameters:
+    def test_fresh_local_chat_needs_no_gateway_parameters(self):
         from chief_of_staff.models.chat_model import build_chat_model
 
-        extra = build_chat_model(BASE_URL, ModelSettings(), Tag.CHAT).extra_body or {}
-        assert extra["reasoning_effort"] == "none"
+        fresh = ModelSettings()
+        chat = build_chat_model(BASE_URL, fresh, Tag.CHAT)
+        assert chat.model_name == DEFAULT_LOCAL_MODEL
+        assert "reasoning_effort" not in (chat.extra_body or {})
+
+    def test_configured_cloud_chat_sends_its_required_parameters(self, settings):
+        from chief_of_staff.models.chat_model import build_chat_model
+
+        settings.assignments[Tag.CHAT] = ModelSpec(
+            provider=Provider.CLOUD, provider_name="example", model="chat",
+            tool_params={"reasoning_effort": "none"},
+        )
+        chat = build_chat_model(BASE_URL, settings, Tag.CHAT)
+        assert chat.model_name == "example.chat"
+        assert (chat.extra_body or {})["reasoning_effort"] == "none"
 
 
 # -- through the endpoint the UI actually calls -----------------------------
@@ -1489,7 +1495,7 @@ class TestOverHttp:
             headers=self.auth(),
         )
         assert response.status_code == 422
-        assert client.settings.models.assignments[Tag.CHAT].model == "gpt-6-sol"
+        assert client.settings.models.assignments[Tag.CHAT].model == DEFAULT_LOCAL_MODEL
         assert SettingsRepo(db).assignment_overrides() == {}
 
     def test_a_model_that_cannot_serve_chat_is_refused_where_the_user_stands(
@@ -1502,7 +1508,7 @@ class TestOverHttp:
             "/models/chat", json={"model": "amdoai.gpt-6-astra"}, headers=self.auth()
         )
         assert response.status_code == 422
-        assert client.settings.models.assignments[Tag.CHAT].model == "gpt-6-sol"
+        assert client.settings.models.assignments[Tag.CHAT].model == DEFAULT_LOCAL_MODEL
         assert SettingsRepo(db).assignment_overrides() == {}
 
     def test_a_model_that_can_serve_chat_still_goes_through(
@@ -1540,9 +1546,9 @@ class TestOverHttp:
         response = client.delete("/models/rank", headers=self.auth())
         assert response.status_code == 200
         row = next(r for r in response.json()["assignments"] if r["tag"] == "rank")
-        assert row["target"] == "amdoai.gpt-6-sol"
+        assert row["target"] == DEFAULT_LOCAL_MODEL
         assert row["overridden"] is False
-        assert client.settings.models.assignments[Tag.RANK].model == "gpt-6-sol"
+        assert client.settings.models.assignments[Tag.RANK].model == DEFAULT_LOCAL_MODEL
         assert SettingsRepo(db).assignment_overrides() == {}
 
     def test_a_delete_of_an_unknown_tag_is_refused(self, client):

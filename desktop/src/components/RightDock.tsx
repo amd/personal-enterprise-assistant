@@ -3,7 +3,6 @@
 
 import { X } from "@phosphor-icons/react";
 import { AgendaPanel } from "./AgendaPanel";
-import { ModelPanel } from "./ModelPanel";
 import { UsageBar } from "./UsageBar";
 import { DemoTaskList } from "./DemoTaskList";
 import { ApprovalsView } from "./views/ApprovalsView";
@@ -33,7 +32,7 @@ interface Props {
  * (`DemoTaskList`) shows the day at a glance the way the pane did before the
  * list moved -- two thirds of a 480px pane -- and is a display only.
  *
- * Demo off, the pane is the calendar at 320px, with Jobs and the token usage
+ * Demo off, the pane is the calendar at 320px, with the token usage
  * strip beneath it.
  */
 export function RightDock({
@@ -103,18 +102,9 @@ export function RightDock({
         <AgendaPanel onMove={onMoveEvent} onProposed={onProposalMade} />
       </div>
 
-      {/* Jobs (which model runs what) and the token usage strip, under the
-          calendar. Unmounted, not hidden, whenever they are not shown: both
-          poll every 60s. Not in demo mode, where the hero panel shows the
-          same two answers, and not while approvals has the pane. */}
       {!demo.enabled && !panel && (
-        <div className="shrink-0 border-t border-zinc-200 dark:border-separator">
-          <div className="px-3 py-2">
-            <ModelPanel />
-          </div>
-          <div className="min-h-[var(--shell-footer-height)] flex flex-col justify-center border-t border-zinc-200 dark:border-separator px-3 py-1">
-            <UsageBar />
-          </div>
+        <div className="shrink-0 min-h-[var(--shell-footer-height)] flex flex-col justify-center border-t border-zinc-200 dark:border-separator px-3 py-1">
+          <UsageBar />
         </div>
       )}
 

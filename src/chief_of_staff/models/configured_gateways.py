@@ -15,9 +15,9 @@ from .. import config
 from ..auth.secrets import SecretStore
 from ..config import Settings
 from ..deployment import ConnectionSpec, ProfileError, load_deployment
-from ..storage.connection_accounts import AccountRepo, ConnectionAccount
+from ..storage.connection_accounts import AccountRepo, ConnectionAccount, binding_for
 from ..storage.db import get_connection, guard
-from .provider import ProviderOutcome, ResolvedKey, _install, clear_cloud_key
+from .provider import ProviderOutcome, ResolvedKey, _install, clear_cloud_key, resolve_key
 
 # Pin the exact originally shipped registration for users' saved model assignments.
 _reconcile_lock = threading.RLock()
@@ -93,6 +93,52 @@ def legacy_owner(
                 break
         row = db.execute("SELECT account_id FROM gateway_legacy_owner WHERE slot=1").fetchone()
     return str(row[0]) if row else None
+
+
+def recovery_target(
+    db: sqlite3.Connection, required: frozenset[str],
+) -> tuple[frozenset[str], str | None]:
+    """Find a repairable account for an assigned route using its original binding.
+
+    Scoped credentials can also satisfy legacy aliases. Return those aliases so
+    the global vault check does not report a missing key for a working route.
+    """
+    covered: set[str] = set()
+    target = None
+    if not required:
+        return frozenset(), None
+    try:
+        profile = load_deployment()
+        repo = AccountRepo(db)
+        with guard(db):
+            for spec in profile.connections:
+                if spec.type != "gateway":
+                    continue
+                accounts = [a for a in repo.accounts_for(spec.id) if a.kind == "gateway"]
+                binding = binding_for(spec)
+                for account in accounts:
+                    if provider_name(account) not in required or account.binding != binding:
+                        continue
+                    if not account.usable(spec) or not account.store().get("gateway.key"):
+                        target = target or spec.id
+
+                aliases = required.intersection({"amdoai", "amdonprem"})
+                if not aliases or spec.id != "gateway" or not primary_compatible(spec):
+                    continue
+                row = db.execute(
+                    "SELECT account_id FROM gateway_legacy_owner WHERE slot=1"
+                ).fetchone()
+                owner = next((a for a in accounts if row and a.id == row[0]), None)
+                if owner and owner.usable(spec) and owner.store().get("gateway.key"):
+                    covered.update(aliases)
+                elif (not row or (owner and owner.binding == binding_for(spec))) and any(
+                    not resolve_key(alias, SecretStore()).usable for alias in aliases
+                ):
+                    target = target or spec.id
+    except (ProfileError, sqlite3.Error, OSError, RuntimeError):
+        # An unreadable profile, DB or credential store cannot identify a safe target.
+        return frozenset(), None
+    return frozenset(covered), target
 
 
 def reconcile(

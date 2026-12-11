@@ -1,102 +1,54 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { useState } from "react";
-import { CaretDown, Cloud, Cpu, Desktop, Warning } from "@phosphor-icons/react";
-import { useAssignModel, useModels, useResetModel, useUsage } from "../hooks/useApi";
-import { relativeToNow } from "../lib/time";
+import { useMutation } from "@tanstack/react-query";
+import { Cloud, Desktop, HardDrives, Warning } from "@phosphor-icons/react";
+import { useModels, useUsage } from "../hooks/useApi";
+import { useProfileApplying } from "../hooks/useProfileApply";
 import { compact } from "./UsageBar";
 import { Select, type SelectOption } from "./ui/Select";
+import { tierOf, TIER_META } from "./hero/tiers";
 import { SkeletonLines } from "./ui/Skeleton";
 import type { AvailableModel, ModelAssignment } from "../lib/types";
 
-/**
- * One block per task tag, holding everything about that tag inline.
- *
- * Six rows -- one per `Tag` -- each showing four regions without a gesture:
- * what the tag does, which model is assigned to it, when it last ran, and
- * whether that model is local or in the cloud. This replaces a compact line
- * plus a section-wide hover card: the card held the model name and the
- * timestamp, so the only way to read either was to hover, and the line
- * underneath it duplicated the activity it already showed.
- *
- * Every call names its model directly, so "assigned" is config rather than
- * something the code chose at the call site -- which is why the model is the
- * one editable field here.
- *
- * The section carries no errors and no status text. A failed assignment --
- * the one thing that can still go wrong here -- does not get a sentence.
- * Prose in a 264px rail pushed the rows it described off their own line, and
- * the one that showed up in practice was a fetch failure repeated under
- * whichever tag was touched last. If an affordance is ever wanted it belongs
- * after the label as an indicator, not as a paragraph.
- *
- * **That affordance is now wanted, and it is built as that sentence says.**
- * A refused assignment used to be invisible: `useAssignModel` had no error
- * path, so react-query swallowed the rejection, `onSuccess` never fired, and
- * the `<Select>` snapped back to its old value with nothing said. From the
- * user's seat "silently snapped back" and "accepted, then every message
- * fails" are the same event -- which is the whole complaint behind the
- * server-side refusal, so leaving it backend-only would have closed half the
- * defect. It is one glyph after the label, carrying the gateway's own reason
- * as its tooltip and its accessible name. Still no prose, still no
- * section-wide status line.
- */
-export function ModelPanel() {
+interface ModelPanelProps {
+  onAssign: (tag: string, model: string) => Promise<void>;
+  onReset: (tag: string) => Promise<void>;
+  isOverridden: (tag: string) => boolean;
+}
+
+export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps) {
   const { data, isLoading, error } = useModels();
   const usage = useUsage();
-  const [open, setOpen] = useState(false);
+  const switching = useProfileApplying();
 
   if (isLoading) return <SkeletonLines count={3} />;
   // A models outage must not take the rest of the pane down with it.
   if (error || !data) return null;
 
-  const choices = modelOptions(data.available, data.assignments);
-  // Undefined while usage is loading or down, so the row shows a dash rather than a false 0.
+  const choices = modelOptions(data.available, data.assignments, data.cloud_provider);
   const tokensByTag = usage.data
     ? new Map(usage.data.by_tag.map((r) => [r.tag, r.input_tokens + r.output_tokens]))
     : undefined;
 
   return (
-    <div className="py-1">
-      {/* The same badge-and-heading treatment as "Chats" (`ChatsPane.tsx:67`),
-          so the two read as peer sections of one rail rather than a titled
-          list with a label floating above it. */}
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-controls="jobs-list"
-        className={`flex items-center gap-2 w-full px-1 rounded-md text-left hover:bg-zinc-200/60 dark:hover:bg-surface-hover transition-colors ${
-          open ? "mb-2" : ""
-        }`}
-      >
-        <span className="w-7 h-7 rounded-lg bg-accent-ink/15 text-accent-ink flex items-center justify-center shrink-0">
-          <Cpu size={16} weight="bold" />
-        </span>
-        <span className="text-sm font-medium flex-1">Jobs</span>
-        <CaretDown
-          size={12}
-          aria-hidden
-          className={`text-zinc-500 dark:text-ink-secondary transition-transform ${open ? "rotate-180" : ""}`}
-        />
-      </button>
-
-      <ul
-        id="jobs-list"
-        hidden={!open}
-        className={open ? "divide-y divide-zinc-100 dark:divide-separator" : "hidden"}
-      >
+    <section aria-label="Jobs" className="mt-5">
+      <ul>
         {data.assignments.map((row) => (
           <AssignmentRow
             key={row.tag}
             row={row}
             choices={choices}
+            destination={modelDestination(row.target, row.placement, data.cloud_provider)}
+            onAssign={onAssign}
+            onReset={onReset}
+            overridden={isOverridden(row.tag)}
+            switching={switching}
             tokens={tokensByTag ? (tokensByTag.get(row.tag) ?? 0) : undefined}
           />
         ))}
       </ul>
-    </div>
+    </section>
   );
 }
 
@@ -136,12 +88,11 @@ export function activityLabel(tag: string): string {
 export { PLACEMENT_TEXT, PLACEMENT_FILL } from "../lib/tone";
 import { PLACEMENT_TEXT } from "../lib/tone";
 
-function Placement({ placement }: { placement: string }) {
-  return placement === "cloud" ? (
-    <Cloud size={11} className={`${PLACEMENT_TEXT.cloud} shrink-0`} aria-label="Cloud" />
-  ) : (
-    <Desktop size={11} className={`${PLACEMENT_TEXT.local} shrink-0`} aria-label="Local" />
-  );
+function modelDestination(target: string, placement: string, cloudProvider?: string) {
+  const tier = tierOf(target, cloudProvider, placement);
+  if (tier === "onprem") return { label: TIER_META.onprem.name, Icon: HardDrives, color: PLACEMENT_TEXT.cloud };
+  if (tier === "cloud") return { label: TIER_META.cloud.name, Icon: Cloud, color: PLACEMENT_TEXT.cloud };
+  return { label: "Local", Icon: Desktop, color: PLACEMENT_TEXT.local };
 }
 
 /** What a tag could be moved to.
@@ -167,6 +118,7 @@ function modelOptions(
   // exactly what it did the first time this shipped ahead of a restart.
   available: AvailableModel[] | undefined,
   assignments: ModelAssignment[],
+  cloudProvider?: string,
 ): SelectOption[] {
   const rows: { model: string; placement: string }[] = available?.length
     ? available
@@ -175,12 +127,15 @@ function modelOptions(
   // A rule wherever the placement changes. The route already orders local
   // before cloud, so this is one comparison against the previous row rather
   // than a grouping pass -- the API owns the order, the UI only draws it.
-  return rows.map((row, index) => ({
-    value: row.model,
-    icon: <Placement placement={row.placement} />,
-    hint: row.placement === "cloud" ? "Cloud" : "Local",
-    dividedAbove: index > 0 && row.placement !== rows[index - 1].placement,
-  }));
+  return rows.map((row, index) => {
+    const { label, Icon, color } = modelDestination(row.model, row.placement, cloudProvider);
+    return {
+      value: row.model,
+      icon: <Icon size={11} className={`${color} shrink-0`} aria-label={label} />,
+      hint: label,
+      dividedAbove: index > 0 && row.placement !== rows[index - 1].placement,
+    };
+  });
 }
 
 /** First writer wins if one target somehow appears under two placements; the
@@ -198,58 +153,36 @@ function dedupeAssigned(
     .map(([model, placement]) => ({ model, placement }));
 }
 
-/**
- * One tag as a block of four regions, two per line.
- *
- * Line one is the state of the tag and when it last ran; line two is the
- * model it is assigned to and where that model runs. The pane is 264px, so
- * four regions cannot be four columns -- the model names alone are longer
- * than that -- and stacking is what lets the name stay legible rather than
- * truncating to a prefix that is the same for every cloud row.
- */
 function AssignmentRow({
-  row,
-  choices,
-  tokens,
-}: {
+  row, choices, destination, tokens, onAssign, onReset, overridden, switching,
+}: Pick<ModelPanelProps, "onAssign" | "onReset"> & {
   row: ModelAssignment;
   choices: SelectOption[];
+  destination: ReturnType<typeof modelDestination>;
   tokens: number | undefined;
+  overridden: boolean;
+  switching: boolean;
 }) {
-  const assign = useAssignModel();
-  const reset = useResetModel();
-  const pending = assign.isPending || reset.isPending;
-  // Whichever action ran last owns the indicator; starting one clears the
-  // other's stale refusal so the glyph never describes an older attempt.
-  const failure = assign.isError
-    ? refusalReason(assign.error, row.tag)
-    : reset.isError
-      ? resetReason(reset.error, row.tag)
-      : null;
+  const edit = useMutation({
+    mutationFn: (model: string | null) =>
+      model === null ? onReset(row.tag) : onAssign(row.tag, model),
+  });
+  const pending = switching || edit.isPending;
+  const failure = edit.isError
+    ? (edit.variables === null ? resetReason : refusalReason)(edit.error, row.tag)
+    : null;
   return (
-    <li className="px-1 py-1.5 text-xs">
-      <div className="flex items-baseline gap-1.5">
-        {/* Reserved for the live activity indicator (#9), which needs a
-            per-tag signal the API does not carry yet. Holding the slot now
-            keeps the labels from shifting sideways when it lands, and it is
-            deliberately empty: `last_used.at` recency is a record of the
-            past, not a light saying something is running. */}
-        <span className="w-2 shrink-0" aria-hidden="true" />
-        <span className="flex-1 truncate font-medium text-zinc-800 dark:text-ink-heading">
+    <li className="space-y-2 py-3 text-xs">
+      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <h3 className="text-base font-semibold text-zinc-800 dark:text-ink-heading">
           {activityLabel(row.tag)}
-          <span
-            className="ml-1 font-normal tabular-nums text-zinc-500 dark:text-ink-secondary"
-            title="Input + output tokens in the usage window"
-          >
-            ({tokens === undefined ? "--" : `${compact(tokens)} tok`})
+        </h3>
+        {tokens !== undefined && (
+          <span className="tabular-nums text-zinc-500 dark:text-ink-secondary" title="Input + output tokens in the usage window">
+            {compact(tokens)} tokens
           </span>
-        </span>
-        {/* After the label, as this file's own note says such an affordance
-            should be. Not next to the `<Select>`: the picker has already
-            snapped back by the time this renders, so an indicator beside it
-            would point at the value that is still fine. `assign.mutate`
-            resets the mutation on each call, so choosing again clears this
-            without anything having to dismiss it. */}
+        )}
+        <span className={destination.color}>{destination.label}</span>
         {failure && (
           // The span carries the reason, not the glyph: phosphor's `IconProps`
           // has no `title`, and the same wrapper is what `ActivityView` uses
@@ -266,56 +199,33 @@ function AssignmentRow({
             <Warning size={12} aria-hidden="true" />
           </span>
         )}
-        {/* Only where a stored choice exists: a row already on the build's
-            default has nothing to reset. This is the in-app way out of an
-            assignment that stopped working after it was stored -- the reset
-            needs no Lemonade, unlike the picker beside it. */}
-        {row.overridden && (
+        {overridden && (
           <button
             type="button"
-            onClick={() => {
-              assign.reset();
-              reset.mutate(row.tag);
-            }}
+            onClick={() => edit.mutate(null)}
             disabled={pending}
-            aria-label={`Reset ${row.tag} to default`}
-            title="Reset to default"
+            aria-label={`Reset ${row.tag} to profile default`}
+            title="Reset to profile default"
             className="shrink-0 text-accent-ink hover:underline disabled:opacity-50"
           >
             Reset
           </button>
         )}
-        <span className="shrink-0 text-zinc-400 dark:text-ink-secondary whitespace-nowrap">
-          {row.last_used ? relativeToNow(row.last_used.at) : "--"}
-        </span>
       </div>
-
-      <div className="flex items-center gap-1.5 pl-2">
-        {/* `target`, not `model`: it is the registry name, so it matches the
-            options and is what the endpoint takes. Choosing a row installs
-            the routing policy server-side and the reply replaces every row
-            here -- the picker is disabled while that is in flight, because
-            a second choice landing on the first one's rollback would install
-            a policy for an assignment nobody made. */}
+      <div className="flex">
         <Select
+          bordered
           value={row.target}
           options={choices}
           onChange={(model) => {
             if (model !== row.target) {
-              reset.reset();
-              assign.mutate({ tag: row.tag, model });
+              edit.mutate(model);
             }
           }}
           disabled={pending}
           ariaLabel={`Model assigned to ${row.tag}`}
           className="min-w-0 flex-1 font-mono text-xs text-zinc-600 dark:text-ink-secondary"
         />
-        {/* The word, not just the icon. The icon on the button comes from the
-            chosen *option*, so it disappears in the degraded list where a
-            target is absent from `available`; this is read off the row itself
-            and is always there. It is a label, not a control -- placement
-            follows from the model, so choosing one is how you change it. */}
-        <PlacementLabel placement={row.placement} />
       </div>
     </li>
   );
@@ -338,13 +248,4 @@ function refusalReason(error: unknown, tag: string): string {
 function resetReason(error: unknown, tag: string): string {
   const message = error instanceof Error ? error.message.trim() : "";
   return message || `Could not reset the model for ${tag}.`;
-}
-
-function PlacementLabel({ placement }: { placement: string }) {
-  const cloud = placement === "cloud";
-  return (
-    <span className={`shrink-0 ${cloud ? PLACEMENT_TEXT.cloud : PLACEMENT_TEXT.local}`}>
-      {cloud ? "Cloud" : "Local"}
-    </span>
-  );
 }

@@ -24,19 +24,7 @@ interface Section {
 interface Props {
   byTag: readonly UsageByTag[] | undefined;
   assignments: readonly ModelAssignment[];
-  /**
-   * Which column a tag's spend is attributed to, supplied by the caller
-   * rather than computed here.
-   *
-   * This bar stays a dumb renderer on purpose: resolving a tag's column now
-   * means asking whether a routing *profile* is active (`displayTier` in
-   * `profiles.ts`), because a profile can route a tag to Agent Hub even
-   * though its model is indistinguishable from the laptop's own at the API
-   * (`tiers.ts`). Importing that profile logic into this file would make a
-   * presentational bar depend on routing-table semantics it has no other use
-   * for; a function prop keeps that dependency at the call site
-   * (`WorkerEndpoints.tsx`) instead.
-   */
+  /** Use the same endpoint for a job here and in its column. */
   tierFor: (tag: string) => Tier | undefined;
   /** The usage window, in days, so the caption can say what it is counting. */
   days: number;

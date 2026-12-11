@@ -120,11 +120,11 @@ class TestRouting:
         assert SYNC_STAGES.index(ASSOCIATE) == SYNC_STAGES.index(EXTRACT) + 1
         assert SYNC_STAGES.index(REVIEW) == SYNC_STAGES.index(ASSOCIATE) + 1
 
-    def test_the_default_is_gpt_6_sol_on_the_cloud(self):
+    def test_the_default_is_local_qwen(self):
         settings = ModelSettings()
         spec = settings.assignments[Tag.ASSOCIATE]
-        assert spec.budget_param == "max_completion_tokens"
-        assert target_for(settings, Tag.ASSOCIATE) == "amdoai.gpt-6-sol"
+        assert spec.budget_param == "max_tokens"
+        assert target_for(settings, Tag.ASSOCIATE) == "Qwen3-8B-GGUF"
 
     def test_it_is_not_tool_bearing(self):
         assert Tag.ASSOCIATE not in TOOL_BEARING_TAGS

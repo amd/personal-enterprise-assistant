@@ -22,16 +22,7 @@ import type { StageRow } from "../../lib/types";
  * than one provider registration with different wire formats. The prefix is
  * the provider registration, and the provider registration is the machine.
  *
- * **`"agenthub"` is a fourth value here, and it is NOT a fourth answer to the
- * question above.** Agent Hub is a display endpoint -- a second machine that
- * happens to run the exact same local model as "This laptop" (the mockup
- * shows Searching on Agent Hub running `Qwen3-8B-GGUF`, identical to the
- * laptop's own jobs). There is no provider registration for it and no
- * registry-name prefix that could ever identify it, so `tierOf` below -- which
- * answers "what machine does this registry name live on" -- genuinely has
- * only three answers and must keep returning only three. `agenthub` is
- * produced instead by `profiles.ts`'s `displayTier`, which also knows which
- * routing *profile* is active; see that file for the other half of this.
+ * Agent Hub remains a display endpoint. The API has no distinct placement for it.
  */
 export type Tier = "local" | "agenthub" | "onprem" | "cloud";
 
@@ -87,9 +78,7 @@ export const ON_PREM_PROVIDER = "amdonprem";
  * **This function must never be taught to return `"agenthub"`.** It answers
  * "what machine does this registry name live on", and a registry name alone
  * cannot distinguish "the laptop" from "Agent Hub" -- both run the bare local
- * name. Deciding between them needs the active routing profile, which this
- * function does not have and should not be given; that is `displayTier` in
- * `profiles.ts`.
+ * name.
  */
 export function tierOf(
   target: string,

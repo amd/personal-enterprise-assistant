@@ -9,6 +9,7 @@ interface Props {
   title: string;
   detail?: string;
   onClose: () => void;
+  closeDisabled?: boolean;
   children: ReactNode;
   width?: number;
   /** Centre vertically; only for fixed-height content, or it jumps as it grows. */
@@ -17,7 +18,7 @@ interface Props {
 
 /** The close button is the only dismissal control for this shared dialog. */
 export function Modal({
-  title, detail, onClose, children, width = 640, centered = false,
+  title, detail, onClose, closeDisabled = false, children, width = 640, centered = false,
 }: Props) {
   return createPortal(
     <div
@@ -42,8 +43,9 @@ export function Modal({
           </div>
           <button
             onClick={onClose}
+            disabled={closeDisabled}
             aria-label="Close"
-            className="text-zinc-400 dark:text-ink-secondary hover:text-zinc-700 dark:hover:text-ink-primary mt-1"
+            className="text-zinc-400 dark:text-ink-secondary hover:text-zinc-700 dark:hover:text-ink-primary mt-1 disabled:opacity-50"
           >
             <X size={16} />
           </button>

@@ -71,6 +71,28 @@ def settle(manager: ModelActivities, status: str) -> dict[str, Any]:
     pytest.fail(f"Expected {status}, got {manager.snapshot()}")
 
 
+def test_fresh_jobs_share_one_local_model_with_chat_context_and_voice_cleanup():
+    from chief_of_staff.api.routes.model_activities import grouped_requirements
+    from chief_of_staff.config import DEFAULT_LOCAL_MODEL, Settings, Tag
+    from chief_of_staff.models.dictation import cleanup_parameters
+
+    settings = Settings()
+    assert set(settings.models.assignments) == set(Tag)
+    for purpose in ("voice", "chat", "pipeline"):
+        group = grouped_requirements(settings, purpose, "http://fixture")["http://fixture"]
+        jobs = [item for item in group if item.label == "chat"]
+        assert len(jobs) == 1
+        job = jobs[0]
+        assert job.model == DEFAULT_LOCAL_MODEL
+        assert not job.cloud
+        assert job.load_options == {"ctx_size": settings.lemonade.chat_context_size}
+        if purpose == "voice":
+            assert job.non_thinking
+            assert cleanup_parameters(job.model, local=True) == {
+                "chat_template_kwargs": {"enable_thinking": False}
+            }
+
+
 def test_concurrent_consumers_share_pull_and_unknown_progress(backend):
     manager = ModelActivities("http://fixture", poll_interval=0.01)
     required = ModelRequirement("tiny", "chat")
@@ -303,6 +325,16 @@ def test_explicit_prepare_reloads_evicted_model_but_read_alone_does_not(
     assert rows[0]["status"] != "ready"
     settle(manager, "ready")
     assert backend.loads == 2
+    manager.close()
+
+
+def test_chat_context_minimum_preserves_a_larger_resident_context(backend):
+    backend.downloaded = backend.loaded = True
+    backend.load_options["ctx_size"] = 65536
+    manager = ModelActivities("http://fixture", poll_interval=0.01)
+    manager.prepare([ModelRequirement("tiny", "chat", load_options={"ctx_size": 32768})])
+    settle(manager, "ready")
+    assert backend.loads == 0
     manager.close()
 
 

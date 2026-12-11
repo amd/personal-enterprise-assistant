@@ -32,7 +32,7 @@ from typing import ClassVar
 import pytest
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from chief_of_staff.config import ModelSettings, Tag
+from chief_of_staff.config import ModelSettings, ModelSpec, Provider, Tag
 from chief_of_staff.models.chat_model import usage_of
 from chief_of_staff.models.provenance import completion_recorder, placement_of
 from chief_of_staff.models.router import Completion, _parse
@@ -158,6 +158,7 @@ class TestTheRouterPathRecordsBothFacts:
         like ``amdoai.gpt-6-sol`` but the chat path reports the bare model that
         ran, ``gpt-6-sol-2026-09-22``, with no namespace to key off."""
         settings = ModelSettings()
+        settings.assignments[Tag.RANK] = ModelSpec(provider=Provider.CLOUD, model="gpt-6-sol")
         assert placement_of(settings, Tag.EXTRACT) == "local"
         assert placement_of(settings, Tag.RANK) == "cloud"
 
@@ -286,10 +287,10 @@ class TestTheLogCannotAttribute:
         assert not {"tag", "task", "metadata"} & set(self.REAL_ROW)
 
     def test_one_model_serves_several_tags_so_the_model_is_not_the_tag(self):
-        """`gpt-6-sol` serves rank, code_review and chat on the default
-        config, so no amount of log parsing can separate them."""
+        """One model serving multiple jobs makes a model-only log ambiguous."""
         settings = ModelSettings()
-        sharing = [t for t in Tag if settings.assignments[t].model == "gpt-6-sol"]
+        shared_model = settings.assignments[Tag.RANK].model
+        sharing = [t for t in Tag if settings.assignments[t].model == shared_model]
         assert len(sharing) > 1
 
     def test_a_record_names_no_run_so_per_briefing_is_unanswerable(self):

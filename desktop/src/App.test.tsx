@@ -3,14 +3,15 @@
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useEffect } from "react";
-import { screen, fireEvent, act, waitFor } from "@testing-library/react";
+import { screen, fireEvent, act, waitFor, within } from "@testing-library/react";
 import { renderWithClient } from "./test/renderWithClient";
 import App from "./App";
+import { setProfileApplying } from "./hooks/useProfileApply";
 import { keys } from "./hooks/useApi";
 import { api } from "./lib/api";
-import { connectionsApi } from "./lib/connections";
+import { connectionsApi, type DeploymentConnection } from "./lib/connections";
 import { authApi } from "./lib/authApi";
-import type { GraphHealth, TaskRow } from "./lib/types";
+import type { GraphHealth, ServiceStatus, TaskRow } from "./lib/types";
 
 // Outside a Tauri window there is nothing to zoom; `useTextScaleShortcuts`
 // (mounted in `App`) calls this unconditionally on mount regardless.
@@ -24,9 +25,11 @@ vi.mock("./components/chrome/TitleBar", () => ({ TitleBar: () => null }));
 // Records its props rather than rendering: the rail cases below press the
 // handlers `App` hands it, which is all the rail contributes.
 vi.mock("./components/TaskNav", () => ({
-  TaskNav: (props: { onOpenTask: (key: string) => void; activeTaskKey: string | null; onOpenHelp: () => void }) => {
+  TaskNav: (props: {
+    onOpenTask: (key: string) => void; activeTaskKey: string | null; onOpenHelp: () => void; onOpenSettings: () => void;
+  }) => {
     rec.pane = props;
-    return null;
+    return <button onClick={props.onOpenSettings}>Open settings</button>;
   },
 }));
 vi.mock("./components/AgendaPanel", () => ({ AgendaPanel: () => null }));
@@ -62,33 +65,29 @@ vi.mock("./lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/api")>();
   return {
     ...actual,
-    api: { ...actual.api, manual: vi.fn(), tasks: vi.fn(), chatSessions: vi.fn(), proposals: vi.fn() },
+    api: { ...actual.api, manual: vi.fn(), tasks: vi.fn(), chatSessions: vi.fn(), proposals: vi.fn(), status: vi.fn() },
   };
 });
 
 vi.mock("./lib/authApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/authApi")>();
-  return { ...actual, authApi: { ...actual.authApi, graphHealth: vi.fn() } };
+  return { ...actual, authApi: { ...actual.authApi, graphHealth: vi.fn(), gatewayHealth: vi.fn() } };
 });
 
-// A stand-in that counts mounts, for #167: the real wizard keeps its screen
-// index in component state, so "still on the screen the user reached" is
-// exactly "never unmounted". Its own Tauri and onboarding dependencies are
-// not what this file is about.
+// Count mounts while rendering the actual wizard and its connection forms.
 const wizard = vi.hoisted(() => ({ mounts: 0, steps: [] as (string | undefined)[] }));
-vi.mock("./components/onboarding/ConnectWizard", () => ({
-  ConnectWizard: (props: { initialConnectionId?: string; onClose?: () => void }) => {
-    useEffect(() => {
-      wizard.mounts += 1;
-      wizard.steps.push(props.initialConnectionId);
-    }, []);
-    return (
-      <div role="dialog" aria-label="Connect wizard">
-        <button onClick={props.onClose}>Close wizard</button>
-      </div>
-    );
-  },
-}));
+vi.mock("./components/onboarding/ConnectWizard", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./components/onboarding/ConnectWizard")>();
+  return {
+    ConnectWizard: (props: Parameters<typeof actual.ConnectWizard>[0]) => {
+      useEffect(() => {
+        wizard.mounts += 1;
+        wizard.steps.push(props.initialConnectionId);
+      }, []);
+      return <actual.ConnectWizard {...props} />;
+    },
+  };
+});
 
 function task(key: string, priority: number, title: string): TaskRow {
   return {
@@ -122,16 +121,116 @@ beforeEach(() => {
   vi.mocked(api.tasks).mockResolvedValue(TASKS);
   vi.mocked(api.chatSessions).mockResolvedValue([]);
   vi.mocked(api.proposals).mockResolvedValue([]);
+  vi.mocked(api.status).mockResolvedValue({ first_sync_started: true } as ServiceStatus);
   // `state: "ok"` keeps `useAutoConnectPrompt` closed, so `ConnectWizard`
   // never mounts and this file does not also have to stand up its Tauri
   // and onboarding dependencies to render `App` at all.
   vi.mocked(authApi.graphHealth).mockResolvedValue({ state: "ok" } as unknown as GraphHealth);
+  vi.mocked(authApi.gatewayHealth).mockReset().mockResolvedValue({ state: "ok", providers: [], keys: [] });
   window.localStorage.clear();
   wizard.mounts = 0;
   wizard.steps.length = 0;
 });
 
+describe("profile-driven onboarding entry points", () => {
+  const profiles: { name: string; connections: Omit<DeploymentConnection, "accounts">[] }[] = [
+    { name: "generic defaults", connections: [
+      { id: "microsoft", type: "microsoft", label: "Microsoft", authMethod: "device-code" },
+      { id: "gmail", type: "gmail", label: "Google", authMethod: "app-password" },
+      { id: "github", type: "github", label: "GitHub", authMethod: "pat" },
+      { id: "jira-cloud", type: "jira", label: "Jira Cloud", authMethod: "cloud-api-token" },
+      { id: "hackernews", type: "hackernews", label: "Hacker News", authMethod: "none" },
+    ] },
+    { name: "a synthetic profile", connections: [
+      { id: "issues", type: "jira", label: "Example Issues", authMethod: "mcp-pat",
+        endpoint: "https://issues.example.test/mcp" },
+      { id: "model-api", type: "gateway", label: "Example Model API", authMethod: "bearer-key",
+        endpoint: "https://models.example.test/v1" },
+    ] },
+    { name: "a profile without Microsoft or a gateway", connections: [
+      { id: "news", type: "hackernews", label: "News", authMethod: "none" },
+    ] },
+  ];
+
+  it.each(profiles)("walks $name in order from first run and Settings", async ({ connections }) => {
+    vi.mocked(connectionsApi.list).mockResolvedValue({
+      schemaVersion: 1,
+      connections: connections.map((connection) => ({
+        ...connection,
+        accounts: connection.type === "jira" || connection.type === "gateway"
+          ? [{ id: `pending-${connection.id}`, identity: null, status: "pending", legacy: false }]
+          : [],
+      })),
+    });
+    vi.mocked(api.status).mockResolvedValue({ first_sync_started: false } as ServiceStatus);
+
+    async function walk(dialog: HTMLElement) {
+      const pane = within(dialog);
+      for (const [index, connection] of connections.entries()) {
+        expect(await pane.findByRole("heading", { name: connection.label })).toBeTruthy();
+        if (connection.endpoint) {
+          expect(pane.getByText(`Endpoint: ${connection.endpoint}`)).toBeTruthy();
+        }
+        if (connection.type === "gateway" || connection.authMethod === "cloud-api-token") {
+          fireEvent.click(pane.getByRole("button", { name: "Connect" }));
+          if (connection.type === "gateway") {
+            expect(pane.getByLabelText("API key")).toBeTruthy();
+          } else {
+            expect(pane.getByLabelText("Jira Cloud site URL")).toBeTruthy();
+            expect(pane.getByLabelText("Account email")).toBeTruthy();
+            expect(pane.getByLabelText("API token")).toBeTruthy();
+          }
+        }
+        if (index < connections.length - 1) fireEvent.click(pane.getByRole("button", { name: "Next" }));
+      }
+      expect(pane.getByRole("button", { name: "Start first sync" })).toBeTruthy();
+    }
+
+    const app = renderWithClient(<App />);
+    const firstRun = await screen.findByRole("dialog", { name: "Onboarding" });
+    await walk(firstRun);
+    fireEvent.click(within(firstRun).getByRole("button", { name: "Done" }));
+    app.unmount();
+
+    renderWithClient(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    const settings = await screen.findByRole("dialog", { name: "Settings" });
+    fireEvent.click(within(settings).getByRole("button", { name: "Onboarding" }));
+    await walk(settings);
+    expect(screen.queryByRole("dialog", { name: "Onboarding" })).toBeNull();
+    if (!connections.some((connection) => connection.type === "gateway")) {
+      expect(authApi.gatewayHealth).not.toHaveBeenCalled();
+    }
+  });
+});
+
 describe("the auto-opened wizard survives the sign-in it was opened for (#167)", () => {
+  it("leaves optional gateways alone until an assigned job needs a particular gateway", async () => {
+    const gateway = (id: string): DeploymentConnection => ({
+      id, type: "gateway", authMethod: "bearer-key", label: id,
+      endpoint: `https://${id}.example.test/v1`, accounts: [],
+    });
+    vi.mocked(connectionsApi.list).mockResolvedValue({
+      schemaVersion: 1, connections: [gateway("optional"), gateway("required")],
+    });
+    const { client } = renderWithClient(<App />);
+    await waitFor(() => expect(client.getQueryData(keys.gatewayHealth)).toMatchObject({ state: "ok" }));
+    expect(screen.queryByRole("dialog", { name: "Onboarding" })).toBeNull();
+
+    vi.mocked(authApi.gatewayHealth).mockResolvedValue({
+      state: "needs_key", providers: [], keys: [], recovery_connection_id: "removed",
+    });
+    await act(() => client.invalidateQueries({ queryKey: keys.gatewayHealth }));
+    expect(screen.queryByRole("dialog", { name: "Onboarding" })).toBeNull();
+
+    vi.mocked(authApi.gatewayHealth).mockResolvedValue({
+      state: "needs_key", providers: [], keys: [], recovery_connection_id: "required",
+    });
+    await act(() => client.invalidateQueries({ queryKey: keys.gatewayHealth }));
+    const dialog = await screen.findByRole("dialog", { name: "Onboarding" });
+    expect(within(dialog).getByRole("heading", { name: "required" })).toBeTruthy();
+  });
+
   it("opens the affected tenant without probing a legacy session bound to the previous target", async () => {
     const account = { id: "a", identity: "test@example.org", status: "connected" as const, legacy: false };
     vi.mocked(connectionsApi.list).mockResolvedValue({
@@ -144,7 +243,7 @@ describe("the auto-opened wizard survives the sign-in it was opened for (#167)",
     });
     vi.mocked(authApi.graphHealth).mockClear();
     renderWithClient(<App />);
-    await screen.findByRole("dialog", { name: "Connect wizard" });
+    await screen.findByRole("dialog", { name: "Onboarding" });
     expect(wizard.steps).toEqual(["changed"]);
     expect(authApi.graphHealth).not.toHaveBeenCalled();
   });
@@ -155,7 +254,7 @@ describe("the auto-opened wizard survives the sign-in it was opened for (#167)",
     } as unknown as GraphHealth);
     const { client } = renderWithClient(<App />);
 
-    await screen.findByRole("dialog", { name: "Connect wizard" });
+    await screen.findByRole("dialog", { name: "Onboarding" });
     expect(wizard.mounts).toBe(1);
     expect(wizard.steps).toEqual(["work"]);
 
@@ -164,12 +263,13 @@ describe("the auto-opened wizard survives the sign-in it was opened for (#167)",
     await act(() => client.invalidateQueries({ queryKey: keys.graphHealth }));
     await waitFor(() => expect(client.getQueryData(keys.graphHealth)).toEqual({ state: "ok" }));
 
-    expect(screen.getByRole("dialog", { name: "Connect wizard" })).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Onboarding" });
+    expect(dialog).toBeTruthy();
     expect(wizard.mounts).toBe(1);
 
     // Only the user closes it, and a resolved trigger leaves nothing on disk.
-    fireEvent.click(screen.getByText("Close wizard"));
-    expect(screen.queryByRole("dialog", { name: "Connect wizard" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog", { name: "Onboarding" })).toBeNull();
     expect(window.localStorage.getItem("cos.autoConnectPrompt.dismissed")).toBeNull();
   });
 });
@@ -305,4 +405,25 @@ it("loads the manual at startup and reuses it when Help opens", async () => {
   fireEvent.click(dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!);
   expect(screen.queryByRole("dialog", { name: "Help" })).toBeNull();
   expect(api.manual).toHaveBeenCalledOnce();
+});
+
+it("keeps Settings open on Models until routing changes finish", () => {
+  renderWithClient(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+  fireEvent.click(screen.getByRole("button", { name: "Models" }));
+  const close = screen.getByRole<HTMLButtonElement>("button", { name: "Close" });
+  const about = screen.getByRole<HTMLButtonElement>("button", { name: "About" });
+  act(() => setProfileApplying(true));
+  try {
+    expect(close.disabled).toBe(true);
+    expect(about.disabled).toBe(true);
+    fireEvent.click(about);
+    fireEvent.click(close);
+    expect(screen.getByRole("region", { name: "Models" })).toBeTruthy();
+  } finally {
+    act(() => setProfileApplying(false));
+  }
+  expect(about.disabled).toBe(false);
+  fireEvent.click(close);
+  expect(screen.queryByRole("dialog", { name: "Settings" })).toBeNull();
 });

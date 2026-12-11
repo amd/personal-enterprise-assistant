@@ -19,8 +19,9 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from chief_of_staff.config import ModelSettings, Provider, Tag, WireFormat
-from chief_of_staff.models.catalogue import is_dispatchable, target_for
+from chief_of_staff.config import ModelSettings, ModelSpec, Provider, Tag, WireFormat
+from chief_of_staff.models.assignments import spec_for
+from chief_of_staff.models.catalogue import CatalogueEntry, is_dispatchable, target_for
 
 LIVE_URL = "http://127.0.0.1:13305"
 
@@ -46,19 +47,21 @@ def test_every_tag_is_dispatchable_by_default(settings):
 
 def test_cloud_targets_are_namespaced(settings):
     """Cloud models are dot-namespaced by the provider that discovered them."""
+    settings.assignments[Tag.RANK] = ModelSpec(provider=Provider.CLOUD, model="gpt-6-sol")
     assert target_for(settings, Tag.RANK).startswith(f"{settings.cloud_provider_name}.")
     assert "." not in target_for(settings, Tag.EXTRACT)
 
 
-def test_chat_is_never_local(settings):
-    """chat is the surface with the calendar write path -- it must stay on cloud."""
-    assert settings.assignments[Tag.CHAT].provider is Provider.CLOUD
+def test_every_tag_uses_the_same_local_model_on_first_run(settings):
+    assert {target_for(settings, tag) for tag in Tag} == {"Qwen3-8B-GGUF"}
+    assert all(settings.assignments[tag].provider is Provider.LEMONADE for tag in Tag)
 
 
 def test_anthropic_wire_makes_cloud_tags_undispatchable(settings):
     """Switching the provider to the Anthropic surface must make every cloud
     tag undispatchable, rather than letting it dispatch into a 500."""
     settings.cloud_wire_format = WireFormat.ANTHROPIC
+    settings.assignments[Tag.CHAT] = ModelSpec(provider=Provider.CLOUD, model="Claude")
     undispatchable = [t for t in Tag if not is_dispatchable(settings, t)]
     assert undispatchable, "cloud tags should become undispatchable"
     assert all(
@@ -69,6 +72,7 @@ def test_anthropic_wire_makes_cloud_tags_undispatchable(settings):
 def test_openai_wire_dispatches_everything(settings):
     """The default: the OpenAI surface is callable, so no tag is blocked."""
     assert settings.cloud_wire_format is WireFormat.OPENAI
+    settings.assignments[Tag.RANK] = ModelSpec(provider=Provider.CLOUD, model="gpt-6-sol")
     assert all(is_dispatchable(settings, tag) for tag in Tag)
 
 
@@ -81,9 +85,11 @@ def test_reasoning_models_have_room_to_think(settings):
 
 def test_newer_gateway_models_use_max_completion_tokens(settings):
     """The gateway 426s on max_tokens for its newer deployments."""
-    for tag, spec in settings.assignments.items():
-        if spec.provider is Provider.CLOUD:
-            assert spec.budget_param == "max_completion_tokens", tag
+    entry = CatalogueEntry(
+        name="example.gpt-6-sol", model="gpt-6-sol", provider_name="example",
+        recipe="cloud", downloaded=True, wire_format=WireFormat.OPENAI,
+    )
+    assert spec_for(settings, Tag.RANK, entry).budget_param == "max_completion_tokens"
 
 
 @requires_lemonade
@@ -125,9 +131,8 @@ class TestPerTagProvider:
 
     @staticmethod
     def _settings(**spec_kwargs):
-        from chief_of_staff.config import ModelSpec
-
         settings = ModelSettings()
+        settings.assignments[Tag.RANK] = ModelSpec(provider=Provider.CLOUD, model="gpt-6-sol")
         settings.assignments[Tag.SUMMARIZE] = ModelSpec(
             provider=Provider.CLOUD, model="glm-5.2", **spec_kwargs
         )

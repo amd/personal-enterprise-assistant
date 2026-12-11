@@ -137,6 +137,11 @@ def test_web_search_and_legacy_assignments_keep_one_account(tmp_path, monkeypatc
     accounts = gateways.verified_accounts(db)
     owner = gateways.legacy_owner(db, accounts)
     assert owner == accounts[0][1].id
+    aliases = frozenset({"amdoai"})
+    assert gateways.recovery_target(db, aliases) == (aliases, None)
+    accounts[0][1].store().delete("gateway.key")
+    assert gateways.recovery_target(db, aliases) == (frozenset(), spec.id)
+    accounts[0][1].store().set("gateway.key", "first")
     assert set(name for name, *_ in gateways.routes(accounts, owner)) == {
         "amdoai",
         "amdonprem",
@@ -146,6 +151,7 @@ def test_web_search_and_legacy_assignments_keep_one_account(tmp_path, monkeypatc
     repo.remove(accounts[0][1])
     surviving = gateways.verified_accounts(db)
     assert gateways.legacy_owner(db, surviving) == owner
+    assert gateways.recovery_target(db, aliases) == (frozenset(), None)
     assert [name for name, *_ in gateways.routes(surviving, owner)] == [
         gateways.provider_name(surviving[0][1])
     ]

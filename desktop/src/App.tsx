@@ -20,10 +20,12 @@ import {
   useGatewayHealth,
   useGraphHealth,
   useProposals,
+  useServiceStatus,
   useTasks,
 } from "./hooks/useApi";
 import { useChatsPaneCollapsed } from "./hooks/useChatsPaneCollapsed";
 import { useCurrentTask } from "./hooks/useCurrentTask";
+import { useProfileApplying } from "./hooks/useProfileApply";
 import { useDemoMode } from "./hooks/useDemoMode";
 import { useWideNav } from "./hooks/useMediaQuery";
 import { useTheme } from "./hooks/useTheme";
@@ -34,8 +36,8 @@ import { diagnostic } from "./lib/diagnostics";
 
 // An expired sibling needs its own connection's screen even if an earlier
 // connection of the same type is healthy.
-function promptConnection(connections: DeploymentConnection[], type: "microsoft" | "gateway") {
-  const matching = connections.filter((connection) => connection.type === type);
+function microsoftPromptConnection(connections: DeploymentConnection[]) {
+  const matching = connections.filter((connection) => connection.type === "microsoft");
   return matching.find((connection) => connection.accounts.some((account) => account.status === "reauth_required"))
     ?? matching[0];
 }
@@ -55,45 +57,32 @@ export default function App() {
   const manual = useManual();
   const [helpOpen, setHelpOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const profileApplying = useProfileApplying();
   // The nav's search, held here so the chat can highlight what it matched.
   const [taskQuery, setTaskQuery] = useState("");
-  // Opened by itself when the Microsoft session dies; the manual path is the
-  // Onboarding section in Settings.
-  //
-  // The automatic half exists because one credential sits behind mail,
-  // calendar and Teams, so a revoked session takes all three down at once
-  // with nothing on screen to say why -- and the fix was a button two levels
-  // into Settings that you had to already suspect to go looking for.
-  //
-  // The trigger reads `GET /auth/graph/health`, never `/auth/status`. That
-  // route checks five of six connectors over the network, serially, and its
-  // Teams row rotates the Graph refresh token on every call, so polling it
-  // would be expensive and would churn the very credential being asked
-  // about. `useAutoConnectPrompt` holds the rules -- it opens on `expired`
-  // and `needs_sign_in`, and why the other states are excluded is documented
-  // there.
-  //
+  // First run starts at the top of the profile. Credential recovery opens
+  // the affected connection and only probes legacy health when needed.
+  const status = useServiceStatus();
   const directory = useConnections();
   const connections = directory.isError ? [] : directory.data?.connections ?? [];
-  const microsoft = promptConnection(connections, "microsoft");
-  const gateway = promptConnection(connections, "gateway");
+  const microsoft = microsoftPromptConnection(connections);
   const expiredMicrosoft = microsoft?.accounts.some((a) => a.status === "reauth_required");
-  const expiredGateway = gateway?.accounts.some((a) => a.status === "reauth_required");
   const useLegacyGraph = !expiredMicrosoft && canReadLegacyHealth(microsoft);
-  const useLegacyGateway = !expiredGateway && canReadLegacyHealth(gateway);
   const graphHealth = useGraphHealth(useLegacyGraph);
-  const gatewayHealth = useGatewayHealth(useLegacyGateway);
+  const gatewayHealth = useGatewayHealth(connections.some((connection) => connection.type === "gateway"));
+  const gateway = connections.find((connection) => connection.type === "gateway"
+    && connection.id === gatewayHealth.data?.recovery_connection_id);
   const graphTrigger = useLegacyGraph ? graphHealth : {
     isLoading: false, isError: false,
     data: microsoft ? { state: expiredMicrosoft ? "expired" as const :
       microsoft.accounts.some((a) => a.status === "connected") ? "ok" as const : "needs_sign_in" as const } : undefined,
   };
-  const gatewayTrigger = useLegacyGateway ? gatewayHealth : {
-    isLoading: false, isError: false,
-    data: gateway ? { state: !expiredGateway && gateway.accounts.some((a) => a.status === "connected")
-      ? "ok" as const : "needs_key" as const } : undefined,
-  };
-  const autoPrompt = useAutoConnectPrompt(graphTrigger, gatewayTrigger);
+  // Only open a credential form for the connection identified by the backend.
+  const gatewayTrigger = gatewayHealth.data?.state === "needs_key" && !gateway
+    ? { ...gatewayHealth, data: undefined } : gatewayHealth;
+  const firstRun = status.isPending ? null :
+    status.data?.first_sync_started === false && connections.length > 0;
+  const autoPrompt = useAutoConnectPrompt(graphTrigger, gatewayTrigger, firstRun);
   // A dialog, like Settings, rather than a pane: a stage breakdown is seven
   // rows of five columns and neither rail is wide enough to hold one without
   // wrapping the thing being compared.
@@ -274,6 +263,7 @@ export default function App() {
         <Modal
           title="Settings"
           detail={SETTINGS_SUBTITLE}
+          closeDisabled={profileApplying}
           width={880}
           centered
           onClose={() => setSettingsOpen(false)}
@@ -282,18 +272,13 @@ export default function App() {
         </Modal>
       )}
 
-      {/* Automatic opens only. The gate latches it open until the user closes
-          it, and records a dismissal only for a trigger still live at close;
-          see `useAutoConnectPrompt`. Keyed on the step so that closing the
-          gateway screen while Graph still needs attention remounts at the
-          Microsoft screen rather than leaving the user where they were. The
-          provider tells the Microsoft screen no click is in the chain; see
-          `autoOpened.ts`. */}
+      {/* A different trigger starts a new wizard instance at its own connection. */}
       {autoPrompt.open && (
         <AutoOpenedContext.Provider value={true}>
           <ConnectWizard
-            key={autoPrompt.step}
-            initialConnectionId={autoPrompt.step === 0 ? gateway?.id : microsoft?.id}
+            key={autoPrompt.trigger}
+            initialConnectionId={autoPrompt.trigger === "gateway" ? gateway?.id :
+              autoPrompt.trigger === "graph" ? microsoft?.id : undefined}
             onClose={autoPrompt.dismiss}
           />
         </AutoOpenedContext.Provider>

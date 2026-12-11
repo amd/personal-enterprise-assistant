@@ -16,7 +16,10 @@ installation and use the model picker to select a model available to that instal
 Search embeddings are not a tag; they use `ModelSettings.embedding_model`
 (`nomic-embed-text-v1-GGUF` by default) on `/api/v1/embeddings`.
 
-Assignments can be changed in the app (Demo mode's model picker or profiles) or via
+All eight jobs start with the local `Qwen3-8B-GGUF` model. Private, Balanced and
+Turbo each remember their own per-job choices on this device.
+
+Assignments can be changed in **Settings → Models**, in Demo mode, or via
 `PUT /models/{tag}`. A change is checked against Lemonade's catalogue before it is
 stored, and is refused (`AssignmentRejected`) for a model that cannot serve the tag.
 `cos lemonade policy` prints the current table and confirms each model is still in

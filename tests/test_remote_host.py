@@ -20,7 +20,7 @@ from typing import Any
 import httpx
 import pytest
 
-from chief_of_staff.config import ModelSettings, Settings, Tag
+from chief_of_staff.config import ModelSettings, ModelSpec, Provider, Settings, Tag
 from chief_of_staff.models.assignments import hydrate, set_embedding_host, set_host
 from chief_of_staff.models.router import ModelRouter
 from chief_of_staff.storage.db import connect
@@ -162,10 +162,12 @@ class TestSetHostAppliesInPlaceAndPersists:
         assert SettingsRepo(db).assignment_overrides()["classify"]["host"] == REMOTE
 
     def test_a_cloud_tag_s_host_survives_a_restart(self, db: Any) -> None:
-        """`chat`'s build default leaves `provider_name` empty. Stored as-is it
+        """A configured cloud default can leave `provider_name` empty. Stored as-is it
         would be refused by `hydrate` (issue #71) and the host lost with it,
         so `set_host` pins the provider it was looking at when it wrote."""
-        set_host(ModelSettings(), db, Tag.CHAT, REMOTE)
+        settings = ModelSettings()
+        settings.assignments[Tag.CHAT] = ModelSpec(provider=Provider.CLOUD, model="gpt-6-sol")
+        set_host(settings, db, Tag.CHAT, REMOTE)
         assert SettingsRepo(db).assignment_overrides()["chat"]["provider_name"] == "amdoai"
 
         restarted = Settings()
@@ -180,9 +182,13 @@ class TestSetHostAppliesInPlaceAndPersists:
             {"provider": "cloud", "model": "gpt-6-sol", "provider_name": "", "host": REMOTE},
         )
         restarted = Settings()
-        hydrate(restarted, db)
-        assert restarted.models.assignments[Tag.CHAT].host == REMOTE
-        assert restarted.models.assignments[Tag.CHAT].model == "gpt-6-sol"
+        current_default = restarted.models.assignments[Tag.CHAT]
+        assert current_default.provider is Provider.LEMONADE
+        assert hydrate(restarted, db) == [Tag.CHAT]
+        assert restarted.models.assignments[Tag.CHAT] == current_default.model_copy(
+            update={"host": REMOTE}
+        )
+        assert hydrate(restarted, db) == []
 
 
 class TestSetEmbeddingHostAppliesInPlaceAndPersists:

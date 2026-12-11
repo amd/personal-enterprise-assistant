@@ -16,7 +16,7 @@ from typing import ClassVar
 import pytest
 
 from chief_of_staff import readiness
-from chief_of_staff.config import Settings
+from chief_of_staff.config import ModelSpec, Provider, Settings, Tag
 from chief_of_staff.readiness import Readiness, State, Step
 
 
@@ -247,6 +247,9 @@ class TestModelAssignmentsStep:
         from chief_of_staff.config import Tag
         from chief_of_staff.models.catalogue import target_for
 
+        settings.models.assignments[Tag.DICTATE] = ModelSpec(
+            provider=Provider.LEMONADE, model="Qwen3-4B-Instruct-2507-GGUF"
+        )
         entries = [
             e for e in self._all_targets(settings)
             if e.name != target_for(settings.models, Tag.DICTATE)
@@ -292,8 +295,7 @@ class TestChatContextStep:
         )
 
     def test_a_cloud_chat_tag_is_not_applicable(self, settings):
-        """The default: chat on gpt-6-sol. Nothing local to size, so this
-        must read as fine rather than as a warning nobody can act on."""
+        settings.models.assignments[Tag.CHAT] = ModelSpec(provider=Provider.CLOUD, model="chat")
         step = readiness._chat_context(settings, "http://x")
         assert step.state is State.OK
         assert "not applicable" in step.detail
@@ -400,9 +402,11 @@ class TestCloudProviderKeyLookup:
 
     @pytest.fixture
     def settings(self, tmp_path):
-        return Settings(data_dir=tmp_path, models={
+        settings = Settings(data_dir=tmp_path, models={
             "cloud_base_url": "https://llm-api.example.test/OpenAI",
         })
+        settings.models.assignments[Tag.CHAT] = ModelSpec(provider=Provider.CLOUD, model="chat")
+        return settings
 
     @staticmethod
     def _capture(monkeypatch):

@@ -327,6 +327,11 @@ def _cloud_provider(settings: Settings, base_url: str) -> Step:
     registers fine and discovers zero models, which is the shape of success
     with none of the substance.
     """
+    from .config import Provider
+
+    if all(spec.provider is not Provider.CLOUD for spec in settings.models.assignments.values()):
+        return Step("cloud provider", State.OK, "All jobs use local models.")
+
     remedy = "cos lemonade provider"
     if not base_url:
         return Step("cloud provider", State.WARN, "cannot check, Lemonade not running", remedy)
@@ -448,7 +453,7 @@ def _chat_context(settings: Settings, base_url: str) -> Step:
 
     Only relevant when chat is local at all -- a cloud tag's context is the
     gateway's problem, not this machine's, so this step reports OK (nothing
-    to check) rather than WARN for the common case of `chat` on `gpt-6-sol`.
+    to check) when chat is assigned to a gateway.
     """
     from .config import Provider, Tag
     from .models.catalogue import target_for

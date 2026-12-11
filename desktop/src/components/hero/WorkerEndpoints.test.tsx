@@ -1,18 +1,21 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
+import { ON_PREM_PROVIDER } from "./tiers";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithClient } from "../../test/renderWithClient";
-import { WorkerEndpoints } from "./WorkerEndpoints";
+import { RoutingProfiles, WorkerEndpoints } from "./WorkerEndpoints";
 import { useSyncState } from "../SyncListener";
 import { api } from "../../lib/api";
+
+const onPremModel = `${ON_PREM_PROVIDER}.summarizer`;
 
 vi.mock("../../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api")>();
   return {
     ...actual,
-    api: { ...actual.api, models: vi.fn(), usage: vi.fn(), assignModel: vi.fn() },
+    api: { ...actual.api, models: vi.fn(), usage: vi.fn(), assignModel: vi.fn(), resetModel: vi.fn() },
   };
 });
 
@@ -61,32 +64,23 @@ function liveStage(name: string) {
   };
 }
 
-/**
- * The live config as shipped, which is deliberately NOT the illustrative
- * table in issue #111: `summarize` runs on the on-prem box today and `rank`
- * runs in the cloud. Eight tags, not the mockup's five -- `config.py:36-45`
- * is the list, and `ModelPanel.tsx:12`'s "Six rows" comment is stale.
- *
- * This is also exactly the `balanced` profile's routing table (local,
- * local, cloud, local, onprem, cloud, cloud, cloud), so most tests below see
- * "Balanced" pressed.
- */
+/** An existing installation with personal assignments across three endpoints. */
 const STATUS = {
-  cloud_provider: "amdoai",
+  cloud_provider: "example",
   assignments: [
-    { tag: "classify", target: "Qwen3-8B-GGUF", model: "Qwen3-8B-GGUF", placement: "local", last_used: null },
-    { tag: "extract", target: "Qwen3-8B-GGUF", model: "Qwen3-8B-GGUF", placement: "local", last_used: null },
-    { tag: "associate", target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud", last_used: null },
+    { tag: "classify", target: "local-model", model: "local-model", placement: "local", last_used: null },
+    { tag: "extract", target: "local-model", model: "local-model", placement: "local", last_used: null },
+    { tag: "associate", target: "example.chat-model", model: "chat-model", placement: "cloud", last_used: null },
     { tag: "dictate", target: "whisper-base", model: "whisper-base", placement: "local", last_used: null },
-    { tag: "summarize", target: "amdonprem.GLM-5.3-Flash", model: "GLM-5.3-Flash", placement: "cloud", last_used: null },
-    { tag: "rank", target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud", last_used: null },
-    { tag: "code_review", target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud", last_used: null },
-    { tag: "chat", target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud", last_used: null },
+    { tag: "summarize", target: onPremModel, model: "summarizer", placement: "cloud", last_used: null },
+    { tag: "rank", target: "example.chat-model", model: "chat-model", placement: "cloud", last_used: null },
+    { tag: "code_review", target: "example.chat-model", model: "chat-model", placement: "cloud", last_used: null },
+    { tag: "chat", target: "example.chat-model", model: "chat-model", placement: "cloud", last_used: null },
   ],
   available: [
-    { model: "Qwen3-8B-GGUF", placement: "local", downloaded: true, recipe: "llamacpp" },
-    { model: "amdonprem.GLM-5.3-Flash", placement: "cloud", downloaded: true, recipe: "cloud" },
-    { model: "amdoai.gpt-6-sol", placement: "cloud", downloaded: true, recipe: "cloud" },
+    { model: "local-model", placement: "local", downloaded: true, recipe: "llamacpp" },
+    { model: onPremModel, placement: "cloud", downloaded: true, recipe: "cloud" },
+    { model: "example.chat-model", placement: "cloud", downloaded: true, recipe: "cloud" },
   ],
 };
 
@@ -96,6 +90,16 @@ function usageReport(byTag: unknown[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  const personal = Object.fromEntries(STATUS.assignments.map((row) => [row.tag, row.target]));
+  const turbo = { ...personal, classify: "example.chat-model", extract: "example.chat-model", summarize: "example.chat-model" };
+  localStorage.setItem("cos.routingProfiles.v1", JSON.stringify({
+    selected: "balanced",
+    overrides: {
+      balanced: personal, turbo,
+      private: { ...personal, associate: onPremModel, rank: "local-model",
+        code_review: "local-model", chat: "local-model" },
+    },
+  }));
   models.mockResolvedValue(STATUS as never);
   usage.mockResolvedValue(usageReport([]) as never);
   syncState.mockReturnValue(IDLE as never);
@@ -127,24 +131,21 @@ describe("WorkerEndpoints", () => {
     renderWithClient(<WorkerEndpoints />);
     await screen.findByRole("group", { name: "This laptop" });
 
-    // Four, not three: the live assignments match the Balanced profile
-    // (`STATUS`'s own doc comment above), and Balanced routes `extract` to
-    // Agent Hub, so all four columns carry at least one job.
-    expect(await screen.findByText("8 jobs · 4 endpoints")).toBeTruthy();
+    expect(await screen.findByText(/8 jobs .* 3 endpoints/)).toBeTruthy();
     // The two tags with no entry in `ACTIVITY` fall back to sentence case
     // rather than announcing themselves as the unhandled case.
     expect(screen.getByText("Code review")).toBeTruthy();
     // The exact registry name for a job, shown statically rather than in a
     // dropdown now that the picker moved out of this list. Four tags share
     // the cloud model, so this counts occurrences rather than asserting one.
-    expect(screen.getAllByText("amdoai.gpt-6-sol").length).toBe(4);
-    expect(screen.getByText("amdonprem.GLM-5.3-Flash")).toBeTruthy();
+    expect(screen.getAllByText("example.chat-model").length).toBe(4);
+    expect(screen.getByText(onPremModel)).toBeTruthy();
   });
 
   it("keeps an empty column instead of dropping it, and dims it", async () => {
     models.mockResolvedValue({
       ...STATUS,
-      assignments: STATUS.assignments.filter((row) => !row.target.startsWith("amdonprem")),
+      assignments: STATUS.assignments.filter((row) => !row.target.startsWith(ON_PREM_PROVIDER)),
     } as never);
     renderWithClient(<WorkerEndpoints />);
 
@@ -207,33 +208,10 @@ describe("WorkerEndpoints", () => {
     expect(screen.getByRole("group", { name: "Cloud" })).toBeTruthy();
   });
 
-  it("shows Searching under Agent Hub once Private is applied", async () => {
-    // `extract`'s target is the bare local model name, identical to
-    // `classify`'s -- `tierOf` alone would put it under "This laptop" forever
-    // (`tiers.ts`). `displayTier` is what lets it land under Agent Hub
-    // instead, once the Private profile (which routes `extract` there) is the
-    // one active.
-    let current = STATUS.assignments;
-    assignModel.mockImplementation((tag, model) => {
-      current = current.map((row) => (row.tag === tag ? { ...row, target: model, model } : row));
-      return Promise.resolve({ ...STATUS, assignments: current } as never);
-    });
+  it("shows local Searching on the laptop", async () => {
     renderWithClient(<WorkerEndpoints />);
-
-    const button = await screen.findByRole("button", { name: "Private" });
-    button.click();
-    await vi.waitFor(() =>
-      expect(screen.getByRole("button", { name: "Private" }).getAttribute("aria-pressed")).toBe(
-        "true",
-      ),
-    );
-
-    const agentHub = within(await screen.findByRole("group", { name: "Agent Hub" }));
-    expect(agentHub.getByText("Active")).toBeTruthy();
-
-    const jobs = screen.getByText("Jobs").closest("div")!.parentElement!;
-    const searching = within(jobs).getByText("Searching").closest("li")!;
-    expect(within(searching).getByText("Agent Hub")).toBeTruthy();
+    const searching = (await screen.findByText("Searching")).closest("li")!;
+    expect(within(searching).getByText("This laptop")).toBeTruthy();
   });
 
   it("carries no token figure on the columns", async () => {
@@ -256,7 +234,7 @@ describe("WorkerEndpoints", () => {
   });
 
   describe("the profile row", () => {
-    it("presses Balanced when the live assignments match its table", async () => {
+    it("presses the saved Balanced profile", async () => {
       renderWithClient(<WorkerEndpoints />);
       const balanced = await screen.findByRole("button", { name: "Balanced" });
       expect(balanced.getAttribute("aria-pressed")).toBe("true");
@@ -271,11 +249,11 @@ describe("WorkerEndpoints", () => {
     it("shows the active profile's subtitle instead of the generic one", async () => {
       renderWithClient(<WorkerEndpoints />);
       expect(
-        await screen.findByText("Balanced splits work across all four endpoints"),
+        await screen.findByText("Balanced profile"),
       ).toBeTruthy();
     });
 
-    it("applies Private by reassigning every tag that differs, sequentially", async () => {
+    it("applies a customized Private profile by reassigning every tag that differs, sequentially", async () => {
       // The real endpoint answers with the whole updated table, not a diff --
       // `useAssignModel`'s `onSuccess` writes that reply straight into the
       // cache (`useApi.ts`). A mock that patches a fresh copy of `STATUS` on
@@ -291,37 +269,26 @@ describe("WorkerEndpoints", () => {
       const button = await screen.findByRole("button", { name: "Private" });
       button.click();
 
-      // Private puts everything on this laptop except Searching (Agent Hub,
-      // which resolves to the same local model) and Summarizing (on-prem).
-      // So it moves rank, code_review and chat from cloud to local, and
-      // folds dictate onto the same local model classify/extract already use
-      // (`modelForTier` picks ANY row already on the target tier, not one
-      // keyed to this tag), and moves associate from cloud to on-prem -- five
-      // calls, not eight. summarize is already
-      // on-prem and classify/extract are already on the chosen local model,
-      // so none of those three are touched.
-      await vi.waitFor(() => expect(assignModel).toHaveBeenCalledTimes(5));
-      expect(assignModel).toHaveBeenCalledWith("dictate", "Qwen3-8B-GGUF");
-      expect(assignModel).toHaveBeenCalledWith("rank", "Qwen3-8B-GGUF");
-      expect(assignModel).toHaveBeenCalledWith("code_review", "Qwen3-8B-GGUF");
-      expect(assignModel).toHaveBeenCalledWith("chat", "Qwen3-8B-GGUF");
-      expect(assignModel).toHaveBeenCalledWith("associate", "amdonprem.GLM-5.3-Flash");
+      // Voice keeps its own cleanup model while the other jobs move tiers.
+      await vi.waitFor(() => expect(assignModel).toHaveBeenCalledTimes(4));
+      expect(assignModel).not.toHaveBeenCalledWith("dictate", expect.anything());
+      expect(assignModel).toHaveBeenCalledWith("rank", "local-model");
+      expect(assignModel).toHaveBeenCalledWith("code_review", "local-model");
+      expect(assignModel).toHaveBeenCalledWith("chat", "local-model");
+      expect(assignModel).toHaveBeenCalledWith("associate", onPremModel);
       expect(assignModel).not.toHaveBeenCalledWith("summarize", expect.anything());
 
       const button2 = await screen.findByRole("button", { name: "Private" });
       await vi.waitFor(() => expect(button2.getAttribute("aria-pressed")).toBe("true"));
     });
 
-    it("falls back to Balanced when the assignments match no profile", async () => {
-      // One tag moved off every table -- `summarize` on a local model is
-      // neither Private's on-prem nor Turbo's cloud -- so `activeProfile`
-      // answers null and the control has nothing derived to show. It must
-      // still press exactly one segment, and it must be Balanced.
+    it("starts on Balanced when there is no saved profile", async () => {
+      localStorage.clear();
       models.mockResolvedValue({
         ...STATUS,
         assignments: STATUS.assignments.map((row) =>
           row.tag === "summarize"
-            ? { ...row, target: "Qwen3-8B-GGUF", model: "Qwen3-8B-GGUF", placement: "local" }
+            ? { ...row, target: "local-model", model: "local-model", placement: "local" }
             : row,
         ),
       } as never);
@@ -344,7 +311,7 @@ describe("WorkerEndpoints", () => {
       // happen. The first `PUT` is never resolved here, so what is asserted
       // is strictly what is on screen BEFORE any assignment has landed.
       let release!: (value: unknown) => void;
-      assignModel.mockImplementation(
+      assignModel.mockResolvedValue(STATUS as never).mockImplementationOnce(
         () => new Promise((resolve) => { release = resolve; }) as never,
       );
       renderWithClient(<WorkerEndpoints />);
@@ -353,7 +320,7 @@ describe("WorkerEndpoints", () => {
 
       // `grayscale` is `MachineArt`'s own dimming class, so this is the
       // artwork actually going grey rather than a label claiming it did.
-      for (const name of ["This laptop", "Agent Hub", "On-prem server"]) {
+      for (const name of ["Agent Hub", "On-prem server"]) {
         const column = await screen.findByRole("group", { name });
         await vi.waitFor(() => expect(column.querySelector(".grayscale")).toBeTruthy());
         expect(within(column).getByText("0 of 8 jobs · 0%")).toBeTruthy();
@@ -361,7 +328,7 @@ describe("WorkerEndpoints", () => {
 
       const cloud = await screen.findByRole("group", { name: "Cloud" });
       expect(cloud.querySelector(".grayscale")).toBeNull();
-      expect(within(cloud).getByText("8 of 8 jobs · 100%")).toBeTruthy();
+      expect(within(cloud).getByText("7 of 8 jobs · 88%")).toBeTruthy();
       expect(within(cloud).getByText("Active")).toBeTruthy();
 
       release(STATUS);
@@ -391,22 +358,105 @@ describe("WorkerEndpoints", () => {
       const button = await screen.findByRole("button", { name: "Turbo" });
       button.click();
 
-      // Named jobs, not a bare server sentence: Turbo moves the four tags
-      // that are not already on the cloud, all four are refused by the same
+      // Named jobs, not a bare server sentence: Turbo moves the three eligible tags
+      // that are not already on the cloud, all three are refused by the same
       // message, and the tooltip folds them into one sentence rather than
       // repeating it four times (`describeApplyFailures`).
       const warning = await screen.findByTitle(
-        "Data ingestion, Searching, Voice and Summarizing stayed where they were: " +
+        "Data ingestion, Searching and Summarizing stayed where they were: " +
           "This model cannot serve code_review.",
       );
       expect(warning).toBeTruthy();
     });
   });
 
+  it("remembers separate job choices across demo, Settings and restart", async () => {
+    localStorage.clear();
+    const legacy = "example.chat-model";
+    const voice = "Gemma-3-4B-it-GGUF";
+    const defaultVoice = "local-model";
+    const available = [...STATUS.available,
+      { model: voice, placement: "local", recipe: "llamacpp", downloaded: true },
+    ];
+    const rows = STATUS.assignments.map((row) => ({
+      ...row,
+      target: row.tag === "dictate" ? defaultVoice : row.tag === "summarize" ? legacy : row.target,
+      placement: row.tag === "summarize" ? "cloud" : row.placement,
+      overridden: row.tag === "summarize",
+    }));
+    function response() {
+      return { ...STATUS, assignments: rows.map((row) => ({ ...row })), available } as never;
+    }
+    function change(tag: string, model: string, overridden: boolean) {
+      const row = rows.find((item) => item.tag === tag)!;
+      Object.assign(row, { target: model, model, overridden,
+        placement: available.find((item) => item.model === model)?.placement ?? "local" });
+      return response();
+    }
+    models.mockImplementation(async () => response());
+    assignModel.mockImplementation(async (tag, model) => change(tag, model, true));
+    vi.mocked(api.resetModel).mockImplementation(async (tag) => change(tag, tag === "dictate" ? defaultVoice : "local-model", false));
+
+    const demo = renderWithClient(<WorkerEndpoints />);
+    async function selectProfile(name: string) {
+      const button = await screen.findByRole<HTMLButtonElement>("button", { name });
+      fireEvent.click(button);
+      await waitFor(() => {
+        expect(button.getAttribute("aria-pressed")).toBe("true");
+        expect(button.disabled).toBe(false);
+      });
+    }
+    await selectProfile("Turbo");
+    expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model");
+    fireEvent.click(screen.getByRole("button", { name: "Model assigned to dictate" }));
+    fireEvent.click(await screen.findByRole("option", { name: new RegExp(voice) }));
+    await waitFor(() => expect(rows.find((row) => row.tag === "dictate")!.target).toBe(voice));
+
+    demo.unmount();
+    renderWithClient(<RoutingProfiles />);
+    expect((await screen.findByRole("button", { name: "Turbo" })).getAttribute("aria-pressed")).toBe("true");
+    await selectProfile("Balanced");
+    expect(rows.find((row) => row.tag === "summarize")!.target).toBe(legacy);
+    expect(rows.find((row) => row.tag === "dictate")!.target).toBe(defaultVoice);
+    // Reset a migrated override to Balanced's own recipe, then verify it stays cleared.
+    fireEvent.click(screen.getByRole("button", { name: /reset summarize/i }));
+    await waitFor(() => expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model"));
+    await selectProfile("Turbo");
+    expect(rows.find((row) => row.tag === "dictate")!.target).toBe(voice);
+    fireEvent.click(screen.getByRole("button", { name: /reset dictate/i }));
+    await waitFor(() => expect(rows.find((row) => row.tag === "dictate")!.target).toBe(defaultVoice));
+    await selectProfile("Balanced");
+    expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model");
+    await selectProfile("Turbo");
+    expect(rows.find((row) => row.tag === "dictate")!.target).toBe(defaultVoice);
+  });
+
+  it("identifies unapplied jobs after reopening Settings and retries only those jobs", async () => {
+    let rows = STATUS.assignments;
+    models.mockImplementation(async () => ({ ...STATUS, assignments: rows } as never));
+    let refuse = true;
+    assignModel.mockImplementation(async (tag, target) => {
+      if (refuse && tag === "extract") throw new Error("Gateway unavailable");
+      rows = rows.map((row) => tag === row.tag ? { ...row, model: target, target, placement: "cloud" } : row);
+      return { ...STATUS, assignments: rows } as never;
+    });
+    const first = renderWithClient(<RoutingProfiles />);
+    fireEvent.click(await screen.findByRole("button", { name: "Turbo" }));
+    await screen.findByText(/Searching stayed where it was: Gateway unavailable/);
+    first.unmount();
+    renderWithClient(<RoutingProfiles />);
+    expect(await screen.findByText("Assignments differ for Searching.")).toBeTruthy();
+    assignModel.mockClear();
+    refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry Turbo" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Retry Turbo" })).toBeNull());
+    expect(assignModel.mock.calls).toEqual([["extract", "example.chat-model"]]);
+  });
+
   describe("the per-job model picker", () => {
     it("spins the clicked profile's own icon and disables the whole bar", async () => {
       let release!: (value: unknown) => void;
-      assignModel.mockImplementation(
+      assignModel.mockResolvedValue(STATUS as never).mockImplementationOnce(
         () => new Promise((resolve) => { release = resolve; }) as never,
       );
       renderWithClient(<WorkerEndpoints />);
@@ -435,7 +485,7 @@ describe("WorkerEndpoints", () => {
       // sits still for the length of up to seven of them. Resolved by hand so
       // the in-flight state is observable rather than a race.
       let release!: (value: unknown) => void;
-      assignModel.mockImplementation(
+      assignModel.mockResolvedValue(STATUS as never).mockImplementationOnce(
         () => new Promise((resolve) => { release = resolve; }) as never,
       );
       renderWithClient(<WorkerEndpoints />);
@@ -454,29 +504,28 @@ describe("WorkerEndpoints", () => {
     });
 
 
-    it("offers an endpoint's model even when the catalogue has dropped it", async () => {
-      // The one-way door. `available` carries an on-prem model only while a
-      // tag is assigned to it (`api/routes/models.py:103-122` merges config's
-      // assignments in as a floor; the provider itself discovers nothing
-      // here). Once a profile moves the last job off on-prem, both the
-      // assignment and the catalogue row are gone -- and a picker built from
-      // `available` alone would have no way to offer the endpoint back.
+    it("offers only the models in the live catalogue or assigned to a job", async () => {
+      const current = "team.current";
+      const offered = "team.alternative";
+      const local = "local-model";
       models.mockResolvedValue({
         ...STATUS,
-        assignments: STATUS.assignments.map((row) =>
-          row.tag === "summarize"
-            ? { ...row, target: "amdoai.gpt-6-sol", model: "gpt-6-sol", placement: "cloud" }
-            : row,
-        ),
-        available: STATUS.available.filter((row) => !row.model.startsWith("amdonprem.")),
+        assignments: STATUS.assignments.map((row) => row.tag === "summarize"
+          ? { ...row, target: current, placement: "cloud" }
+          : { ...row, target: local, placement: "local" }),
+        available: [
+          { model: local, placement: "local" },
+          { model: offered, placement: "cloud" },
+        ],
       } as never);
       renderWithClient(<WorkerEndpoints />);
-
-      const picker = await screen.findByRole("button", { name: "Model assigned to summarize" });
-      picker.click();
+      fireEvent.click(await screen.findByRole("button", { name: "Model assigned to summarize" }));
 
       const menu = within(await screen.findByRole("listbox", { name: "Model assigned to summarize" }));
-      expect(menu.getByRole("option", { name: /amdonprem\.GLM-5\.3-Flash/ })).toBeTruthy();
+      expect(menu.getAllByRole("option")).toHaveLength(3);
+      for (const model of [current, offered, local]) {
+        expect(menu.getByRole("option", { name: new RegExp(model) })).toBeTruthy();
+      }
     });
   });
 });

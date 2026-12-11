@@ -210,9 +210,15 @@ class ModelRouter:
         # something else. There is nothing to check the dispatch against after
         # this point, which is the whole simplification direct calling buys.
         if self._prepare_models:
-            self._prepare(
-                target, "chat", base, cloud=spec.provider is Provider.CLOUD,
-                non_thinking=tag is Tag.DICTATE,
+            from ..config import get_settings
+            from .activities import activities_for, job_requirement
+
+            activities_for(base, api_key=self._api_key).wait(
+                job_requirement(
+                    target, spec, self._settings.assignments[Tag.CHAT], tag,
+                    get_settings().lemonade.chat_context_size,
+                ),
+                timeout=self._timeout,
             )
         payload = self._post("/api/v1/chat/completions", body, base_url=base)
         completion = _parse(payload, tag, target)
@@ -325,7 +331,11 @@ class ModelRouter:
 
         base = (self._settings.embedding_host or self._base_url).rstrip("/")
         if self._prepare_models:
-            self._prepare(self._settings.embedding_model, "embedding", base)
+            from .activities import ModelRequirement, activities_for
+
+            activities_for(base, api_key=self._api_key).wait(
+                ModelRequirement(self._settings.embedding_model, "embedding"), timeout=self._timeout
+            )
         payload = self._post(
             "/api/v1/embeddings",
             {
@@ -366,17 +376,6 @@ class ModelRouter:
                 f"{sorted(got)} dimensions, expected {expected}",
             )
         return ordered
-
-    def _prepare(
-        self, model: str, label: str, base: str, *,
-        cloud: bool = False, non_thinking: bool = False,
-    ) -> None:
-        from .activities import ModelRequirement, activities_for
-
-        activities_for(base, api_key=self._api_key).wait(
-            ModelRequirement(model, label, cloud=cloud, non_thinking=non_thinking),
-            timeout=self._timeout,
-        )
 
     # -- provenance -------------------------------------------------------
 
