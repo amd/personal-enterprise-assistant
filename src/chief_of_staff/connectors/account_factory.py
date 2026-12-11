@@ -24,8 +24,13 @@ from .shared import SharedConnector
 from .teams import TeamsConnector
 
 
+def account_graph(account: ConnectionAccount, spec: ConnectionSpec) -> GraphClient:
+    return GraphClient(GraphAuth(account.store(), tenant=str(spec.tenant_id or "organizations")))
+
+
 def build_scoped_connector(
-    account: ConnectionAccount, spec: ConnectionSpec, source: str
+    account: ConnectionAccount, spec: ConnectionSpec, source: str, *,
+    graph: GraphClient | None = None,
 ) -> Connector:
     if not account.usable(spec):
         raise ValueError("Reconnect this account before syncing.")
@@ -48,8 +53,7 @@ def build_scoped_connector(
             raise ValueError("The Jira endpoint changed. Reconnect this account.")
         return JiraConnector(client)
     if spec.type == "microsoft":
-        auth = GraphAuth(store, tenant=str(spec.tenant_id or "organizations"))
-        graph = GraphClient(auth)
+        graph = graph or account_graph(account, spec)
         if source == "outlook_calendar":
             return OutlookCalendarConnector(graph)
         if source == "outlook_mail":
@@ -59,5 +63,5 @@ def build_scoped_connector(
         if source == "shared":
             return SharedConnector(graph)
         if source == "teams":
-            return TeamsConnector(SkypeClient(auth, store), graph)
+            return TeamsConnector(SkypeClient(graph.auth, store), graph)
     raise ValueError(f"Unsupported source {source} for {spec.type}.")

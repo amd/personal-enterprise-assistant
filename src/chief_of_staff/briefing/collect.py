@@ -37,7 +37,7 @@ from ..integrations.github.client import GitHubClient
 from ..integrations.graph.client import GraphClient
 from ..models.router import ModelRouter, extract_json
 from ..progress_feed import friendly_error, set_current_source, short_model, source_label
-from ..signals.org_chain import as_distance_map, as_id_map, build_chain
+from ..signals.org_chain import as_distance_map, as_id_map, lookup_chain
 from ..storage.items_repo import ItemsRepo, WriteResult
 from ..storage.org_chain_repo import OrgChainRepo
 from ..storage.reviews_repo import ReviewsRepo
@@ -136,7 +136,9 @@ class CollectResult:
         return tuple(r.source for r in self.results if r.contributed)
 
 
-def resolve_identity(client: GraphClient, *, with_chain: bool = True) -> Identity:
+def resolve_identity(
+    client: GraphClient, *, with_chain: bool = True, known_address: str = ""
+) -> Identity:
     """The signed-in user and their reporting chain.
 
     Degrades rather than fails. Without Graph there is no chain, which costs
@@ -147,26 +149,50 @@ def resolve_identity(client: GraphClient, *, with_chain: bool = True) -> Identit
         return Identity(error="Not signed in to Microsoft Graph.")
     try:
         profile = client.me()
-        me = (profile.get("mail") or profile.get("userPrincipalName") or "").lower()
+        me = (profile.get("mail") or profile.get("userPrincipalName") or known_address).lower()
     except Exception as exc:
         emit("collect.identity.failed", error=str(exc))
+        if known_address:
+            return Identity(me=known_address, error="Reporting chain unavailable.")
         return Identity(error=str(exc))
 
     if not with_chain:
         return Identity(me=me)
 
     try:
-        people = build_chain(client)
+        people, complete = lookup_chain(client, profile)
     except Exception as exc:
         emit("collect.chain.failed", error=str(exc))
-        return Identity(me=me, error=str(exc))
+        return Identity(me=me, error="Reporting chain unavailable.")
 
     return Identity(
         me=me,
         chain=as_distance_map(people),
         chain_ids=as_id_map(people),
         people=tuple((p.address, p.display_name, p.distance, p.relation) for p in people),
+        error="" if complete else "Some reporting-chain information is unavailable.",
     )
+
+
+def _collection_identities(
+    connectors: list[Connector], *, with_chain: bool, targeted: bool, graph: GraphClient | None
+) -> dict[str, Identity]:
+    """Resolve each directory once. Only the legacy identity serves unbound sources."""
+    resolved: dict[str, Identity] = {}
+    for connector in connectors:
+        if not isinstance(connector, AccountConnector) or connector.graph is None:
+            continue
+        namespace = "" if connector.legacy else connector.namespace
+        if namespace not in resolved:
+            resolved[namespace] = resolve_identity(
+                connector.graph, with_chain=with_chain, known_address=connector.identity.lower()
+            )
+        account_identity = resolved[namespace]
+        connector.chain = account_identity.chain
+        connector.chain_ids = account_identity.chain_ids
+    if not targeted and not any(isinstance(c, AccountConnector) for c in connectors):
+        resolved[""] = resolve_identity(graph or GraphClient(), with_chain=with_chain)
+    return resolved
 
 
 def _source_detail(r: FetchResult) -> dict[str, object]:
@@ -240,8 +266,8 @@ def _log_identity(identity: Identity) -> None:
         parts.append(f"{word} {shown}{more}")
     if parts:
         log_line("org chain: " + " · ".join(parts))
-    elif identity.error:
-        log_line(f"org chain: {friendly_error(identity.error)}", level="warn")
+    if identity.error:
+        log_line("org chain: some reporting-chain information is unavailable", level="warn")
 
 
 def _log_source_done(r: FetchResult) -> None:
@@ -780,22 +806,21 @@ def collect(
     if runs_repo is not None:
         runs_repo.start(run_id, window, trigger=trigger)
 
-    graph_client = graph or GraphClient()
     log_line("identity: looking up you and your org chain…", force=True)
     with stages.span(IDENTITY) as identity_span:
-        identity = (
-            Identity() if account_target else resolve_identity(graph_client, with_chain=with_chain)
+        identities = _collection_identities(
+            connectors, with_chain=with_chain, targeted=account_target is not None, graph=graph
         )
-        identity_span.items_out = len(identity.people)
-        if identity.error:
+        identity = identities.get("", Identity())
+        for namespace, current in identities.items():
+            _log_identity(current)
+            if chain_repo is not None:
+                chain_repo.replace(current.people, namespace=namespace)
+        identity_span.items_out = sum(len(current.people) for current in identities.values())
+        identity_errors = [current.error for current in identities.values() if current.error]
+        if identity_errors:
             identity_span.outcome = "degraded"
-            identity_span.error = identity.error[:500]
-    _log_identity(identity)
-    if chain_repo is not None:
-        # Cached so anything reading the store later can name these people
-        # rather than re-deriving them from a distance. `replace` ignores an
-        # empty chain, so a failed resolve leaves the last good one standing.
-        chain_repo.replace(identity.people)
+            identity_span.error = identity_errors[0][:500]
 
     names = ", ".join(source_label(c.name) for c in connectors)
     log_line(
@@ -862,9 +887,10 @@ def collect(
             bound = entry if isinstance(entry, AccountConnector) else None
             inner = bound.inner if bound else entry
             if isinstance(inner, OutlookCalendarConnector):
+                ctx = FetchContext(window, identity.me, identity.chain, identity.chain_ids)
                 deleted, refreshed, errors = _reconcile_calendar(
                     results, items_repo, inner,
-                    FetchContext(window=window, me=bound.identity if bound else identity.me), bound,
+                    bound.scoped_context(ctx) if bound else ctx, bound,
                 )
                 calendar_deleted_ids.extend(deleted)
                 items.extend(refreshed)
@@ -1058,7 +1084,7 @@ def collect(
         write=write,
         clusters=clusters,
         merges=merges,
-        identity=identity,
+        identity=next(iter(identities.values())) if len(identities) == 1 else identity,
         tasks=tasks,
         reviews=reviews,
         extracted=len(extraction.candidates),

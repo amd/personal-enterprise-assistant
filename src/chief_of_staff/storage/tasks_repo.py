@@ -187,7 +187,8 @@ class TasksRepo:
             self._conn.execute(
                 """
                 SELECT i.item_key, i.source, i.title, i.author, i.url,
-                       i.occurs_at, i.created_at, i.body, e.role, e.excerpt
+                       i.occurs_at, i.created_at, i.body, e.role, e.excerpt,
+                       COALESCE(json_extract(i.raw_json, '$.cos_namespace'), '') AS namespace
                   FROM task_evidence e
                   JOIN items i ON i.item_key = e.item_key
                  WHERE e.task_key = ?

@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from functools import partial
 
+from ..integrations.graph.client import GraphClient
 from .base import AuthState, AuthStatus, Connector, FetchContext, FetchResult, Item, Outcome
 from .registry import safe_auth
 
@@ -32,6 +33,9 @@ class AccountConnector:
 
     binding: str = ""
     on_expired: Callable[[], None] | None = None
+    graph: GraphClient | None = None
+    chain: dict[str, int] = field(default_factory=dict)
+    chain_ids: dict[str, int] = field(default_factory=dict)
     name: str = field(init=False)
     credential: str = field(init=False)
 
@@ -66,20 +70,24 @@ class AccountConnector:
             },
         )
 
-    def fetch(self, ctx: FetchContext) -> FetchResult:
+    def scoped_context(self, ctx: FetchContext) -> FetchContext:
         if self.legacy:
-            return self.fetch_inner(ctx)
+            return ctx
         read_cursor = ctx.read_imap_cursor
-        scoped = replace(
+        return replace(
             ctx,
             me=self.identity.lower(),
-            chain={},
-            chain_ids={},
+            chain=self.chain,
+            chain_ids=self.chain_ids,
             read_imap_cursor=(lambda key: read_cursor(self.namespace + key))
             if read_cursor
             else None,
         )
-        result = self.fetch_inner(scoped)
+
+    def fetch(self, ctx: FetchContext) -> FetchResult:
+        result = self.fetch_inner(self.scoped_context(ctx))
+        if self.legacy:
+            return result
         return replace(
             result,
             source=self.name,
@@ -113,7 +121,7 @@ def for_collection(
 ) -> list[Connector]:
     from ..deployment import load_deployment
     from ..storage.connection_accounts import AccountRepo
-    from .account_factory import build_scoped_connector
+    from .account_factory import account_graph, build_scoped_connector
     from .registry import build_configured
 
     profile = load_deployment()
@@ -134,8 +142,9 @@ def for_collection(
                 or (target and account.id != target[1])
             ):
                 continue
+            graph = account_graph(account, spec) if spec.type == "microsoft" else None
             for source in ACCOUNT_SOURCES.get(spec.type, ()):
-                inner = build_scoped_connector(account, spec, source)
+                inner = build_scoped_connector(account, spec, source, graph=graph)
                 if inner.is_configured():
                     configured.append(
                         AccountConnector(
@@ -146,6 +155,7 @@ def for_collection(
                             account.legacy,
                             account.binding,
                             partial(repo.mark_expired, account),
+                            graph=graph,
                         )
                     )
     return configured

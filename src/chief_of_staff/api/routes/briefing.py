@@ -166,7 +166,8 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
 
-    evidence = [_evidence(e) for e in repo.evidence_for(task_key)]
+    rows = repo.evidence_for(task_key)
+    evidence = [_evidence(e) for e in rows]
 
     # Attached here rather than to the list rows: a review is paragraphs of
     # markdown, and `GET /tasks` is the list the whole to-do view renders.
@@ -179,8 +180,8 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
     # who is really involved -- `signals.chain_distance` is merged across
     # every item and cannot say which person it came from. Both the address
     # and the display name are offered because Teams carries only the latter.
-    member = OrgChainRepo(conn).closest_of(
-        [value for item in evidence for value in (item["author"],) if value]
+    member = OrgChainRepo(conn).closest_scoped(
+        (item["namespace"], item["author"]) for item in rows if item["author"]
     )
 
     return {

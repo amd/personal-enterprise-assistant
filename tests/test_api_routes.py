@@ -27,6 +27,7 @@ from chief_of_staff.calendar.gate import CalendarGate
 from chief_of_staff.config import Settings
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
+from chief_of_staff.storage.org_chain_repo import OrgChainRepo
 from chief_of_staff.time_utils import isoformat, local_now, utc_now
 
 TOKEN = "t" * 43
@@ -305,6 +306,28 @@ class TestTasksOverHttp:
         """Null, not an invented relation. Most tasks come from outside the
         reporting chain and the row must not imply otherwise."""
         assert client.get(f"/tasks/{TASK}", headers=AUTH).json()["chain"] is None
+
+    def test_task_names_the_relationship_for_its_evidence_account(self, client, db):
+        directory = OrgChainRepo(db)
+        directory.replace([(ME, "Legacy Manager", 1, "manager")])
+        directory.replace([(ME, "Account Peer", 2, "peer")], namespace="account/one")
+        item_key = f"outlook_calendar:event:{MINE}"
+        db.execute(
+            "INSERT INTO task_evidence(task_key,item_key,first_run,last_run) VALUES(?,?,'r','r')",
+            (TASK, item_key),
+        )
+
+        def chain():
+            return client.get(f"/tasks/{TASK}", headers=AUTH).json()["chain"]
+
+        assert chain()["name"] == "Legacy Manager"
+        for namespace, expected in [("account/one", "Account Peer"), ("account/two", None)]:
+            db.execute(
+                "UPDATE items SET raw_json=json_set(raw_json,'$.cos_namespace',?) WHERE item_key=?",
+                (namespace, item_key),
+            )
+            member = chain()
+            assert (member["name"] if member else None) == expected
 
     def test_completing_a_task_sticks(self, client):
         client.post(
