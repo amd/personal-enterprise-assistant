@@ -1344,6 +1344,7 @@ def sync(
     from .errors import CosError
     from .storage.db import get_connection
     from .storage.items_repo import ItemsRepo
+    from .storage.org_chain_repo import OrgChainRepo
     from .storage.reviews_repo import ReviewsRepo
     from .storage.runs_repo import RunsRepo
     from .storage.scopes_repo import ScopesRepo
@@ -1392,6 +1393,7 @@ def sync(
         scopes_repo=ScopesRepo(conn),
         runs_repo=RunsRepo(conn),
         tasks_repo=TasksRepo(conn),
+        chain_repo=OrgChainRepo(conn),
         stages_repo=StagesRepo(conn),
         reviews_repo=ReviewsRepo(conn),
         router=router,

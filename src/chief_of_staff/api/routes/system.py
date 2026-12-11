@@ -155,7 +155,7 @@ def sync_account(connection_id: str, account_id: str, settings: Config) -> Accou
     try:
         result = run_sync(
             account_target=(connection_id, account_id), settings=settings,
-            extract=False, narrate=False, review=False, with_chain=False,
+            extract=False, narrate=False, review=False,
         )
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

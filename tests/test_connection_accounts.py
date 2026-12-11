@@ -360,3 +360,161 @@ def test_jira_cloud_accounts_verify_fetch_and_keep_site_and_subject(fixture):
             call.request.url.host in {"alpha.atlassian.net", "beta.atlassian.net"}
             for call in mock.calls
         )
+
+
+def test_reporting_chain_follows_each_work_account_in_full_and_targeted_sync(fixture, monkeypatch):
+    from collections import Counter
+
+    from chief_of_staff.api.routes import system
+    from chief_of_staff.briefing import collect as collector
+    from chief_of_staff.connectors import account_collection, registry
+    from chief_of_staff.errors import AuthError, UpstreamError
+    from chief_of_staff.integrations.graph.client import GraphClient
+    from chief_of_staff.integrations.teams.skype_client import MessageHistory, SkypeClient
+    from chief_of_staff.scheduler import jobs
+    from chief_of_staff.storage.items_repo import ItemsRepo
+    from chief_of_staff.storage.org_chain_repo import OrgChainRepo
+    from chief_of_staff.storage.scopes_repo import ScopesRepo
+    from test_teams import BOSS_ID, WINDOW, conversation
+
+    client, db, path = fixture
+    client.app.include_router(system.router)
+    monkeypatch.setattr(jobs, "get_connection", lambda path: db)
+    monkeypatch.setattr(jobs, "compute_window", lambda timezone: WINDOW)
+    monkeypatch.setattr(jobs, "_lemonade_url", lambda settings: "")
+    profile(path, spec("microsoft", "device-code"))
+    connection = load_deployment().connections[0]
+    repo = AccountRepo(db)
+    accounts = {}
+    chain_repo = OrgChainRepo(db)
+    chain_repo.replace([("legacy@example.test", "Legacy", 1, "peer")])
+    for name in ("first", "second"):
+        account = repo.create(connection)
+        account.store().set_json("graph.token", {"refresh_token": name})
+        repo.activate(account, account, f"{name}@example.test")
+        accounts[name] = account.id
+
+    # Use the production Microsoft collection paths, with service responses keyed
+    # by the credential they actually receive. The app-wide vault is empty.
+    monkeypatch.setattr(registry, "build_configured", lambda **kw: [])
+    monkeypatch.setitem(account_collection.ACCOUNT_SOURCES, "microsoft", ("outlook_mail", "teams"))
+    manager = {"id": BOSS_ID, "mail": "manager@example.test"}
+    denied = set()
+    lookups = Counter()
+
+    def graph_get(graph, path, **kwargs):
+        name = graph.auth._store.get_json("graph.token")["refresh_token"]
+        if path == "/me":
+            return {"mail": f"{name}@example.test", "id": name}
+        if path == "/me/manager":
+            lookups[name] += 1
+            if name in denied:
+                raise AuthError("graph", "Directory access denied")
+            if name == "first":
+                return manager
+        if path.endswith("/manager"):
+            raise UpstreamError("graph", 404, "No manager")
+        raise AssertionError(path)
+
+    def graph_paged(graph, path, **kwargs):
+        name = graph.auth._store.get_json("graph.token")["refresh_token"]
+        if path.endswith("/directReports"):
+            if name in denied:
+                raise AuthError("graph", "Directory access denied")
+            return []
+        assert path == "/me/mailFolders/inbox/messages"
+        return [
+            {
+                "id": "message-1",
+                "subject": "Decision",
+                "from": {"emailAddress": {"address": manager["mail"]}},
+                "toRecipients": [{"emailAddress": {"address": f"{name}@example.test"}}],
+            }
+        ]
+
+    monkeypatch.setattr(GraphClient, "get", graph_get)
+    monkeypatch.setattr(GraphClient, "paged", graph_paged)
+    monkeypatch.setattr(SkypeClient, "conversations", lambda *a, **kw: [conversation(topic="Work")])
+    monkeypatch.setattr(SkypeClient, "messages", lambda *a, **kw: MessageHistory([]))
+    monkeypatch.setattr(SkypeClient, "self_id", lambda self: None)
+    logs = []
+    monkeypatch.setattr(collector, "log_line", lambda message, **kw: logs.append(message))
+
+    def full_sync(*, with_chain=True):
+        logs.clear()
+        lookups.clear()
+        result = collector.collect(
+            WINDOW,
+            items_repo=ItemsRepo(db),
+            scopes_repo=ScopesRepo(db),
+            chain_repo=chain_repo,
+            with_chain=with_chain,
+            narrate=False,
+            review=False,
+        )
+        assert not result.failed
+        assert set(chain_repo.all()) == {"legacy@example.test"}
+        return result
+
+    def sync_account(name):
+        logs.clear()
+        lookups.clear()
+        response = client.post(f"/connections/microsoft/accounts/{accounts[name]}/sync")
+        assert response.status_code == 200, response.text
+        assert response.json() == {"account_id": accounts[name], "items": 2, "failed": []}
+        assert set(chain_repo.all()) == {"legacy@example.test"}
+
+    def distances(name):
+        rows = db.execute(
+            "SELECT source, signals_json FROM items "
+            "WHERE json_extract(raw_json, '$.cos_account_id')=?",
+            (accounts[name],),
+        )
+        result = {}
+        for source, signals in rows:
+            values = json.loads(signals)
+            assert values["from_chain"] == (values["chain_distance"] is not None)
+            if source == "outlook_mail":
+                assert values["awaiting_me"]
+            result[source] = values["chain_distance"]
+        return result
+
+    no_chain = {"outlook_mail": None, "teams": None}
+    from_manager = {"outlook_mail": 1, "teams": 1}
+    assert full_sync(with_chain=False).items == 4
+    assert not lookups
+    assert distances("first") == distances("second") == no_chain
+
+    assert full_sync().items == 4
+    assert lookups == {"first": 1, "second": 1}
+    assert distances("first") == from_manager
+    assert distances("second") == no_chain
+
+    namespaces = dict(db.execute(
+        "SELECT DISTINCT json_extract(raw_json, '$.cos_account_id'), "
+        "json_extract(raw_json, '$.cos_namespace') FROM items"
+    ))
+    first_chain = chain_repo.all(namespaces[accounts["first"]])
+    second_chain = chain_repo.all(namespaces[accounts["second"]])
+    assert first_chain[manager["mail"]].relation == "manager"
+    assert set(second_chain) == {"second@example.test"}
+
+    denied.add("first")
+    sync_account("first")
+    assert lookups == {"first": 1}
+    assert distances("first") == no_chain
+    assert any("chain" in line.lower() and "unavailable" in line.lower() for line in logs)
+    assert not any("not connected" in line.lower() for line in logs)
+
+    denied.clear()
+    first_scope = namespaces[accounts["first"]]
+    chain_repo.replace(
+        [("old@example.test", "Former manager", 1, "manager")], namespace=first_scope
+    )
+    sync_account("first")
+    assert lookups == {"first": 1}
+    assert distances("first") == from_manager
+    assert distances("second") == no_chain
+    assert chain_repo.all(first_scope) == first_chain
+    assert chain_repo.all(namespaces[accounts["second"]]) == second_chain
+    assert ItemsRepo(db).count() == 4

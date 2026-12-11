@@ -23,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from ..errors import CosError
+from ..errors import CosError, UpstreamError
 from ..events import emit
 from ..integrations.graph.client import GraphClient
 
@@ -47,13 +47,21 @@ def _address(entry: dict[str, Any]) -> str:
 
 
 def build_chain(client: GraphClient, *, include_peers: bool = True) -> list[Person]:
-    """Resolve the chain around the signed-in user.
+    try:
+        profile = client.me()
+    except CosError as exc:
+        emit("org_chain.me.failed", error=str(exc))
+        return []
+    people, _ = lookup_chain(client, profile, include_peers=include_peers)
+    return people
 
-    Degrades rather than fails: each hop is independent, so a tenant that blocks
-    one still yields the others. An empty result means ranking loses a signal,
-    not that the briefing fails.
-    """
+
+def lookup_chain(
+    client: GraphClient, profile: dict[str, Any], *, include_peers: bool = True
+) -> tuple[list[Person], bool]:
+    """Return reachable people and whether all requested relationships were readable."""
     people: dict[str, Person] = {}
+    complete = True
 
     def add(entry: dict[str, Any], distance: int, relation: str) -> None:
         address = _address(entry)
@@ -67,18 +75,17 @@ def build_chain(client: GraphClient, *, include_peers: bool = True) -> list[Pers
             aad_id=str(entry.get("id") or ""),
         )
 
-    try:
-        add(client.me(), 0, "self")
-    except CosError as exc:
-        emit("org_chain.me.failed", error=str(exc))
-        return []
+    add(profile, 0, "self")
 
     manager: dict[str, Any] | None = None
     try:
         manager = client.get("/me/manager", params={"$select": SELECT})
         add(manager, 1, "manager")
     except CosError as exc:
-        emit("org_chain.manager.failed", error=str(exc))
+        # Graph returns 404 when the user has no manager.
+        if not isinstance(exc, UpstreamError) or exc.status != 404:
+            complete = False
+            emit("org_chain.manager.failed", error=str(exc))
 
     try:
         for report in client.paged(
@@ -86,6 +93,7 @@ def build_chain(client: GraphClient, *, include_peers: bool = True) -> list[Pers
         ):
             add(report, 1, "direct")
     except CosError as exc:
+        complete = False
         emit("org_chain.direct_reports.failed", error=str(exc))
 
     if manager and manager.get("id"):
@@ -97,7 +105,9 @@ def build_chain(client: GraphClient, *, include_peers: bool = True) -> list[Pers
                 "skip_manager",
             )
         except CosError as exc:
-            emit("org_chain.skip_manager.failed", error=str(exc))
+            if not isinstance(exc, UpstreamError) or exc.status != 404:
+                complete = False
+                emit("org_chain.skip_manager.failed", error=str(exc))
 
         if include_peers:
             try:
@@ -108,10 +118,11 @@ def build_chain(client: GraphClient, *, include_peers: bool = True) -> list[Pers
                 ):
                     add(peer, 2, "peer")
             except CosError as exc:
+                complete = False
                 emit("org_chain.peers.failed", error=str(exc))
 
     emit("org_chain.built", people=len(people))
-    return sorted(people.values(), key=lambda p: (p.distance, p.address))
+    return sorted(people.values(), key=lambda p: (p.distance, p.address)), complete
 
 
 def as_distance_map(people: list[Person]) -> dict[str, int]:
