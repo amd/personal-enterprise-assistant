@@ -286,7 +286,7 @@ error. The authoritative comment lives next to the code; this is the index.
     Lemonade pin, not a llama.cpp limitation** -- a distinction worth keeping,
     because the first reading of it was "this model is AMD-ROCm-only", and that
     is wrong. ggml-org publishes prebuilt Windows binaries for both backends at
-    the same commit; measured at b11972 (`.dev-docs/compare_backends.py`):
+    the same commit; measured at b11972:
 
         backend   text batch   one image   agreement with the other
         vulkan         0.25s       1.97s   cosine >= 0.99987

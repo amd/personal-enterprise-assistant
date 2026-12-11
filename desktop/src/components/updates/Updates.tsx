@@ -58,7 +58,7 @@ export function UpdateProvider({ children, enabled = isTauri() && !import.meta.e
         ? { phase: "available", message: `Version ${update.version} is available.` }
         : { phase: "current", message: "You're up to date." });
     } catch {
-      publish({ phase: "error", message: "Could not check for updates. Check your connection to AMD's network and try again." });
+      publish({ phase: "error", message: "Could not check for updates. Check your network connection and try again." });
     } finally { busy.current = false; }
   }, [enabled, publish]);
 

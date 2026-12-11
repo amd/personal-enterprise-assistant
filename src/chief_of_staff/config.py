@@ -218,27 +218,6 @@ class ModelSettings(BaseModel):
             # dispatch it; `amdgw` on the same server is Anthropic-wire and
             # could not be used here.
             #
-            # **Was `instinct-coder.glm-5.2`, and that appliance cannot be
-            # reached from this machine.** It is published under a private
-            # CA, and `lemond` verifies against a CA list
-            # compiled into the binary: installing the root in the Windows
-            # store fixes every other client here and does nothing for it,
-            # and `SSL_CERT_FILE` is ignored because certifi's bundle is
-            # passed explicitly. Measured 2026-10-13/14: the provider
-            # registers and the key lands, `models_discovered` stays 0, a
-            # direct dispatch answers 404, and `token_usage` shows no call
-            # ever routed there. Lemonade PR 3716 is the fix
-            # (docs/developer/models_and_providers.md)
-            # -- restore the two lines below, and `ON_PREM_PROVIDER` plus
-            # `ENDPOINT_MODEL` in `desktop/src/components/hero/`, once it
-            # ships.
-            #
-            # `amdonprem` is the legacy on-prem service: AMD's own on-prem
-            # surface, behind the ordinary gateway certificate and the same
-            # subscription key as `amdoai`, so it needs no new trust and no
-            # new credential. 13 models discovered, `GLM-5.3-Flash` among
-            # them -- the closest sibling to the `glm-5.2` this replaces.
-            #
             # **It took two measurements to land on, and both near-misses
             # look like the model being broken.** Correcting the record,
             # because an earlier revision of this comment said it answered

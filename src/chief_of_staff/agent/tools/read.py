@@ -328,9 +328,9 @@ def build_read_tools(
         deck eighth behind status briefings that did not contain its subject
         at all. Split it instead:
 
-            "find the slide on Hybrid Agentic Compute Fabric we were working
+            "find the slide on shade fabric we were working
              on last week"
-          -> query="Hybrid Agentic Compute Fabric slide",
+          -> query="shade fabric slide",
              after="<the Monday before today>"
 
         If a dated search finds nothing, the best undated matches are returned

@@ -108,8 +108,7 @@ def _assemble(read: Callable[[str], bytes]) -> Manual:
 
 
 def _git_token() -> str:
-    # Match scripts/release.ps1's host-scoped credential. The desktop app
-    # must never spawn an interactive sign-in window.
+    # Request credentials for this host without opening an interactive sign-in window.
     try:
         result = subprocess.run(
             ["git", "-c", "credential.interactive=false", "credential", "fill"],  # noqa: S607

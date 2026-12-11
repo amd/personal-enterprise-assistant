@@ -3,8 +3,7 @@
 
 """OneNote pages, and the two Graph behaviours that shape the connector.
 
-Both were measured on the real account (`.dev-docs/survey_onenote.py`) and
-both are the kind of thing that ships broken because it *succeeds*:
+A successful listing can still be incomplete:
 
 * `/me/onenote/notebooks` returned **1** notebook where `getRecentNotebooks`
   returned **7**. No error, no hint -- a connector built on `/me` alone would

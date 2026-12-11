@@ -7,7 +7,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "chief-of-staff"
-version = "0.3.4"
+version = "0.3.5"
 description = "A Windows desktop agent that prepares your workday from email, calendar, Jira, GitHub, Teams and Hacker News."
 requires-python = ">=3.12"
 
@@ -108,13 +108,6 @@ testpaths = ["tests"]
 line-length = 100
 target-version = "py312"
 src = ["src", "tests"]
-# Branch probes, tracked so the measurements behind AGENTS.md's constraints can
-# be re-run, but not source: they print, they pickle their own output, and they
-# swallow exceptions in a crawl loop on purpose. Linting them to the standard
-# shipped code is held to would either produce a wall of bespoke ignores or
-# quietly teach the next reader that probe style is enforced. See
-# `.dev-docs/README.md`.
-extend-exclude = [".dev-docs"]
 
 [tool.ruff.lint]
 # DTZ bans naive datetimes on purpose: they are the root cause of the

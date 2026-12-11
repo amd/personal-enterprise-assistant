@@ -16,8 +16,7 @@ careless call from editing somebody's notes, and these are shared team
 notebooks. Every request here is a GET, and that is a rule rather than an
 accident of what was needed.
 
-Three things were measured on the real account (`.dev-docs/survey_onenote.py`)
-and each one changes the shape of the code:
+Three Graph behaviours shape the connector:
 
 **`/me/onenote/notebooks` is not the whole story, and fails silently.** It
 returned **1** notebook. `getRecentNotebooks(includePersonalNotebooks=true)`
