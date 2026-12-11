@@ -365,17 +365,23 @@ def test_jira_cloud_accounts_verify_fetch_and_keep_site_and_subject(fixture):
 def test_reporting_chain_follows_each_work_account_in_full_and_targeted_sync(fixture, monkeypatch):
     from collections import Counter
 
+    from chief_of_staff.api.routes import system
     from chief_of_staff.briefing import collect as collector
     from chief_of_staff.connectors import account_collection, registry
     from chief_of_staff.errors import AuthError, UpstreamError
     from chief_of_staff.integrations.graph.client import GraphClient
     from chief_of_staff.integrations.teams.skype_client import MessageHistory, SkypeClient
+    from chief_of_staff.scheduler import jobs
     from chief_of_staff.storage.items_repo import ItemsRepo
     from chief_of_staff.storage.org_chain_repo import OrgChainRepo
     from chief_of_staff.storage.scopes_repo import ScopesRepo
     from test_teams import BOSS_ID, WINDOW, conversation
 
-    _, db, path = fixture
+    client, db, path = fixture
+    client.app.include_router(system.router)
+    monkeypatch.setattr(jobs, "get_connection", lambda path: db)
+    monkeypatch.setattr(jobs, "compute_window", lambda timezone: WINDOW)
+    monkeypatch.setattr(jobs, "_lemonade_url", lambda settings: "")
     profile(path, spec("microsoft", "device-code"))
     connection = load_deployment().connections[0]
     repo = AccountRepo(db)
@@ -434,7 +440,7 @@ def test_reporting_chain_follows_each_work_account_in_full_and_targeted_sync(fix
     logs = []
     monkeypatch.setattr(collector, "log_line", lambda message, **kw: logs.append(message))
 
-    def sync(*, target=None, with_chain=True):
+    def full_sync(*, with_chain=True):
         logs.clear()
         lookups.clear()
         result = collector.collect(
@@ -442,7 +448,6 @@ def test_reporting_chain_follows_each_work_account_in_full_and_targeted_sync(fix
             items_repo=ItemsRepo(db),
             scopes_repo=ScopesRepo(db),
             chain_repo=chain_repo,
-            account_target=("microsoft", accounts[target]) if target else None,
             with_chain=with_chain,
             narrate=False,
             review=False,
@@ -450,6 +455,14 @@ def test_reporting_chain_follows_each_work_account_in_full_and_targeted_sync(fix
         assert not result.failed
         assert set(chain_repo.all()) == {"legacy@example.test"}
         return result
+
+    def sync_account(name):
+        logs.clear()
+        lookups.clear()
+        response = client.post(f"/connections/microsoft/accounts/{accounts[name]}/sync")
+        assert response.status_code == 200, response.text
+        assert response.json() == {"account_id": accounts[name], "items": 2, "failed": []}
+        assert set(chain_repo.all()) == {"legacy@example.test"}
 
     def distances(name):
         rows = db.execute(
@@ -468,11 +481,11 @@ def test_reporting_chain_follows_each_work_account_in_full_and_targeted_sync(fix
 
     no_chain = {"outlook_mail": None, "teams": None}
     from_manager = {"outlook_mail": 1, "teams": 1}
-    assert sync(with_chain=False).items == 4
+    assert full_sync(with_chain=False).items == 4
     assert not lookups
     assert distances("first") == distances("second") == no_chain
 
-    assert sync().items == 4
+    assert full_sync().items == 4
     assert lookups == {"first": 1, "second": 1}
     assert distances("first") == from_manager
     assert distances("second") == no_chain
@@ -487,15 +500,21 @@ def test_reporting_chain_follows_each_work_account_in_full_and_targeted_sync(fix
     assert set(second_chain) == {"second@example.test"}
 
     denied.add("first")
-    assert sync(target="first").items == 2
+    sync_account("first")
     assert lookups == {"first": 1}
     assert distances("first") == no_chain
     assert any("chain" in line.lower() and "unavailable" in line.lower() for line in logs)
     assert not any("not connected" in line.lower() for line in logs)
 
     denied.clear()
-    assert sync(target="first").items == 2
+    first_scope = namespaces[accounts["first"]]
+    chain_repo.replace(
+        [("old@example.test", "Former manager", 1, "manager")], namespace=first_scope
+    )
+    sync_account("first")
     assert lookups == {"first": 1}
     assert distances("first") == from_manager
     assert distances("second") == no_chain
+    assert chain_repo.all(first_scope) == first_chain
+    assert chain_repo.all(namespaces[accounts["second"]]) == second_chain
     assert ItemsRepo(db).count() == 4
