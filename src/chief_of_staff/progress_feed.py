@@ -141,6 +141,8 @@ def describe(event: Event, *, stage: str = "", source: str = "") -> Line | None:
     why = friendly_error(str(d.get("error", "")))
 
     if t in _CHAIN_LOOKUPS:
+        if why == "not connected":
+            why = "directory access unavailable"
         return "warn", f"identity: couldn't look up {_CHAIN_LOOKUPS[t]} ({why})"
     if t in _STATIC:
         level, template = _STATIC[t]

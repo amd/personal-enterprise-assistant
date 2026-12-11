@@ -61,8 +61,8 @@ class OrgChainRepo:
     def __init__(self, conn: sqlite3.Connection) -> None:
         self._conn = conn
 
-    def replace(self, people: Iterable[tuple[str, str, int, str]]) -> int:
-        """Swap the whole chain for a freshly resolved one.
+    def replace(self, people: Iterable[tuple[str, str, int, str]], *, namespace: str = "") -> int:
+        """Swap the chain for one account binding, or the legacy chain.
 
         Wholesale rather than upserted: somebody who left the team must
         disappear, and an upsert would keep them forever. An empty ``people``
@@ -81,21 +81,22 @@ class OrgChainRepo:
         # be covered by the pass-wide transaction the sync held, which is
         # gone -- see `briefing.persist` for why.
         with guard(self._conn), transaction(self._conn):
-            self._conn.execute("DELETE FROM org_chain")
+            self._conn.execute("DELETE FROM org_chain WHERE namespace=?", (namespace,))
             self._conn.executemany(
                 """
-                INSERT INTO org_chain (person, display_name, distance, relation, refreshed_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO org_chain (namespace, person, display_name, distance, relation,
+                                       refreshed_at) VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                [(*row, stamp) for row in rows],
+                [(namespace, *row, stamp) for row in rows],
             )
         return len(rows)
 
-    def all(self) -> dict[str, ChainMember]:
+    def all(self, namespace: str = "") -> dict[str, ChainMember]:
         """Everyone in the chain, keyed by lowercased address."""
         with guard(self._conn):
             rows = self._conn.execute(
-                "SELECT person, display_name, distance, relation FROM org_chain"
+                "SELECT person, display_name, distance, relation FROM org_chain WHERE namespace=?",
+                (namespace,),
             ).fetchall()
         return {
             str(row["person"]).lower(): ChainMember(
@@ -108,7 +109,10 @@ class OrgChainRepo:
         }
 
     def closest_of(self, people: Sequence[str]) -> ChainMember | None:
-        """The nearest chain member among these addresses or display names.
+        return self.closest_scoped(("", person) for person in people)
+
+    def closest_scoped(self, authors: Iterable[tuple[str, str]]) -> ChainMember | None:
+        """The nearest author in the reporting chain for their evidence's namespace.
 
         Matches on either because the sources disagree about what a person is:
         mail carries an address, Teams carries a display name and an AAD id and
@@ -118,18 +122,17 @@ class OrgChainRepo:
         ``self`` is skipped: the user appearing in their own evidence is not a
         fact worth reporting back to them.
         """
-        chain = self.all()
-        by_name = {
-            member.display_name.lower(): member
-            for member in chain.values()
-            if member.display_name
-        }
+        directories: dict[str, dict[str, ChainMember]] = {}
         best: ChainMember | None = None
-        for candidate in people:
+        for namespace, candidate in authors:
             key = (candidate or "").strip().lower()
             if not key:
                 continue
-            member = chain.get(key) or by_name.get(key)
+            if namespace not in directories:
+                by_address = self.all(namespace)
+                by_name = {m.display_name.lower(): m for m in by_address.values() if m.display_name}
+                directories[namespace] = by_name | by_address
+            member = directories[namespace].get(key)
             if member is None or member.relation == "self":
                 continue
             if best is None or member.distance < best.distance:
