@@ -3,19 +3,9 @@
 
 """Restricting a search to a time window, before anything is ranked.
 
-The case this exists for: *"find me that slide on Hybrid Agentic Compute
-Fabric we were working on last week"*. Sent to the matcher whole, that question
-reduces to seven content words, and three of them -- `working`, `last`, `week`
--- are the user saying **when**, not **what**. The ranker cannot tell the
-difference, so it looks for documents about last weeks, and every weekly status
-briefing in the corpus is about last weeks. Measured on the branch index: the
-right deck came back at **rank 8**, behind two documents that do not contain
-the word "fabric" at all.
-
-So the time part has to leave the query string and arrive as a bound. That is
-the conventional answer in retrieval and it is the only one available here --
-no amount of better embedding makes "last week" mean a date, because it is not
-a statement about subject matter at all.
+For a query such as "the shade fabric slide we worked on last week", search
+for the subject and use a date bound for the time expression. Matching the
+whole sentence can rank weekly status reports above the relevant slide.
 
 **An item is in the window when its life overlaps the window**, not when some
 single chosen timestamp falls inside it. The columns disagree about what they

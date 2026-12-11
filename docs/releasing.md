@@ -1,8 +1,8 @@
 # Building the Windows installer
 
 Releases provide one complete per-user WiX MSI. It contains both frozen backend
-launchers, Python and its dependencies, Lemonade and setup scripts. The only other
-release asset is `latest.json` for signed updates. EXE and ZIP publication is
+launchers, Python and its dependencies, Lemonade and setup scripts. The release also includes the MSI signature,
+`SHA256SUMS.txt` and the updater manifest (`latest.json`). EXE and ZIP publication is
 discontinued; existing release assets are not deleted. `scripts/package.ps1`
 remains a legacy support tool, outside the normal release path.
 
@@ -148,8 +148,9 @@ is included. Generated payloads and binaries are gitignored.
 
 ## Generic upstream releases with GitHub Actions
 
-Use **Actions â†’ Generic Windows release â†’ Run workflow** on `main`. The version
-input must match the plain version in source, for example `0.3.1`.
+A version increase merged into `main` triggers the [Generic Windows release workflow](../.github/workflows/generic-release.yml). It checks the package versions, builds and signs the MSI, stages a draft, verifies the uploaded assets, and publishes the verified release. A change to `pyproject.toml` that keeps the same version skips publication.
+
+For a staged release or recovery, select **Actions → Generic Windows release → Run workflow** on `main` and enter the version from source.
 
 1. **build-draft** builds the Windows MSI with the configured updater signing
    key, inspects the installer and stages it on the Releases page with its
@@ -178,28 +179,7 @@ there is no generic target that could accidentally feed an MSI to an EXE client.
 The updater fetches this feed without credentials. If the host requires sign-in,
 users download the MSI from that repository's releases page.
 
-From a clean checkout of the intended release commit, stage a reviewable draft:
-
-```powershell
-.\scripts\release.ps1 -SkipBuild -Draft
-```
-
-With `-SkipBuild`, first build the MSI and its signature with `build_installer.py`.
-
-Or build and stage it in one operation with `-LemonadeArchive <path> -Draft`.
-The publishing script uses the publisher's existing Git credential. It checks
-the exact host/repository/version and refuses an existing tag or release. It
-requires the MSI and local signature before creating a tag/release.
-It creates the release as a draft and uploads the MSI, plus the small
-`latest.json` required for auto-updates. Signatures are embedded in that manifest;
-separate signature files, checksums, wheels and Lemonade archives are not uploaded.
-It publishes only after all uploads finish unless `-Draft` was passed.
-The script does not delete assets from existing releases or clean unrelated files.
-It does not automatically retry uncertain writes. Inspect a failed draft and its
-assets before recovery; do not move an existing published tag.
-
 GitHub's latest stable release selects the feed. Prereleases do not advance it.
-Publish subsequent stable releases with this script so each has `latest.json`.
 The app checks after startup and every six hours while open, with a manual check
 in About. Installation is explicitly requested by the user and updates the whole
 app, including the backend. These are full installer downloads, not delta updates.

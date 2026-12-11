@@ -212,13 +212,6 @@ export function displayTier(
  */
 const ENDPOINT_MODEL: Record<Exclude<Tier, "agenthub">, string> = {
   local: "Qwen3-8B-GGUF",
-  // Not `instinct-coder.glm-5.2`, which this build shipped and which cannot
-  // be reached from here at all -- `tiers.ts: ON_PREM_PROVIDER` records the
-  // measurements. `amdonprem.GLM-5.3-Flash` is the replacement: the same
-  // model family, reached over the ordinary gateway certificate with the
-  // same subscription key as `amdoai`, verified against a real completion on
-  // 2026-10-14.
-  //
   // **It requires a system message**, and that is a property of the
   // deployment rather than of this file: without one it answers
   // `500 type must be string, but is null`. Every tag a profile routes here

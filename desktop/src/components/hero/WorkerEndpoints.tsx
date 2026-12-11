@@ -103,11 +103,7 @@ function groupByDisplayTier(
  * **An endpoint can be unreachable, and this file must survive that rather
  * than route around it.** `PUT /models/{tag}` 422s for any model missing
  * from Lemonade's catalogue (`models/assignments.py:_reject_unassignable`),
- * which is correct server behaviour. The on-prem tier spent a day in exactly
- * that state -- `instinct-coder` is published under a CA `lemond` cannot
- * verify, so it discovered nothing and every on-prem assignment was refused;
- * `tiers.ts: ON_PREM_PROVIDER` carries the measurements and the switch to
- * `amdonprem`. The same can happen to any tier at any time, so this file's
+ * which is correct server behaviour. A catalogue entry can disappear from any tier, so this file's
  * job is to apply whatever it can and say clearly what it could not --
  * `applyProfile`'s
  * per-tag failure collection and `isFallbackOnly`'s `Unavailable` state both

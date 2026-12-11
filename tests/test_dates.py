@@ -3,22 +3,7 @@
 
 """Restricting a search to a window, and why the window is an overlap.
 
-The question that forced this -- *"find me that slide on Hybrid Agentic
-Compute Fabric we were working on last week"* -- came back with the right deck
-at **rank 8**, behind weekly status briefings that do not contain the word
-"fabric". `working`, `last` and `week` were being matched as subject matter.
-
-Measured on the branch index after the split (`.dev-docs/check_dates.py`):
-
-    the sentence as sent today                 rank 8
-    subject only, no dates                     rank 3
-    subject only, after 2026-10-06             rank 2
-    the whole sentence plus the window         rank 2
-
-Both halves earn their place, which is why both are tested: taking the time
-words out moves it 8 -> 3, and the window moves it 3 -> 2. The fourth line is
-the one that matters for robustness -- a model that adds the dates but forgets
-to strip the words still gets rank 2.
+The tests exercise topic-only queries, date bounds and the no-match fallback.
 """
 
 from __future__ import annotations
@@ -134,9 +119,9 @@ def embedder(dim=4):
 class TestEveryBackendHonoursIt:
     @pytest.fixture
     def corpus(self, db):
-        add(db, "old", "Fabric roadmap", "hybrid agentic compute fabric",
+        add(db, "old", "Fabric roadmap", "shade fabric",
             created="2026-01-21T00:00:00Z")
-        add(db, "new", "Fabric deck", "hybrid agentic compute fabric",
+        add(db, "new", "Fabric deck", "shade fabric",
             created="2026-10-08T00:00:00Z")
         index_vectors(db, embedder(), MODEL)
         return db
@@ -144,7 +129,7 @@ class TestEveryBackendHonoursIt:
     @pytest.mark.parametrize("name", ["like", "fts5"])
     def test_the_keyword_backends_filter(self, corpus, name):
         backend = build(name)
-        query = "fabric" if name == "fts5" else "hybrid agentic compute fabric"
+        query = "fabric" if name == "fts5" else "shade fabric"
         keys = [h.item_key for h in backend.search(corpus, query, 10)]
         assert sorted(keys) == ["new", "old"]
         window = DateRange.parse(after="2026-10-06")
@@ -170,7 +155,7 @@ class TestTheFilterIsAppliedBeforeTheTopNIsTaken:
         and return nothing -- with no way to ask for the next one. The window
         has to reach the ranker.
         """
-        add(db, "old", "Fabric", "hybrid agentic compute fabric mesh",
+        add(db, "old", "Fabric", "shade fabric mesh",
             created="2026-01-21T00:00:00Z")
         add(db, "new", "Fabric notes", "fabric",
             created="2026-10-08T00:00:00Z")
@@ -190,7 +175,7 @@ class TestWhatTheAgentSees:
     def tools(self, db):
         from chief_of_staff.agent.tools.read import build_read_tools
 
-        add(db, "old", "Fabric roadmap", "hybrid agentic compute fabric",
+        add(db, "old", "Fabric roadmap", "shade fabric",
             created="2026-01-21T00:00:00Z")
         index_vectors(db, embedder(), MODEL)
         by_name = {

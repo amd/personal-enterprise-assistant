@@ -15,5 +15,5 @@ def get_manual(request: Request) -> Manual:
     try:
         return load_manual(request.app.state.settings.data_dir)
     except (ValueError, OSError) as exc:
-        detail = "The manual is unavailable. Try again on the AMD network."
+        detail = "The manual is unavailable. Check your network connection and try again."
         raise HTTPException(503, detail) from exc

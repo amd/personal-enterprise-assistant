@@ -10,7 +10,7 @@ import type { StageRow } from "../../lib/types";
  * (`api/schemas.py:539`) -- and it has to stay that way, because it answers a
  * privacy question ("does this leave the machine") that genuinely has two
  * answers. "On-prem" is a third *location*, not a third privacy class: the
- * Instinct box is somewhere else, but it is on the AMD network rather than on
+ * Instinct box is somewhere else, but it is on the enterprise network rather than on
  * a vendor's. So the third tier is derived in the UI rather than asked for
  * from the API, and NOTHING here needs a backend change.
  *
@@ -42,36 +42,7 @@ export type Tier = "local" | "agenthub" | "onprem" | "cloud";
 export const TIER_ORDER: readonly Tier[] = ["local", "agenthub", "onprem", "cloud"] as const;
 
 /**
- * The provider registration that is AMD's own on-prem gateway.
- *
- * Named rather than inlined because it is the one string in this file that is
- * a fact about a deployment rather than about a shape. AGENTS.md #26 records
- * the live registrations: `amdoai` and `instinct-coder` are OpenAI-wire and
- * callable from here, `amdgw` is the same gateway's Anthropic surface and is
- * filtered out before it ever reaches an assignment.
- *
- * **This was `instinct-coder` and is now `amdonprem`, because the former
- * cannot be reached from this machine at all.** The Instinct appliance
- * uses a private CA that `lemond` does not trust: it verifies against a
- * CA list compiled into the binary, so the root being installed in
- * `Cert:\CurrentUser\Root` -- which is enough for every other client on the
- * machine, including this app's own `net.tls.ssl_context` -- does nothing for
- * it, and `SSL_CERT_FILE` is ignored because certifi's bundle is passed
- * explicitly. Measured 2026-10-13/14: provider registers, key lands
- * (`/cloud/auth` answers 409 "the env var takes precedence"),
- * `models_discovered: 0`, and a direct dispatch answers
- * `404 model_not_found`. `token_usage` confirms no call has EVER been routed
- * there. Lemonade PR 3716 is the fix (`docs/developer/models_and_providers.md`).
- *
- * `amdonprem` is the same idea reached a different way -- AMD's own on-prem
- * surface at `the configured gateway endpoint`, behind the ordinary gateway
- * certificate and the same subscription key as `amdoai`. Measured on the same
- * day: 13 models discovered, and `amdonprem.Gemma-4-31B` answers a real
- * completion. The tier still means what it said -- off this laptop, on the
- * AMD network, not a vendor's -- so nothing about the privacy story changes.
- *
- * Restore `instinct-coder` here (and in `profiles.ts`'s `ENDPOINT_MODEL`, and
- * `config.py`'s `Tag.SUMMARIZE`) once a Lemonade that trusts that CA ships.
+ * Registry name used to identify the on-prem tier in existing assignments.
  */
 export const ON_PREM_PROVIDER = "amdonprem";
 

@@ -12,7 +12,7 @@ So this is a *source*, a sibling of `outlook_mail`, not a mode of `files`. Its
 unit of change is a Graph item rather than a directory entry, and almost all
 of its work is deciding what **not** to download.
 
-Measured against the real account (`.dev-docs/survey_shared.py`):
+The listing supplies metadata for filtering and citations:
 
 * `/me/drive/sharedWithMe` returned **500 items**, of which **180** were
   documents this codebase can extract -- the same order as the 581 local ones.

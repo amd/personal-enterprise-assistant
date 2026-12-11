@@ -329,7 +329,7 @@ function TierDetail({
           </h3>
           {/* The sub-line the columns above carry, repeated here on purpose:
               the card is portalled to `document.body` and can be read with the
-              panel scrolled out of view, so "on the AMD network" has to travel
+              panel scrolled out of view, so "on the enterprise network" has to travel
               with the figure rather than sit next to where it came from. */}
           <p className="mt-0.5 text-zinc-500 dark:text-ink-secondary">
             {TIER_META[section.tier].where}

@@ -3,8 +3,7 @@
 
 """Teams reads, via the internal API teams.microsoft.com itself uses.
 
-**This is not a supported contract.** AMD's tenant blocks Graph's ``Chat.Read``,
-so the only way to read Teams messages is the path the web client takes:
+**This is not a supported contract.** This connector reads messages through the web client protocol:
 FOCI-swap the Graph refresh token for one scoped to ``api.spaces.skype.com``,
 exchange that at ``authsvc/v1.0/authz`` for a Skype token, and call the
 regional messaging service with it.
