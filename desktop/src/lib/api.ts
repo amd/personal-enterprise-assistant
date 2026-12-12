@@ -18,6 +18,7 @@ import type {
   ScopeSource,
   ServiceStatus,
   SourceState,
+  SupportLogExport,
   TaskDetail,
   TaskRow,
   UsageReport,
@@ -357,6 +358,9 @@ export const api = {
   manual: () => request<Manual>("/manual"),
   health: () => request<{ status: string; version: string }>("/health"),
   status: () => request<ServiceStatus>("/status"),
+  // A dropped response may still have created a file in Downloads.
+  exportSupportLogs: () =>
+    request<SupportLogExport>("/support/logs/export", { method: "POST" }, 30_000, false),
   sources: () => request<{ sources: SourceState[]; timezone: string; briefing_hour: number }>("/sources"),
 
   briefing: () => request<Briefing>("/briefing"),

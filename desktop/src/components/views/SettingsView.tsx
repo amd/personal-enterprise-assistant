@@ -21,6 +21,7 @@ import {
 import { open } from "@tauri-apps/plugin-dialog";
 import pkg from "../../../package.json";
 import { APP_NAME } from "../../lib/app";
+import { api, ApiError } from "../../lib/api";
 import { boundAccelerator } from "../../lib/dictation";
 import { ConnectWizard } from "../onboarding/ConnectWizard";
 import { RoutingProfiles } from "../hero/WorkerEndpoints";
@@ -30,7 +31,7 @@ import { UpdateControls } from "../updates/Updates";
 import { EmptyState } from "../ui/EmptyState";
 import { SkeletonLines } from "../ui/Skeleton";
 import { ErrorBanner } from "../ui/ErrorBanner";
-import type { ScopeKind, ScopeRow, ScopeSource, VoiceConfig } from "../../lib/types";
+import type { ScopeKind, ScopeRow, ScopeSource, SupportLogExport, VoiceConfig } from "../../lib/types";
 
 /**
  * Three sections, not six -- matched to what each connector actually reads.
@@ -75,7 +76,7 @@ export function SettingsView() {
 }
 
 /**
- * Which build this is. One line, and deliberately nothing else.
+ * Build information, updates and support.
  *
  * The number is `package.json`'s, inlined by Vite at build time rather than
  * written out here: the release bumps `__version__`, `pyproject.toml`,
@@ -95,6 +96,51 @@ export function AboutSection() {
         {APP_NAME} <span className="text-sm">{pkg.version}</span>
       </p>
       <UpdateControls />
+      <SupportLogs />
+    </div>
+  );
+}
+
+type ExportResult = "idle" | "saving" | "failed" | SupportLogExport | { empty: string };
+
+function SupportLogs() {
+  const [result, setResult] = useState<ExportResult>("idle");
+
+  async function exportLogs() {
+    setResult("saving");
+    try {
+      setResult(await api.exportSupportLogs());
+    } catch (error) {
+      setResult(error instanceof ApiError && error.status === 404 ? { empty: error.detail } : "failed");
+    }
+  }
+
+  return (
+    <div className="mt-6 space-y-3 border-t border-zinc-200 pt-4 text-xs dark:border-separator">
+      <p className="text-zinc-600 dark:text-ink-secondary">
+        Save available service logs from the last 24 hours to Downloads. Nothing is sent automatically.
+      </p>
+      <button
+        type="button"
+        className="rounded-md border border-zinc-500 px-3 py-1.5 hover:text-accent-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-control"
+        disabled={result === "saving"}
+        onClick={() => void exportLogs()}
+      >
+        {result === "saving" ? "Exporting…" : "Export support logs"}
+      </button>
+      {typeof result === "object" && (
+        <p role="status">
+          {"empty" in result ? result.empty : <>
+            Review the saved file before you attach it to your support email.
+            <span className="mt-1 block select-text break-all font-mono">{result.path}</span>
+          </>}
+        </p>
+      )}
+      {result === "failed" && (
+        <p role="alert" className="text-rose-700 dark:text-rose-400">
+          Could not export support logs. Check your Downloads folder before trying again.
+        </p>
+      )}
     </div>
   );
 }

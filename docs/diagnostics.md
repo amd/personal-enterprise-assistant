@@ -1,5 +1,20 @@
 # Diagnostics
 
+## Export support logs
+
+In **Settings → About**, select **Export support logs**. The app shows the
+path to a new `.log` file in your Windows Downloads folder. Review the file
+before attaching it to a support request. Nothing is sent automatically.
+Delete the exported copy when you no longer need it.
+
+The export includes up to 24 hours of service logs from `cos.log` and its
+rotations. Busy systems may have less history because the service keeps
+five files of up to 2 MiB each. It checks for expired entries at startup
+and every minute while running. Exporting neither enables nor includes
+the separate diagnostic traces described below.
+
+## Diagnostic tracing
+
 Opt-in, local, metadata-only tracing of install, startup and sync. Nothing is uploaded.
 
 ## Turning it on: `COS_VERBOSE`

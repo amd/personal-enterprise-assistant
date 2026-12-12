@@ -7,14 +7,12 @@ import { invoke } from "@tauri-apps/api/core";
 import pkg from "../../../package.json";
 import { DEMO_MODE_KEY } from "../../hooks/useDemoMode";
 import type { ModelStatus } from "../../lib/types";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import { renderWithClient } from "../../test/renderWithClient";
 import { AboutSection, SettingsView } from "./SettingsView";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-// No mocks and no query client: `AboutSection` reads nothing from the API,
-// which is the whole point of keeping it to one build-time constant.
 describe("AboutSection", () => {
   // The reason the section exists: a release has to be identifiable from
   // inside the app, by someone reading it back over a call.
@@ -36,6 +34,43 @@ describe("AboutSection", () => {
 });
 
 describe("SettingsView", () => {
+  it("exports support logs on request and shows the file to attach", async () => {
+    const path = "C:\\Users\\Example\\Downloads\\support.log";
+    const save = vi.spyOn(api, "exportSupportLogs").mockResolvedValue({ path });
+    try {
+      renderWithClient(<SettingsView />);
+      fireEvent.click(screen.getByRole("button", { name: "About" }));
+      expect(save).not.toHaveBeenCalled();
+      const button = screen.getByRole<HTMLButtonElement>("button", { name: "Export support logs" });
+      fireEvent.click(button);
+      expect(button.disabled).toBe(true);
+      expect(await screen.findByText(path)).toBeTruthy();
+      expect(screen.getByRole("status").textContent).toMatch(/attach/i);
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(button.disabled).toBe(false);
+    } finally {
+      save.mockRestore();
+    }
+  });
+
+  it("distinguishes an empty log window from an export failure and allows retry", async () => {
+    const save = vi.spyOn(api, "exportSupportLogs")
+      .mockRejectedValueOnce(new ApiError(404, "No service logs are available for the last 24 hours."))
+      .mockRejectedValueOnce(new ApiError(500, "Internal detail"));
+    try {
+      render(<AboutSection />);
+      const button = screen.getByRole("button", { name: "Export support logs" });
+      fireEvent.click(button);
+      expect(await screen.findByText(/No service logs.*24 hours/)).toBeTruthy();
+      fireEvent.click(button);
+      expect((await screen.findByRole("alert")).textContent).toMatch(/Could not export support logs/);
+      expect(screen.queryByText(/No service logs/)).toBeNull();
+      expect(screen.queryByText(/Internal detail/)).toBeNull();
+    } finally {
+      save.mockRestore();
+    }
+  });
+
   it("switches job assignments from Models with Demo off", async () => {
     const local = "local-model";
     const cloud = "example.chat-model";

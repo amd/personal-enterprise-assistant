@@ -62,6 +62,7 @@ export type AvailableModel = S["AvailableModel"];
 export type ModelStatus = S["ModelStatus"];
 export type SourceState = S["SourceState"];
 export type ServiceStatus = S["ServiceStatus"];
+export type SupportLogExport = S["SupportLogExport"];
 
 // Connector sign-in.
 //

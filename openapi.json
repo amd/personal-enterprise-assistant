@@ -2885,6 +2885,19 @@
         "title": "StageRow",
         "type": "object"
       },
+      "SupportLogExport": {
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "title": "SupportLogExport",
+        "type": "object"
+      },
       "SyncLogLine": {
         "description": "One line of a live sync's log.\n\n`seq` orders and de-duplicates lines arriving from both the stream and the\npoll; `ms` is time since the run started. `text` is already plain language\n(\"jira: not connected\"); `level` is `info`, `warn` or `error`.",
         "properties": {
@@ -6510,6 +6523,33 @@
           }
         ],
         "summary": "Service Status",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/support/logs/export": {
+      "post": {
+        "description": "Save a service log snapshot in the current user's Downloads folder.",
+        "operationId": "export_support_logs_support_logs_export_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SupportLogExport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Export Support Logs",
         "tags": [
           "system"
         ]
