@@ -147,6 +147,8 @@ def build(
     notices = setup / "notices"
     notices.mkdir(exist_ok=True)
     shutil.copy2(DESKTOP / "build/third-party-frontend.txt", notices / "frontend.txt")
+    for source in ("installer.wxs", "cos-installer-ui.wxs"):
+        shutil.copy2(ROOT / "packaging" / source, notices / source)
     write_native_notices(TAURI, archive, notices / "native.txt")
     powershell = Path(os.environ["WINDIR"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     run(
@@ -174,6 +176,7 @@ def build(
             "windows": {
                 "wix": {
                     "template": str(msi_template),
+                    "fragmentPaths": [str(ROOT / "packaging/cos-installer-ui.wxs")],
                     "upgradeCode": "993475e1-2f10-5b5a-b5ee-01a616c66bc3",
                 },
             },

@@ -1,0 +1,58 @@
+<!-- Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved. -->
+<!-- SPDX-License-Identifier: MIT -->
+
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Fragment>
+    <UI Id="CosInstallerUI">
+      <ProgressText Action="AppSearch">Checking for WebView2 and previous installations</ProgressText>
+      <ProgressText Action="CostInitialize">Preparing the installation folder checks</ProgressText>
+      <ProgressText Action="FileCost">Checking the space required for application files</ProgressText>
+      <ProgressText Action="CostFinalize">Checking the installation folder and available disk space</ProgressText>
+      <ProgressText Action="CosPreflight">Checking the Chief of Staff installation folder</ProgressText>
+      <ProgressText Action="CosCloseApplication">Closing Chief of Staff for setup</ProgressText>
+      <ProgressText Action="CosSnapshot">Saving the background task state for setup</ProgressText>
+      <ProgressText Action="CosPrepare">Preparing the background task for installation</ProgressText>
+      <ProgressText Action="CosConfigure">Configuring the backend, database and background task</ProgressText>
+      <ProgressText Action="CosRollback">Restoring the previous background task</ProgressText>
+      <ProgressText Action="CosUninstall">Removing the background task</ProgressText>
+      <ProgressText Action="CosCommit">Finishing installation</ProgressText>
+      <Dialog Id="CosMaintenanceDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="335" Height="22" Text="{\WixUI_Font_Title}[ProductName] is already installed" />
+        <Control Id="Explain" Type="Text" X="20" Y="48" Width="330" Height="34" Text="Choose Reinstall to replace the application files in this run. Choose Remove to uninstall the application and finish setup." />
+        <Control Id="Clear" Type="CheckBox" X="20" Y="92" Width="330" Height="18" Property="COS_CLEAR_MAINTENANCE" CheckBoxValue="1" Text="Clear existing app data and settings" />
+        <Control Id="DataHelp" Type="Text" X="32" Y="116" Width="315" Height="36" Text="Move app data to the Recycle Bin and delete saved keys, sign-ins and desktop settings. You will need to reconnect your accounts." />
+        <Control Id="Reinstall" Type="PushButton" X="145" Y="243" Width="70" Height="17" Default="yes" Text="Reinstall">
+          <Publish Property="COS_MANUAL_REINSTALL" Value="1" Order="1">1</Publish>
+          <Publish Event="ReinstallMode" Value="amus" Order="2">1</Publish>
+          <Publish Event="Reinstall" Value="All" Order="3">1</Publish>
+          <Publish Event="EndDialog" Value="Return" Order="4">1</Publish>
+        </Control>
+        <Control Id="Remove" Type="PushButton" X="220" Y="243" Width="70" Height="17" Text="Remove">
+          <Publish Property="WixUI_InstallMode" Value="Remove" Order="1">1</Publish>
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="2">1</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel"><Publish Event="SpawnDialog" Value="CancelDlg">1</Publish></Control>
+      </Dialog>
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="CosMaintenanceDlg" Order="3">Installed AND NOT PATCH</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="CosMaintenanceDlg" Order="5">Installed AND WixUI_InstallMode = "Remove" AND NOT PATCH</Publish>
+      <ProgressText Action="CosRemoveLegacy">Uninstalling Chief of Staff 0.1.30</ProgressText>
+      <Dialog Id="CosDataDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Title" Type="Text" X="15" Y="12" Width="335" Height="22" Text="Existing Chief of Staff data" />
+        <Control Id="Clear" Type="CheckBox" X="20" Y="64" Width="330" Height="18" Property="COS_CLEAR_DATA" CheckBoxValue="1" Text="Clear existing app data and settings" />
+        <Control Id="Explain" Type="Text" X="32" Y="89" Width="315" Height="60" Text="Move app data to the Recycle Bin and delete saved keys, sign-ins and desktop settings. You will need to reconnect your accounts." />
+        <Control Id="LegacyNotice" Type="Text" X="20" Y="154" Width="330" Height="48" Hidden="yes" Text="Setup will close and uninstall Chief of Staff 0.1.30 before installing [ProductVersion].">
+          <Condition Action="show">COS_NSIS_UNINSTALL AND COS_LEGACY_VERSION = "0.1.30"</Condition>
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="Back"><Publish Event="NewDialog" Value="WelcomeDlg">1</Publish></Control>
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="Next"><Publish Event="NewDialog" Value="InstallDirDlg">1</Publish></Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel"><Publish Event="SpawnDialog" Value="CancelDlg">1</Publish></Control>
+      </Dialog>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2">1</Publish>
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="CosDataDlg" Order="3">NOT Installed AND NOT UPGRADINGPRODUCTCODE AND NOT REMOVE AND NOT REINSTALL AND NOT AUTOLAUNCHAPP AND UILevel = 5</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="CosDataDlg" Order="3">NOT Installed AND NOT UPGRADINGPRODUCTCODE AND NOT REMOVE AND NOT REINSTALL AND NOT AUTOLAUNCHAPP AND UILevel = 5</Publish>
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2">1</Publish>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT REMOVE AND COS_LAYOUT = "2"</Publish>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchLegacyApplication">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT REMOVE AND COS_LAYOUT = "1"</Publish>
+    </UI>
+  </Fragment>
+</Wix>

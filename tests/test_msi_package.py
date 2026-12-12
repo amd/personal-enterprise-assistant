@@ -83,3 +83,24 @@ def test_migrated_payload_has_disjoint_component_and_registry_ownership(tmp_path
             c.find("Condition").text == f'COS_LAYOUT = "{generation}"'
             for c in tree.iter("Component")
         )
+
+
+def test_custom_ui_is_separate_and_explicitly_linked():
+    template = (ROOT / "packaging/installer.wxs").read_text(encoding="utf-8")
+    fragment = (ROOT / "packaging/cos-installer-ui.wxs").read_text(encoding="utf-8")
+    assert "SPDX-License-Identifier: MS-RL" in template
+    assert "SPDX-License-Identifier: MIT" in fragment
+    product = ET.fromstring(template)
+    custom = ET.fromstring(fragment)
+    assert product.find(".//{*}UI") is None
+    assert custom.find(".//{*}UIRef") is None
+    ui = custom.find("./{*}Fragment/{*}UI")
+    assert ui is not None
+    assert {dialog.attrib["Id"] for dialog in ui.findall("{*}Dialog")} >= {
+        "CosMaintenanceDlg",
+        "CosDataDlg",
+    }
+    assert {ref.attrib["Id"] for ref in product.findall(".//{*}UIRef")} >= {
+        "WixUI_InstallDir",
+        ui.attrib["Id"],
+    }

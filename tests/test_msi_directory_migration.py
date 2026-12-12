@@ -200,6 +200,12 @@ def migration_fixture(tmp_path, request):
         obj = authored.with_suffix(".wixobj")
         msi = authored.with_suffix(".msi")
         run([str(WIX / "candle.exe"), "-arch", "x64", "-out", str(obj), str(authored)])
+        objects = [str(obj)]
+        if not old:
+            fragment = ROOT / "packaging/cos-installer-ui.wxs"
+            ui_obj = tmp_path / f"{version}-ui.wixobj"
+            run([str(WIX / "candle.exe"), "-arch", "x64", "-out", str(ui_obj), str(fragment)])
+            objects.append(str(ui_obj))
         # The repo's Tauri localization includes are replaced by WiX's built-in English.
         run(
             [
@@ -209,7 +215,7 @@ def migration_fixture(tmp_path, request):
                 "-cultures:en-US",
                 "-out",
                 str(msi),
-                str(obj),
+                *objects,
             ]
         )
         return msi
