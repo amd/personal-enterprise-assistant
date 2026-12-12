@@ -118,6 +118,21 @@ describe("a caller's own deadline", () => {
 });
 
 describe("a request that must not be replayed", () => {
+  it("posts a support log export only once if the response is lost", async () => {
+    const fetchMock = refuseThenAnswer(1);
+    vi.stubGlobal("fetch", fetchMock);
+    const pending = api.exportSupportLogs().catch((error) => error);
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(await pending).toBeInstanceOf(BackendUnreachableError);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringMatching(/\/support\/logs\/export$/),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("reports a rejected fetch after one attempt when connection retries are disabled", async () => {
     const fetchMock = vi.fn(() => Promise.reject(new TypeError("Connection dropped")));
     vi.stubGlobal("fetch", fetchMock);

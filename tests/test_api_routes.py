@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Literal
 
 import pytest
@@ -133,6 +134,42 @@ def propose(gate, action=Action.CANCEL, payload=None):
         thread_id="thread-1",
         batch_id="batch-1",
     )
+
+
+class TestSupportLogs:
+    url = "/support/logs/export"
+
+    def test_authenticated_snapshots(self, client, settings, tmp_path, monkeypatch):
+        assert client.post(self.url).status_code == 401
+        downloads = tmp_path / "Downloads"
+        downloads.mkdir()
+        monkeypatch.setattr("chief_of_staff.api.routes.system._downloads", lambda: downloads)
+        settings.log_dir.mkdir(exist_ok=True)
+        stamp = utc_now().strftime("%Y-%m-%d %H:%M:%S,000Z")
+        for suffix, label in [(".1", "previous"), ("", "current")]:
+            (settings.log_dir / f"cos.log{suffix}").write_text(f"{stamp} INFO    test: {label}\n")
+        (settings.log_dir / "diagnostics.log").write_text("private")
+        paths = {Path(client.post(self.url, headers=AUTH).json()["path"]) for _ in range(2)}
+        assert len(paths) == 2
+        for path in paths:
+            assert path.parent == downloads
+            assert path.read_text().splitlines() == [
+                f"{stamp} INFO    test: previous", f"{stamp} INFO    test: current"
+            ]
+
+    def test_empty_and_write_failure(self, client, settings, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.system._downloads", lambda: tmp_path / "missing"
+        )
+        empty = client.post(self.url, headers=AUTH)
+        assert empty.status_code == 404
+        assert "24 hours" in empty.text
+        settings.log_dir.mkdir(exist_ok=True)
+        stamp = utc_now().strftime("%Y-%m-%d %H:%M:%S,000Z")
+        (settings.log_dir / "cos.log").write_text(f"{stamp} INFO    test: current\n")
+        failure = client.post(self.url, headers=AUTH)
+        assert failure.status_code == 500
+        assert "missing" not in failure.text
 
 
 class TestApprovalsOverHttp:

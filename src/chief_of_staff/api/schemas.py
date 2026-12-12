@@ -794,6 +794,10 @@ class ModelStatus(BaseModel):
 # System -------------------------------------------------------------------
 
 
+class SupportLogExport(BaseModel):
+    path: str
+
+
 class Health(BaseModel):
     """Liveness only. Deliberately says nothing about the user's data."""
 

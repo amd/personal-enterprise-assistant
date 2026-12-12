@@ -11,12 +11,16 @@ running, and nothing about the user.
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from sse_starlette.sse import EventSourceResponse
 
 from ... import __version__
+from ...logs import snapshot_logs
 from ...scheduler.jobs import (
     TRIGGER_MANUAL,
     first_sync_started,
@@ -27,7 +31,14 @@ from ...scheduler.jobs import (
 )
 from ...storage.stage_log import latest_progress
 from ..deps import Config, Db
-from ..schemas import AccountSyncResult, Health, ServiceStatus, SyncProgress, SyncStarted
+from ..schemas import (
+    AccountSyncResult,
+    Health,
+    ServiceStatus,
+    SupportLogExport,
+    SyncProgress,
+    SyncStarted,
+)
 from ..sse import event_stream
 
 router = APIRouter(tags=["system"])
@@ -48,6 +59,39 @@ COUNTS = {
 def health() -> dict[str, Any]:
     """Liveness only. Deliberately says nothing about the user's data."""
     return {"status": "ok", "version": __version__}
+
+
+def _downloads() -> Path:
+    if sys.platform != "win32":
+        return Path.home() / "Downloads"
+
+    import pywintypes
+    from win32com.shell import shell, shellcon
+
+    try:
+        return Path(shell.SHGetKnownFolderPath(shellcon.FOLDERID_Downloads, 0, None))
+    except pywintypes.com_error as exc:
+        raise OSError("Cannot locate Downloads") from exc
+
+
+@router.post("/support/logs/export", response_model=SupportLogExport)
+def export_support_logs(settings: Config) -> SupportLogExport:
+    """Save a service log snapshot in the current user's Downloads folder."""
+    path = None
+    try:
+        data = snapshot_logs(settings.log_dir)
+        if not data:
+            raise HTTPException(404, "No service logs are available for the last 24 hours.")
+        with NamedTemporaryFile(
+            dir=_downloads(), prefix="Chief-of-Staff-", suffix=".log", delete=False
+        ) as export:
+            path = Path(export.name)
+            export.write(data)
+    except OSError as exc:
+        if path is not None:
+            path.unlink(missing_ok=True)
+        raise HTTPException(500, "Could not save support logs to Downloads.") from exc
+    return SupportLogExport(path=str(path))
 
 
 @router.post("/internal/shutdown", status_code=202, include_in_schema=False)
