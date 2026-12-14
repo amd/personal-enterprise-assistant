@@ -214,7 +214,10 @@ describe("a row in the nav", () => {
     const onOpen = vi.fn();
     renderWithClient(<TaskGroups tasks={[WITH_CONTEXT]} onOpen={onOpen} />);
     fireEvent.click(rowOf(WITH_CONTEXT.title));
-    expect(onOpen).toHaveBeenCalledWith("k-ctx");
+    expect(onOpen).toHaveBeenCalledWith(
+      "k-ctx",
+      expect.objectContaining({ task_key: "k-ctx" }),
+    );
     // Nothing unfolded: no detail text, no picker, no fetch of the detail.
     expect(screen.queryByText(TASK.detail as string)).toBeNull();
     expect(screen.queryByRole("button", { name: "Project" })).toBeNull();

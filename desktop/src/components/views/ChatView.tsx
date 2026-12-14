@@ -10,7 +10,7 @@ import { SyncStatusLine } from "../SyncStatusLine";
 import { WorkerEndpoints } from "../hero/WorkerEndpoints";
 import { useDemoMode } from "../../hooks/useDemoMode";
 import { useStream } from "../../hooks/useStream";
-import type { ChatMessage } from "../../lib/types";
+import type { ChatMessage, TaskRow } from "../../lib/types";
 
 interface Props {
   threadId: string | null;
@@ -28,6 +28,9 @@ interface Props {
   /** The active task -- the one open in the nav. The stream's first block
    * shows its details when this chat is a draft for it. */
   currentTaskKey: string | null;
+  /** The selected row when an age filter surfaced it beyond the normal task
+   * list result limit. */
+  currentTask?: TaskRow | null;
 }
 
 const TODAY_FMT = new Intl.DateTimeFormat(undefined, {
@@ -74,6 +77,7 @@ export function ChatView({
   onPrefillConsumed,
   focusTaskKey,
   currentTaskKey,
+  currentTask = null,
 }: Props) {
   // Read here rather than threaded down from `App`: it is a shared store, so a
   // second reader costs nothing and keeps the flag out of four prop signatures.
@@ -90,7 +94,7 @@ export function ChatView({
     live,
     // Demo mode leaves the task's details card out: the hero panel and the
     // side pane's task list are what a demo shows.
-    { currentTaskKey, demo: demo.enabled, draftSince },
+    { currentTaskKey, currentTask, demo: demo.enabled, draftSince },
   );
   // Switching conversations drops the live tail: it belongs to the chat that
   // produced it, and carrying it over would show one chat's reply inside

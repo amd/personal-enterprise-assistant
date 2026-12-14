@@ -4,13 +4,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, request } from "../lib/api";
 import { authApi } from "../lib/authApi";
-import type { ScopeKind, ScopeSource, SyncProgress, VoiceConfigPatch } from "../lib/types";
+import type { ScopeKind, ScopeSource, SyncProgress, TaskDetail, VoiceConfigPatch } from "../lib/types";
 
 // Query keys as a flat namespace, so useSSE's invalidation list and each
 // hook's own key can never drift apart by a typo in a string literal.
 export const keys = {
   briefing: ["briefing"] as const,
-  tasks: (status: string) => ["tasks", status] as const,
+  tasks: (status: string, maxAgeDays?: number) =>
+    maxAgeDays === undefined ? ["tasks", status] as const : ["tasks", status, maxAgeDays] as const,
   task: (key: string) => ["task", key] as const,
   proposals: ["proposals"] as const,
   calendar: ["calendar"] as const,
@@ -108,8 +109,11 @@ export function useBriefing() {
   return useQuery({ queryKey: keys.briefing, queryFn: api.briefing, retry: false });
 }
 
-export function useTasks(status: string = "open") {
-  return useQuery({ queryKey: keys.tasks(status), queryFn: () => api.tasks(status) });
+export function useTasks(status: string = "open", maxAgeDays?: number) {
+  return useQuery({
+    queryKey: keys.tasks(status, maxAgeDays),
+    queryFn: () => maxAgeDays === undefined ? api.tasks(status) : api.tasks(status, maxAgeDays),
+  });
 }
 
 export function useTaskDetail(key: string | null) {
@@ -125,8 +129,12 @@ export function useSetTaskStatus() {
   return useMutation({
     mutationFn: ({ key, status }: { key: string; status: string }) =>
       api.setTaskStatus(key, status),
-    onSuccess: () => {
+    onSuccess: (result, { key }) => {
+      client.setQueryData<TaskDetail>(keys.task(key), (current) =>
+        current === undefined ? current : { ...current, task: { ...current.task, ...result.task } },
+      );
       void client.invalidateQueries({ queryKey: ["tasks"] });
+      void client.invalidateQueries({ queryKey: keys.task(key) });
       void client.invalidateQueries({ queryKey: keys.briefing });
     },
   });

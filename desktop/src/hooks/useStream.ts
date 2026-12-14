@@ -12,7 +12,7 @@ import {
   taskSelectionsFrom,
   type StreamEntry,
 } from "../lib/stream";
-import type { ChatMessage } from "../lib/types";
+import type { ChatMessage, TaskRow } from "../lib/types";
 import type { SyncActivity } from "../lib/syncActivity";
 import { useSyncState } from "../components/SyncListener";
 import { awaitingIndex } from "../lib/setupProgress";
@@ -57,6 +57,8 @@ export function useStream(
   upNext: {
     /** The active task's key, resolved by `App`'s single `useCurrentTask`. */
     currentTaskKey?: string | null;
+    /** The selected row when it is outside the unfiltered list's result cap. */
+    currentTask?: TaskRow | null;
     /** Demo mode: the hero panel and the side pane's task list are on
      * screen, so the task's details card is left out of the stream. */
     demo?: boolean;
@@ -65,7 +67,7 @@ export function useStream(
     draftSince?: string | null;
   } = {},
 ): Stream {
-  const { currentTaskKey = null, demo = false, draftSince = null } = upNext;
+  const { currentTaskKey = null, currentTask = null, demo = false, draftSince = null } = upNext;
   const saved = useChatSession(threadId);
   const sessions = useChatSessions();
   const activity = useActivity(true, 50, false);
@@ -197,10 +199,11 @@ export function useStream(
   // outside demo mode, where it replaced the Next Up card that used to sit
   // above the stream. `chatTask` already says which task that is: the
   // chat's bound task, or for a draft the active one.
-  const chatTaskRow = useMemo(
-    () => (chatTask ? ((tasks.data ?? []).find((t) => t.task_key === chatTask) ?? null) : null),
-    [tasks.data, chatTask],
-  );
+  const chatTaskRow = useMemo(() => {
+    if (!chatTask) return null;
+    if (currentTask?.task_key === chatTask) return currentTask;
+    return (tasks.data ?? []).find((task) => task.task_key === chatTask) ?? null;
+  }, [tasks.data, chatTask, currentTask]);
   const detailsEntry = useMemo(
     () => taskDetailsFrom(chatTaskRow),
     // Keyed on what the card shows, so a task-list refetch that changes

@@ -27,7 +27,7 @@ import {
   type ProjectGroup,
   type ProjectTaskRow,
 } from "../../lib/projects";
-import { formatFull, relativeToNow } from "../../lib/time";
+import { firstSeenLabel, formatFull, relativeToNow } from "../../lib/time";
 import type { ChainMember, Evidence, TaskContext, TaskReview, TaskRow } from "../../lib/types";
 
 // Grouping is presentational only -- one query, sorted client-side into
@@ -39,7 +39,7 @@ interface NavProps {
   activeTaskKey?: string | null;
   /** Open this task's chat. A row is a link to a conversation, not a
    * disclosure: it never expands, and its detail is shown in the chat. */
-  onOpen?: (key: string) => void;
+  onOpen?: (key: string, task?: TaskRow) => void;
 }
 
 function groupId(group: ProjectGroup): string {
@@ -349,10 +349,9 @@ function TaskGroup({
     </div>
   );
 }
-/** One task in the nav: its title, and the thread it came from so three
- * "Reply to Jeremy" rows can be told apart. Where it came from (Outlook,
- * Teams...), who sent it, the priority and the evidence are all in the
- * task's chat, which a click opens. */
+/** One task in the nav: its title, context and the age of its earliest linked
+ * source. The source date is an approximation of when the request began, so it
+ * remains distinct from a due date or newer activity in the thread. */
 function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean } & Pick<NavProps, "onOpen">) {
   const ref = useRef<HTMLButtonElement>(null);
   // Bring the row into view when it *becomes* active -- not on every mount.
@@ -371,7 +370,7 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
       <button
         ref={ref}
         type="button"
-        onClick={() => onOpen?.(task.task_key)}
+        onClick={() => onOpen?.(task.task_key, task)}
         aria-current={active ? "page" : undefined}
         className={`w-full text-left rounded-md px-2 py-1.5 transition-colors ${
           active
@@ -397,6 +396,18 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
             <ContextDetail context={task.context} />
           </span>
         )}
+        <span className="block mt-0.5 text-xs text-zinc-500 dark:text-ink-secondary">
+          {task.first_seen_at ? (
+            <time
+              dateTime={task.first_seen_at}
+              title="Based on the earliest linked source."
+            >
+              {firstSeenLabel(task.first_seen_at)}
+            </time>
+          ) : (
+            <span title="No linked source has a usable date.">Age unknown</span>
+          )}
+        </span>
       </button>
     </li>
   );

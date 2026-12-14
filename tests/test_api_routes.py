@@ -14,21 +14,26 @@ room.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
 import pytest
 from fastapi.testclient import TestClient
+from freezegun import freeze_time
 
 from chief_of_staff.api.app import create_app
 from chief_of_staff.api.deps import db_dep, gate_dep, settings_dep
+from chief_of_staff.briefing.extract import Candidate, Intent
 from chief_of_staff.calendar.args import Action
 from chief_of_staff.calendar.gate import CalendarGate
 from chief_of_staff.config import Settings
+from chief_of_staff.connectors.base import Item
 from chief_of_staff.storage.db import connect
+from chief_of_staff.storage.items_repo import ItemsRepo
 from chief_of_staff.storage.migrate import migrate
 from chief_of_staff.storage.org_chain_repo import OrgChainRepo
+from chief_of_staff.storage.tasks_repo import DONE, TasksRepo, task_key
 from chief_of_staff.time_utils import isoformat, local_now, utc_now
 
 TOKEN = "t" * 43
@@ -288,9 +293,257 @@ class TestApprovalsOverHttp:
 
 
 class TestTasksOverHttp:
+    @staticmethod
+    def _add_task(db, key: str, *, priority: int = 50, status: str = "open") -> None:
+        now = isoformat(utc_now())
+        db.execute(
+            """
+            INSERT INTO tasks (task_key, cluster_key, intent, title, detail, priority,
+                rank_rationale, status, created_run, created_at, last_agent_run,
+                last_refreshed_at, last_evidence_at)
+            VALUES (?, ?, 'reply', ?, '', ?, '', ?, 'r0', ?, 'r0', ?, ?)
+            """,
+            (key, f"cluster-{key}", key, priority, status, now, now, now),
+        )
+
+    @staticmethod
+    def _add_source(
+        db,
+        task_key: str,
+        item_key: str,
+        *,
+        created_at: str | None,
+        occurs_at: str | None = None,
+    ) -> None:
+        db.execute(
+            """
+            INSERT INTO items (item_key, source, kind, external_id, cluster_key, title,
+                body, content_hash, first_seen_run, last_seen_run, last_seen_at,
+                created_at, occurs_at)
+            VALUES (?, 'test', 'message', ?, ?, ?, '', ?, 'r0', 'r0', ?, ?, ?)
+            """,
+            (
+                item_key,
+                item_key,
+                f"cluster-{task_key}",
+                item_key,
+                f"hash-{item_key}",
+                isoformat(utc_now()),
+                created_at,
+                occurs_at,
+            ),
+        )
+        db.execute(
+            "INSERT INTO task_evidence (task_key, item_key, first_run, last_run)"
+            " VALUES (?, ?, 'r0', 'r0')",
+            (task_key, item_key),
+        )
+
     def test_tasks_are_listed_highest_priority_first(self, client):
         rows = client.get("/tasks", headers=AUTH).json()
         assert rows[0]["title"] == "Answer Dana"
+
+    @freeze_time("2026-12-14T12:00:00Z")
+    def test_task_age_uses_the_earliest_source_and_keeps_undated_tasks(self, client, db):
+        """A newer reply and a repeat sighting cannot replace the request's age."""
+        now = datetime(2026, 12, 14, 12, tzinfo=UTC)
+        old, cutoff, recent, undated, same_second = (
+            "age-old",
+            "age-cutoff",
+            "age-recent",
+            "age-unknown",
+            "age-same-second",
+        )
+        for key in (old, cutoff, recent, undated, same_second):
+            self._add_task(db, key)
+
+        self._add_source(
+            db,
+            old,
+            "age-old-request",
+            created_at=isoformat(now - timedelta(days=6)),
+        )
+        # A reply and a resync happen today. Neither is the request's origin.
+        self._add_source(db, old, "age-old-reply", created_at=isoformat(now))
+        db.execute(
+            "UPDATE items SET last_seen_at = ? WHERE item_key = 'age-old-request'",
+            (isoformat(now),),
+        )
+        self._add_source(
+            db,
+            cutoff,
+            "age-cutoff-request",
+            created_at=isoformat(now - timedelta(days=5)),
+        )
+        self._add_source(
+            db,
+            recent,
+            "age-recent-request",
+            created_at=isoformat(now - timedelta(days=2)),
+        )
+        # A calendar slot is not evidence of when its invitation was created.
+        self._add_source(
+            db,
+            undated,
+            "age-unknown-request",
+            created_at=None,
+            occurs_at=isoformat(now - timedelta(days=20)),
+        )
+        # `...00.100000Z` sorts before `...00Z` as text, even though it is later.
+        self._add_source(
+            db,
+            same_second,
+            "age-same-second-later",
+            created_at="2026-12-08T12:00:00.100000Z",
+        )
+        self._add_source(
+            db,
+            same_second,
+            "age-same-second-earlier",
+            created_at="2026-12-08T12:00:00Z",
+        )
+
+        # A completed task survives a real source and task resync while its
+        # age continues to come from the original item.
+        completed_cluster = "cluster-age-completed"
+        completed_item = Item(
+            source="test",
+            kind="message",
+            external_id="age-completed-source",
+            title="age-completed-source",
+            created_at=now - timedelta(days=6),
+        )
+        items = ItemsRepo(db)
+        items.upsert_many(
+            [completed_item],
+            cluster_keys={completed_item.item_key: completed_cluster},
+            run_id="initial",
+        )
+        candidate = Candidate(
+            cluster_key=completed_cluster,
+            intent=Intent.REPLY,
+            title="age-completed",
+            why="requested",
+            item_keys=(completed_item.item_key,),
+        )
+        tasks = TasksRepo(db)
+        tasks.upsert_many([candidate], run_id="initial")
+        completed = task_key(completed_cluster, Intent.REPLY)
+        assert tasks.set_status(completed, DONE)
+        before = tasks.get(completed)
+        assert before is not None
+        before_status = (before["status"], before["completed_at"])
+        before_history = [dict(row) for row in tasks.history_for(completed)]
+        items.upsert_many(
+            [completed_item],
+            cluster_keys={completed_item.item_key: completed_cluster},
+            run_id="repeat",
+        )
+        tasks.upsert_many([candidate], run_id="repeat")
+
+        rows = {row["task_key"]: row for row in client.get("/tasks?limit=200", headers=AUTH).json()}
+        assert rows[old]["first_seen_at"] == "2026-12-08T12:00:00Z"
+        assert rows[undated]["first_seen_at"] is None
+        assert rows[same_second]["first_seen_at"] == "2026-12-08T12:00:00Z"
+
+        filtered = {
+            row["task_key"]
+            for row in client.get("/tasks?max_age_days=5&limit=200", headers=AUTH).json()
+        }
+        assert {cutoff, recent, undated} <= filtered
+        assert old not in filtered
+
+        # Omitting the age limit is the All time selection.
+        restored = {
+            row["task_key"] for row in client.get("/tasks?limit=200", headers=AUTH).json()
+        }
+        assert {old, cutoff, recent, undated, same_second} <= restored
+
+        done_filtered = {
+            row["task_key"]
+            for row in client.get(
+                "/tasks?status_filter=done&max_age_days=5&limit=200", headers=AUTH
+            ).json()
+        }
+        assert completed not in done_filtered
+        done_all_time = {
+            row["task_key"]
+            for row in client.get("/tasks?status_filter=done&limit=200", headers=AUTH).json()
+        }
+        assert completed in done_all_time
+        after = tasks.get(completed)
+        assert after is not None
+        assert (after["status"], after["completed_at"]) == before_status
+        assert [dict(row) for row in tasks.history_for(completed)] == before_history
+
+    @freeze_time("2026-12-14T12:00:00Z")
+    def test_task_age_comparison_keeps_the_exact_cutoff_and_normalizes_offsets(self, client, db):
+        now = datetime(2026, 12, 14, 12, tzinfo=UTC)
+        exact, older = "age-exact", "age-older"
+        for key in (exact, older):
+            self._add_task(db, key, status="done")
+
+        # This is exactly five days before ``now`` despite its -05:00 offset.
+        self._add_source(db, exact, "age-exact-source", created_at="2026-12-09T07:00:00-05:00")
+        self._add_source(
+            db,
+            older,
+            "age-older-source",
+            created_at=isoformat(now - timedelta(days=5, microseconds=1)),
+        )
+
+        rows = client.get(
+            "/tasks?status_filter=done&max_age_days=5&limit=200", headers=AUTH
+        ).json()
+        assert [row["task_key"] for row in rows] == [exact]
+        assert rows[0]["first_seen_at"] == "2026-12-09T12:00:00Z"
+
+    @freeze_time("2026-12-14T12:00:00Z")
+    def test_task_age_ignores_malformed_dates_and_filters_before_the_limit(self, client, db):
+        now = datetime(2026, 12, 14, 12, tzinfo=UTC)
+        old_high, old_next, eligible_high, eligible_next, malformed = (
+            "age-old-high",
+            "age-old-next",
+            "age-eligible-high",
+            "age-eligible-next",
+            "age-malformed",
+        )
+        for key, priority in (
+            (old_high, 99),
+            (old_next, 98),
+            (eligible_high, 97),
+            (eligible_next, 96),
+            (malformed, 95),
+        ):
+            self._add_task(db, key, priority=priority, status="done")
+
+        for key in (old_high, old_next):
+            self._add_source(
+                db, key, f"{key}-source", created_at=isoformat(now - timedelta(days=6))
+            )
+        for key in (eligible_high, eligible_next):
+            self._add_source(
+                db, key, f"{key}-source", created_at=isoformat(now - timedelta(days=2))
+            )
+        self._add_source(db, malformed, "age-malformed-a", created_at="not a timestamp")
+        self._add_source(db, malformed, "age-malformed-b", created_at="  ")
+        # This parses until converting its offset to UTC underflows year 1.
+        self._add_source(
+            db, malformed, "age-malformed-c", created_at="0001-01-01T00:00:00+14:00"
+        )
+
+        limited = client.get(
+            "/tasks?status_filter=done&max_age_days=5&limit=2", headers=AUTH
+        ).json()
+        assert [row["task_key"] for row in limited] == [eligible_high, eligible_next]
+
+        all_rows = {
+            row["task_key"]: row
+            for row in client.get("/tasks?status_filter=done&limit=200", headers=AUTH).json()
+        }
+        assert {old_high, old_next, eligible_high, eligible_next, malformed} <= all_rows.keys()
+        assert all_rows[malformed]["first_seen_at"] is None
+        assert client.get("/tasks?max_age_days=0", headers=AUTH).status_code == 422
 
     def test_a_listed_task_carries_where_it_came_from(self, client, db):
         """A title is not identifying: three separate threads legitimately

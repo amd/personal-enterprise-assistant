@@ -67,3 +67,14 @@ export function relativeToNow(value: string | null): string {
   if (hours < 24) return `${hours}h ago`;
   return `${Math.floor(hours / 24)}d ago`;
 }
+
+/** A task's age is based on the earliest dated source linked to it. */
+export function firstSeenLabel(value: string | null | undefined): string {
+  if (!value) return "Age unknown";
+  const firstSeenAt = parseIso(value).getTime();
+  if (!Number.isFinite(firstSeenAt)) return "Age unknown";
+  const ageMs = Math.max(0, Date.now() - firstSeenAt);
+  if (ageMs < 86_400_000) return `First seen ${relativeToNow(value)}`;
+  const days = Math.floor(ageMs / 86_400_000);
+  return `First seen ${days} day${days === 1 ? "" : "s"} ago`;
+}

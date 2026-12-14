@@ -381,13 +381,16 @@ class TaskRow(BaseModel):
     priority_locked: int
     due_locked: int
     last_evidence_at: str
-    # The two genuinely optional fields in this module. Every other field is
+    #: Earliest valid creation time among this task's linked source items.
+    #: Missing or malformed source timestamps stay unknown rather than being
+    #: replaced with a sync, update, schedule, or task timestamp.
+    first_seen_at: str | None = None
+    # The genuinely optional fields in this module. Every other field is
     # required-but-nullable, because a response model describes what the
     # server always sends and a Pydantic default would render as `field?:` in
     # TypeScript -- "may be absent", which is not true and would push an
-    # `undefined` check onto every consumer. These two really can be absent:
-    # the list route attaches them, and a row returned by a status change is a
-    # bare `dict(row)` with no such key.
+    # `undefined` check onto every consumer. `context` and the list-only
+    # fields below can be absent from a bare `dict(row)` returned by a mutation.
     context: TaskContext | None = None
     #: 0/1, as SQLite returns it. Whether a code review has been written for
     #: this task -- not the review, which is on `TaskDetail`. It is here so the

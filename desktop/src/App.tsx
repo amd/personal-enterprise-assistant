@@ -21,6 +21,7 @@ import {
   useGraphHealth,
   useProposals,
   useServiceStatus,
+  useTaskDetail,
   useTasks,
 } from "./hooks/useApi";
 import { useChatsPaneCollapsed } from "./hooks/useChatsPaneCollapsed";
@@ -31,7 +32,7 @@ import { useWideNav } from "./hooks/useMediaQuery";
 import { useTheme } from "./hooks/useTheme";
 import { useTextScaleShortcuts } from "./hooks/useTextScale";
 import { APP_NAME } from "./lib/app";
-import type { CalendarEvent } from "./lib/types";
+import type { CalendarEvent, TaskRow } from "./lib/types";
 import { diagnostic } from "./lib/diagnostics";
 
 // Chat is the shell: the day's header and the conversation. The side pane
@@ -102,11 +103,45 @@ export default function App() {
   // so. `App.test.tsx` fails the build if a second call site appears.
   //
   // `useTasks("open")` is one TanStack cache entry, also read by the pane's
-  // own list, so reading it here costs no extra request.
+  // own list, so reading it here costs no extra request. An age-filtered list
+  // applies its limit before its own result cap, so it can surface a real task
+  // below this cache's first 200 rows. Retain that one selected row here until
+  // the task-detail route confirms it is no longer open.
+  const [openedTask, setOpenedTask] = useState<TaskRow | null>(null);
   const tasks = useTasks("open");
-  const { currentTaskKey, focusTaskKey, setCurrentTaskKey } = useCurrentTask(
-    tasks.data ?? [],
+  const baseTasks = tasks.data ?? [];
+  const selectedTaskMissingFromBase =
+    openedTask !== null && !baseTasks.some((task) => task.task_key === openedTask.task_key);
+  const selectedTaskDetail = useTaskDetail(
+    selectedTaskMissingFromBase ? openedTask?.task_key ?? null : null,
   );
+  const selectedTaskIsOpen =
+    openedTask !== null &&
+    (selectedTaskDetail.data?.task.status ?? openedTask.status) === "open";
+  const selectedOpenTask = selectedTaskMissingFromBase && selectedTaskIsOpen && openedTask !== null
+    ? {
+        ...openedTask,
+        ...selectedTaskDetail.data?.task,
+        // The detail route is deliberately a bare task row. Keep list-only
+        // context and age metadata when it has no replacement for them.
+        context: selectedTaskDetail.data?.task.context ?? openedTask.context,
+        first_seen_at: selectedTaskDetail.data?.task.first_seen_at ?? openedTask.first_seen_at,
+        has_review: selectedTaskDetail.data?.review ? 1 : openedTask.has_review,
+      }
+    : null;
+  const openTasks = selectedOpenTask === null ? baseTasks : [...baseTasks, selectedOpenTask];
+  const { currentTaskKey, focusTaskKey, setCurrentTaskKey } = useCurrentTask(
+    openTasks,
+  );
+  const currentTask = openTasks.find((task) => task.task_key === currentTaskKey) ?? null;
+
+  useEffect(() => {
+    if (openedTask === null) return;
+    const hasJoinedBaseList = baseTasks.some((task) => task.task_key === openedTask.task_key);
+    const hasClosed = selectedTaskDetail.data?.task.status !== undefined
+      && selectedTaskDetail.data.task.status !== "open";
+    if (hasJoinedBaseList || hasClosed) setOpenedTask(null);
+  }, [openedTask, baseTasks, selectedTaskDetail.data]);
 
   // **The open chat is the active task's chat.** The left nav is the open
   // task list; clicking a task makes it active (`openTask`), and the chat
@@ -138,14 +173,17 @@ export default function App() {
   // stream: the task's details card is what says which task this is.
   const opening = useRef(false);
   const openTask = useCallback(
-    (key: string) => {
+    (key: string, task?: TaskRow) => {
       // Only a real change runs the effect below, so only then is there a
       // flag for it to consume.
       opening.current = key !== currentTaskKey;
       setStrayThread(null);
+      setOpenedTask(
+        task !== undefined && !baseTasks.some((row) => row.task_key === key) ? task : null,
+      );
       setCurrentTaskKey(key, { notify: false });
     },
-    [setCurrentTaskKey, currentTaskKey],
+    [setCurrentTaskKey, currentTaskKey, baseTasks],
   );
 
   // Done from the details card closes the task the open chat is
@@ -233,6 +271,7 @@ export default function App() {
           onPrefillConsumed={() => setPrefill("")}
           focusTaskKey={focusTaskKey}
           currentTaskKey={currentTaskKey}
+          currentTask={currentTask}
         />
       </main>
 

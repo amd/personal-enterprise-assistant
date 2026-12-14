@@ -2961,6 +2961,8 @@ export interface components {
             due_at: string | null;
             /** Due Locked */
             due_locked: number;
+            /** First Seen At */
+            first_seen_at?: string | null;
             /**
              * Has Review
              * @default 0
@@ -5034,6 +5036,7 @@ export interface operations {
             query?: {
                 status_filter?: string;
                 limit?: number;
+                max_age_days?: number | null;
             };
             header?: never;
             path?: never;

@@ -365,7 +365,12 @@ export const api = {
 
   briefing: () => request<Briefing>("/briefing"),
 
-  tasks: (status: string = "open") => request<TaskRow[]>(`/tasks?status_filter=${status}&limit=200`),
+  tasks: (status: string = "open", maxAgeDays?: number) =>
+    request<TaskRow[]>(
+      `/tasks?status_filter=${status}&limit=200${
+        maxAgeDays === undefined ? "" : `&max_age_days=${maxAgeDays}`
+      }`,
+    ),
   task: (key: string) => request<TaskDetail>(`/tasks/${key}`),
   setTaskStatus: (key: string, status: string) =>
     request<{ task: TaskRow }>(`/tasks/${key}/status`, {
