@@ -1152,6 +1152,26 @@ class UsageCrossCheck(BaseModel):
     cloud_input_token_delta: int
 
 
+class CallMetric(BaseModel):
+    """Observed calls of one kind and their summed invocation duration."""
+
+    count: int = Field(ge=0)
+    duration_ms: int = Field(ge=0)
+    failed: int = Field(ge=0)
+
+    def add(self, other: CallMetric) -> None:
+        self.count += other.count
+        self.duration_ms += other.duration_ms
+        self.failed += other.failed
+
+
+class CallMetrics(BaseModel):
+    """Summed invocation times include overlapping work from parallel tools."""
+
+    inference_calls: CallMetric
+    tool_calls: CallMetric
+
+
 class UsageReport(BaseModel):
     days: int
     since: str
@@ -1164,6 +1184,7 @@ class UsageReport(BaseModel):
     runs: list[UsageRun]
     by_model: list[UsageModel]
     cross_check: UsageCrossCheck
+    call_metrics: CallMetrics | None = None
 
 
 # Voice dictation -----------------------------------------------------------

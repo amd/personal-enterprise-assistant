@@ -38,6 +38,8 @@ from chief_of_staff.config import Settings
 from chief_of_staff.models.usage_log import LogReport, LogTotals
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
+from chief_of_staff.storage.stage_log import StageLog
+from chief_of_staff.storage.stages_repo import StagesRepo
 from chief_of_staff.storage.token_usage_repo import TokenUsageRepo
 from chief_of_staff.time_utils import isoformat, utc_now
 
@@ -122,6 +124,41 @@ class TestShape:
     def test_days_is_bounded(self, client):
         assert client.get("/usage?days=0", headers=AUTH).status_code == 422
         assert client.get("/usage?days=500", headers=AUTH).status_code == 422
+
+
+class TestCallMetrics:
+    def test_missing_or_invalid_measurements_are_not_zero(self, client, db):
+        for seq, detail in enumerate(("{}", "invalid", '{"inference_calls": {"count": true}}')):
+            db.execute(
+                "INSERT INTO run_stages (run_id, seq, stage, started_at, detail_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                ("old-run", seq, "rank", isoformat(utc_now()), detail),
+            )
+        assert client.get("/usage", headers=AUTH).json()["call_metrics"] is None
+
+    def test_measured_and_historical_stages_remain_distinct(self, client, db):
+        db.execute(
+            "INSERT INTO run_stages (run_id, seq, stage, started_at) VALUES (?, ?, ?, ?)",
+            ("old-run", 0, "rank", isoformat(utc_now())),
+        )
+        log = StageLog()
+        with log.span("fetch"):
+            pass
+        log.flush(StagesRepo(db), run_id="new-run")
+        metrics = client.get("/usage", headers=AUTH).json()["call_metrics"]
+        assert metrics["inference_calls"] == {"count": 0, "duration_ms": 0, "failed": 0}
+        for seq in range(2):
+            db.execute(
+                "INSERT INTO run_stages (run_id, seq, stage, started_at, detail_json) "
+                "VALUES (?, ?, ?, ?, ?)",
+                ("chat-run", seq, "chat", isoformat(utc_now()),
+                 '{"inference_calls":{"count":3,"duration_ms":1200,"failed":1},'
+                 '"tool_calls":{"count":2,"duration_ms":400,"failed":0}}'),
+            )
+        assert client.get("/usage", headers=AUTH).json()["call_metrics"] == {
+            "inference_calls": {"count": 6, "duration_ms": 2400, "failed": 2},
+            "tool_calls": {"count": 4, "duration_ms": 800, "failed": 0},
+        }
 
 
 class TestItDoesNotMislead:

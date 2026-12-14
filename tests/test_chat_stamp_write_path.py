@@ -46,6 +46,7 @@ from chief_of_staff.agent.transcript import messages_of
 from chief_of_staff.config import Settings
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
+from chief_of_staff.storage.stages_repo import StagesRepo
 
 ME = "me@example.com"
 
@@ -247,3 +248,45 @@ class TestARealTurnStampsWhatItPersists:
         assert len(after_first) == 1
         assert len(after_second) == 2
         assert after_second[0] == after_first[0], "the first reply was re-dated"
+
+
+def test_real_agent_persists_tool_and_inference_counts_per_turn(db, settings, tmp_path):
+    """Repeated tool calls are counted once each and do not leak to later turns."""
+    from chief_of_staff.calendar.gate import CalendarGate
+    from chief_of_staff.storage.checkpointer import build_checkpointer
+
+    gate = CalendarGate(db, client=FakeGraph(), settings=settings, me=ME)
+    saver, checkpoint_conn = build_checkpointer(tmp_path / "chat-counts.db")
+    try:
+        conversation = Conversation(
+            db,
+            ScriptedModel(  # type: ignore[arg-type]
+                script=[
+                    AIMessage(
+                        content="",
+                        tool_calls=[
+                            {"name": "list_tasks", "args": {}, "id": "first-list"},
+                            {"name": "list_tasks", "args": {}, "id": "second-list"},
+                        ],
+                    ),
+                    AIMessage(content="No tasks."),
+                    AIMessage(content="Still no tasks."),
+                ]
+            ),
+            gate=gate,
+            checkpointer=saver,
+            settings=settings,
+            thread_id="chat-call-counts",
+        )
+        conversation.ask("List my tasks")
+        conversation.ask("Anything else?")
+    finally:
+        checkpoint_conn.close()
+
+    later, first = StagesRepo(db).for_thread("chat-call-counts")
+    assert first.detail["tools"] == ["list_tasks", "list_tasks"]
+    assert first.detail["rounds"] == 0  # ScriptedModel supplies no usage metadata.
+    assert first.detail["inference_calls"]["count"] == 2
+    assert first.detail["tool_calls"]["count"] == 2
+    assert later.detail["inference_calls"]["count"] == 1
+    assert later.detail["tool_calls"]["count"] == 0

@@ -46,13 +46,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Query
+from pydantic import ValidationError
 
 from ...config import Settings
 from ...models.usage_log import LogReport
 from ...storage.token_usage_repo import UsageUnit
 from ...time_utils import isoformat, utc_now
 from ..deps import Config, Db
-from ..schemas import UsageReport
+from ..schemas import CallMetrics, UsageReport
 
 router = APIRouter(tags=["usage"])
 
@@ -99,6 +100,26 @@ class _Bucket:
             "cached_input_tokens": self.cached_input_tokens,
             "output_tokens": self.output_tokens,
         }
+
+
+def _call_metrics(conn: sqlite3.Connection, since: datetime) -> CallMetrics | None:
+    """Return None until a stage has measurements, keeping zero distinct from missing."""
+    totals = None
+    rows = conn.execute(
+        "SELECT detail_json FROM run_stages WHERE started_at >= ?", (isoformat(since),)
+    )
+    for row in rows:
+        try:
+            metrics = CallMetrics.model_validate_json(row["detail_json"], strict=True)
+        except ValidationError:
+            # Older stages have no call counters. Never infer them from token records.
+            continue
+        if totals is None:
+            totals = metrics
+        else:
+            totals.inference_calls.add(metrics.inference_calls)
+            totals.tool_calls.add(metrics.tool_calls)
+    return totals
 
 
 def window_start(settings: Settings, days: int) -> datetime:
@@ -342,4 +363,5 @@ def usage(
         ),
         "by_model": _by_model(log),
         "cross_check": _cross_check(log, cloud.input_tokens),
+        "call_metrics": _call_metrics(conn, since),
     }

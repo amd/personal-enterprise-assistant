@@ -509,6 +509,50 @@
         "title": "CalendarEvent",
         "type": "object"
       },
+      "CallMetric": {
+        "description": "Observed calls of one kind and their summed invocation duration.",
+        "properties": {
+          "count": {
+            "minimum": 0.0,
+            "title": "Count",
+            "type": "integer"
+          },
+          "duration_ms": {
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "failed": {
+            "minimum": 0.0,
+            "title": "Failed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "duration_ms",
+          "failed"
+        ],
+        "title": "CallMetric",
+        "type": "object"
+      },
+      "CallMetrics": {
+        "description": "Summed invocation times include overlapping work from parallel tools.",
+        "properties": {
+          "inference_calls": {
+            "$ref": "#/components/schemas/CallMetric"
+          },
+          "tool_calls": {
+            "$ref": "#/components/schemas/CallMetric"
+          }
+        },
+        "required": [
+          "inference_calls",
+          "tool_calls"
+        ],
+        "title": "CallMetrics",
+        "type": "object"
+      },
       "ChainMember": {
         "description": "The nearest person on a task's evidence who is in the reporting chain.\n\n``relation`` rather than a bare distance, because 1 is manager *or* direct\nreport and 2 is skip-manager *or* peer -- the number cannot disambiguate.",
         "properties": {
@@ -3641,6 +3685,16 @@
             "title": "By Tag",
             "type": "array"
           },
+          "call_metrics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CallMetrics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cloud": {
             "$ref": "#/components/schemas/UsageTotals"
           },
@@ -4126,7 +4180,7 @@
   },
   "info": {
     "title": "Chief of Staff",
-    "version": "0.3.6"
+    "version": "0.3.7"
   },
   "openapi": "3.1.0",
   "paths": {

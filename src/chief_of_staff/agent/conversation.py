@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import sqlite3
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
@@ -49,6 +50,7 @@ from ..events import emit
 from ..models.chat_model import DEFAULT_RULE, check_route, route_of, usage_of
 from ..models.provenance import placement_of
 from ..prompts.chat import FocusTask, build_system_prompt
+from ..storage.call_metrics import CallTimings
 from ..storage.stage_log import CHAT, StageLog
 from ..storage.stages_repo import StagesRepo
 from ..time_utils import isoformat, local_now, utc_now
@@ -189,6 +191,25 @@ def _stamp_middleware() -> Any:
     return after_model(_stamp_reply)
 
 
+def _timing_middleware(timings: CallTimings) -> tuple[Any, Any]:
+    """Return synchronous LangChain wrappers for this turn's agent.
+
+    The imports remain here because the command-line paths that never open
+    a conversation should not pay LangChain's import cost.
+    """
+    from langchain.agents.middleware import wrap_model_call, wrap_tool_call
+
+    @wrap_model_call
+    def measure_model(request: Any, handler: Callable[[Any], Any]) -> Any:
+        return timings.measure("inference_calls", lambda: handler(request))
+
+    @wrap_tool_call
+    def measure_tool(request: Any, handler: Callable[[Any], Any]) -> Any:
+        return timings.measure("tool_calls", lambda: handler(request))
+
+    return measure_model, measure_tool
+
+
 @dataclass(frozen=True, slots=True)
 class Reply:
     """One turn's answer, plus what it did to get there."""
@@ -310,12 +331,13 @@ class Conversation:
         ) + build_web_tools(
             self._conn, thread_id=self.thread_id
         )
+        timings = CallTimings()
         agent = create_agent(
             model=self._model,
             tools=tools,
             system_prompt=self._system_prompt(focus=self._focus_task(focus_task_key)),
             checkpointer=self._checkpointer,
-            middleware=[_stamp_middleware()],
+            middleware=[_stamp_middleware(), *_timing_middleware(timings)],
         )
 
         emit("chat.turn_started", thread_id=self.thread_id, batch_id=batch_id)
@@ -324,7 +346,8 @@ class Conversation:
         # round count is what separates an expensive turn from an ordinary one.
         stages = StageLog()
         try:
-            with stages.span(CHAT, tag=Tag.CHAT.value, items_in=1):
+            with stages.span(CHAT, tag=Tag.CHAT.value, items_in=1) as span:
+                span.timings = timings
                 result = agent.invoke(
                     # Stamped before it is handed to the graph, so the question
                     # carries the moment it was asked rather than the moment

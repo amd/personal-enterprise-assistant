@@ -1746,6 +1746,26 @@ export interface components {
             you_organize_it: boolean;
         };
         /**
+         * CallMetric
+         * @description Observed calls of one kind and their summed invocation duration.
+         */
+        CallMetric: {
+            /** Count */
+            count: number;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Failed */
+            failed: number;
+        };
+        /**
+         * CallMetrics
+         * @description Summed invocation times include overlapping work from parallel tools.
+         */
+        CallMetrics: {
+            inference_calls: components["schemas"]["CallMetric"];
+            tool_calls: components["schemas"]["CallMetric"];
+        };
+        /**
          * ChainMember
          * @description The nearest person on a task's evidence who is in the reporting chain.
          *
@@ -3131,6 +3151,7 @@ export interface components {
             by_model: components["schemas"]["UsageModel"][];
             /** By Tag */
             by_tag: components["schemas"]["UsageByTag"][];
+            call_metrics?: components["schemas"]["CallMetrics"] | null;
             cloud: components["schemas"]["UsageTotals"];
             cross_check: components["schemas"]["UsageCrossCheck"];
             /** Days */

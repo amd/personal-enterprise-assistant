@@ -61,6 +61,7 @@ from ..diagnostics import detail, failure
 from ..errors import ConfigError, UpstreamError
 from ..events import emit
 from ..net.tls import ssl_context
+from ..storage.stage_log import measure_inference
 from .catalogue import target_of
 
 SERVICE = "lemonade"
@@ -220,8 +221,12 @@ class ModelRouter:
                 ),
                 timeout=self._timeout,
             )
-        payload = self._post("/api/v1/chat/completions", body, base_url=base)
-        completion = _parse(payload, tag, target)
+
+        def request() -> Completion:
+            payload = self._post("/api/v1/chat/completions", body, base_url=base)
+            return _parse(payload, tag, target)
+
+        completion = measure_inference(request)
         self._report(completion)
 
         if tag is Tag.DICTATE and completion.finish_reason == "length":

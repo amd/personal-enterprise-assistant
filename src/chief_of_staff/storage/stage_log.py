@@ -40,7 +40,7 @@ import json
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Any
 from ..diagnostics import failure, record
 from ..events import BUS, emit
 from ..time_utils import isoformat, utc_now
+from .call_metrics import CallTimings
 
 if TYPE_CHECKING:
     from ..models.router import Completion
@@ -273,6 +274,7 @@ class Span:
     #: route_to -> how many calls it served. The breakdown behind ``model``.
     models: Counter[str] = field(default_factory=Counter)
     detail: dict[str, Any] = field(default_factory=dict)
+    timings: CallTimings = field(default_factory=CallTimings)
 
     @property
     def model(self) -> str:
@@ -307,6 +309,12 @@ class Span:
 
 
 _CURRENT: ContextVar[Span | None] = ContextVar("cos_current_span", default=None)
+
+
+def measure_inference(action: Callable[[], Completion]) -> Completion:
+    """Time a routed completion when a stage is collecting measurements."""
+    span = _CURRENT.get()
+    return action() if span is None else span.timings.measure("inference_calls", action)
 
 
 def note_completion(completion: Completion, placement: str = "") -> None:
@@ -372,6 +380,7 @@ class StageLog:
             )
             span.duration_ms += int((time.monotonic() - started) * 1000)
             _CURRENT.reset(token)
+            span.detail.update(span.timings.detail())
             self.publish()
 
     def snapshot(self) -> dict[str, Any]:
