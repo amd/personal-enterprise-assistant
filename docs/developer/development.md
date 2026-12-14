@@ -85,6 +85,22 @@ Nothing in the test suite reads a real credential, so a fresh clone can run it
 before any of the setup above. `cos doctor --offline` is the quickest environment
 check that does not wait on Lemonade or the sources.
 
+## Call measurements
+
+`GET /usage` includes `call_metrics` for staged work in its selected time window.
+`inference_calls` counts chat-model and routed completion invocations, while
+`tool_calls` counts agent tool invocations. Each object reports `count`, `failed`,
+and `duration_ms`.
+
+Durations are summed client invocation time in milliseconds, including request and
+response handling. Retries within one invocation contribute to its duration and count
+as one call. Concurrent tools can have a combined duration greater than their enclosing
+chat turn's wall-clock time. Tool duration includes the handler's work and external
+waits. Embeddings and model work within tools have no separate inference count.
+`measured_stages` and `unmeasured_stages` distinguish rows written after this
+instrumentation from historical stage rows, so absent historical data is never
+reported as a measured zero.
+
 ## Test a packaged upgrade
 
 For the complete MSI installer, follow [Windows installer and releases](../releasing.md),

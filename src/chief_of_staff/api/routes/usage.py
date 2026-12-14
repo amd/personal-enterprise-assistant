@@ -38,6 +38,7 @@ totalled "tokens" or emphasised output would actively mislead.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
@@ -99,6 +100,83 @@ class _Bucket:
             "cached_input_tokens": self.cached_input_tokens,
             "output_tokens": self.output_tokens,
         }
+
+
+@dataclass
+class _CallMetrics:
+    """Invocation totals read from the stage rows that measured them."""
+
+    inference_calls: int = 0
+    inference_duration_ms: int = 0
+    inference_failed: int = 0
+    tool_calls: int = 0
+    tool_duration_ms: int = 0
+    tool_failed: int = 0
+    measured_stages: int = 0
+    unmeasured_stages: int = 0
+
+    def add(self, inference: dict[str, int], tools: dict[str, int]) -> None:
+        self.measured_stages += 1
+        self.inference_calls += inference["count"]
+        self.inference_duration_ms += inference["duration_ms"]
+        self.inference_failed += inference["failed"]
+        self.tool_calls += tools["count"]
+        self.tool_duration_ms += tools["duration_ms"]
+        self.tool_failed += tools["failed"]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "inference_calls": {
+                "count": self.inference_calls,
+                "duration_ms": self.inference_duration_ms,
+                "failed": self.inference_failed,
+            },
+            "tool_calls": {
+                "count": self.tool_calls,
+                "duration_ms": self.tool_duration_ms,
+                "failed": self.tool_failed,
+            },
+            "measured_stages": self.measured_stages,
+            "unmeasured_stages": self.unmeasured_stages,
+        }
+
+
+def _call_metric(value: Any) -> dict[str, int] | None:
+    """A valid call metric object, or ``None`` for an older or corrupt row."""
+    if not isinstance(value, dict):
+        return None
+    fields = ("count", "duration_ms", "failed")
+    if any(
+        not isinstance(value.get(field), int)
+        or isinstance(value.get(field), bool)
+        or int(value[field]) < 0
+        for field in fields
+    ):
+        return None
+    return {field: int(value[field]) for field in fields}
+
+
+def _call_metrics(conn: sqlite3.Connection, since: datetime) -> dict[str, Any]:
+    """Aggregate measured stage rows without treating historical gaps as zero."""
+    totals = _CallMetrics()
+    rows = conn.execute(
+        "SELECT detail_json FROM run_stages WHERE started_at >= ?", (isoformat(since),)
+    ).fetchall()
+    for row in rows:
+        try:
+            detail = json.loads(str(row["detail_json"]))
+        except (TypeError, ValueError):
+            detail = None
+        if not isinstance(detail, dict):
+            totals.unmeasured_stages += 1
+            continue
+        inference = _call_metric(detail.get("inference_calls"))
+        tools = _call_metric(detail.get("tool_calls"))
+        if inference is None or tools is None:
+            totals.unmeasured_stages += 1
+            continue
+        totals.add(inference, tools)
+    return totals.as_dict()
 
 
 def window_start(settings: Settings, days: int) -> datetime:
@@ -342,4 +420,5 @@ def usage(
         ),
         "by_model": _by_model(log),
         "cross_check": _cross_check(log, cloud.input_tokens),
+        "call_metrics": _call_metrics(conn, since),
     }

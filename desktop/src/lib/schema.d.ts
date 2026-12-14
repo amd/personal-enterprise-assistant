@@ -1746,6 +1746,35 @@ export interface components {
             you_organize_it: boolean;
         };
         /**
+         * CallMetric
+         * @description Observed calls of one kind and their summed invocation duration.
+         */
+        CallMetric: {
+            /** Count */
+            count: number;
+            /** Duration Ms */
+            duration_ms: number;
+            /** Failed */
+            failed: number;
+        };
+        /**
+         * CallMetrics
+         * @description Measured model and tool work for stage rows in the report window.
+         *
+         *     `duration_ms` is summed invocation time. Concurrent tools can therefore
+         *     have a larger combined duration than their enclosing turn's wall time.
+         *     `unmeasured_stages` identifies historical rows written before this
+         *     instrumentation, so zero does not pretend those rows were measured.
+         */
+        CallMetrics: {
+            inference_calls: components["schemas"]["CallMetric"];
+            /** Measured Stages */
+            measured_stages: number;
+            tool_calls: components["schemas"]["CallMetric"];
+            /** Unmeasured Stages */
+            unmeasured_stages: number;
+        };
+        /**
          * ChainMember
          * @description The nearest person on a task's evidence who is in the reporting chain.
          *
@@ -3131,6 +3160,7 @@ export interface components {
             by_model: components["schemas"]["UsageModel"][];
             /** By Tag */
             by_tag: components["schemas"]["UsageByTag"][];
+            call_metrics?: components["schemas"]["CallMetrics"] | null;
             cloud: components["schemas"]["UsageTotals"];
             cross_check: components["schemas"]["UsageCrossCheck"];
             /** Days */

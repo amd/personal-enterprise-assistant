@@ -1152,6 +1152,29 @@ class UsageCrossCheck(BaseModel):
     cloud_input_token_delta: int
 
 
+class CallMetric(BaseModel):
+    """Observed calls of one kind and their summed invocation duration."""
+
+    count: int
+    duration_ms: int
+    failed: int
+
+
+class CallMetrics(BaseModel):
+    """Measured model and tool work for stage rows in the report window.
+
+    `duration_ms` is summed invocation time. Concurrent tools can therefore
+    have a larger combined duration than their enclosing turn's wall time.
+    `unmeasured_stages` identifies historical rows written before this
+    instrumentation, so zero does not pretend those rows were measured.
+    """
+
+    inference_calls: CallMetric
+    tool_calls: CallMetric
+    measured_stages: int
+    unmeasured_stages: int
+
+
 class UsageReport(BaseModel):
     days: int
     since: str
@@ -1164,6 +1187,7 @@ class UsageReport(BaseModel):
     runs: list[UsageRun]
     by_model: list[UsageModel]
     cross_check: UsageCrossCheck
+    call_metrics: CallMetrics | None = None
 
 
 # Voice dictation -----------------------------------------------------------

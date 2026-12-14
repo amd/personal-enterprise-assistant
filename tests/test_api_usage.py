@@ -38,6 +38,8 @@ from chief_of_staff.config import Settings
 from chief_of_staff.models.usage_log import LogReport, LogTotals
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
+from chief_of_staff.storage.stage_log import StageLog
+from chief_of_staff.storage.stages_repo import StagesRepo
 from chief_of_staff.storage.token_usage_repo import TokenUsageRepo
 from chief_of_staff.time_utils import isoformat, utc_now
 
@@ -118,6 +120,29 @@ class TestShape:
         assert body["days"] == 7
         assert len(body["by_day"]) == 7
         assert body["timezone"] == settings.timezone
+
+
+class TestCallMetrics:
+    def test_measured_and_historical_stages_remain_distinct(self, client, db):
+        log = StageLog()
+        with log.span("chat") as span:
+            span.detail["inference_calls"] = {"count": 3, "duration_ms": 1200, "failed": 1}
+            span.detail["tool_calls"] = {"count": 2, "duration_ms": 400, "failed": 0}
+        log.flush(StagesRepo(db), thread_id="chat-metrics")
+        # A row from before the instrumentation deliberately has no metric
+        # objects. The report must not turn that missing evidence into zeroes.
+        db.execute(
+            "INSERT INTO run_stages (run_id, seq, stage, started_at) VALUES (?, ?, ?, ?)",
+            ("old-run", 0, "rank", isoformat(utc_now())),
+        )
+
+        metrics = client.get("/usage", headers=AUTH).json()["call_metrics"]
+        assert metrics == {
+            "inference_calls": {"count": 3, "duration_ms": 1200, "failed": 1},
+            "tool_calls": {"count": 2, "duration_ms": 400, "failed": 0},
+            "measured_stages": 1,
+            "unmeasured_stages": 1,
+        }
 
     def test_days_is_bounded(self, client):
         assert client.get("/usage?days=0", headers=AUTH).status_code == 422

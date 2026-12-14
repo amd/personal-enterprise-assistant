@@ -52,6 +52,7 @@ from ..prompts.chat import FocusTask, build_system_prompt
 from ..storage.stage_log import CHAT, StageLog
 from ..storage.stages_repo import StagesRepo
 from ..time_utils import isoformat, local_now, utc_now
+from .call_metrics import CallMetrics
 from .tools.calendar import build_calendar_tools
 from .tools.read import build_read_tools
 from .tools.web import build_web_tools
@@ -310,12 +311,13 @@ class Conversation:
         ) + build_web_tools(
             self._conn, thread_id=self.thread_id
         )
+        call_metrics = CallMetrics()
         agent = create_agent(
             model=self._model,
             tools=tools,
             system_prompt=self._system_prompt(focus=self._focus_task(focus_task_key)),
             checkpointer=self._checkpointer,
-            middleware=[_stamp_middleware()],
+            middleware=[_stamp_middleware(), *call_metrics.middleware()],
         )
 
         emit("chat.turn_started", thread_id=self.thread_id, batch_id=batch_id)
@@ -339,13 +341,18 @@ class Conversation:
         except BaseException:
             # The span is already marked failed; flush it so a turn that blew
             # the recursion limit leaves a record of having cost that time.
+            self._record_call_metrics(stages, call_metrics)
             stages.flush(StagesRepo(self._conn), thread_id=self.thread_id)
             raise
         messages: list[BaseMessage] = list(result.get("messages") or [])
-        return self._reply(messages, batch_id, stages)
+        return self._reply(messages, batch_id, stages, call_metrics)
 
     def _reply(
-        self, messages: list[BaseMessage], batch_id: str, stages: StageLog | None = None
+        self,
+        messages: list[BaseMessage],
+        batch_id: str,
+        stages: StageLog | None = None,
+        call_metrics: CallMetrics | None = None,
     ) -> Reply:
         # LangGraph returns the whole thread. Attribute evidence to the turn
         # that actually retrieved it, and only return prose from this turn.
@@ -374,7 +381,7 @@ class Conversation:
         # from tool returns: what the user will be asked to approve is the row,
         # not whatever the tool said it wrote.
         proposals = tuple(self._gate.proposals.batch(batch_id))
-        self._record_stage(stages, messages, model_name, used, len(proposals))
+        self._record_stage(stages, messages, model_name, used, len(proposals), call_metrics)
         emit(
             "chat.turn_finished",
             thread_id=self.thread_id,
@@ -426,6 +433,7 @@ class Conversation:
         model: str,
         tools: tuple[str, ...],
         proposals: int,
+        call_metrics: CallMetrics | None = None,
     ) -> None:
         """Close the turn's span and write it.
 
@@ -456,7 +464,17 @@ class Conversation:
         # seven rounds of `search_items` reads very differently from one.
         span.detail["tools"] = list(tools)
         span.detail["rounds"] = usage.calls
+        self._record_call_metrics(stages, call_metrics)
         stages.flush(StagesRepo(self._conn), thread_id=self.thread_id)
+
+    @staticmethod
+    def _record_call_metrics(stages: StageLog, call_metrics: CallMetrics | None) -> None:
+        """Attach observed chat work before either success or failure flushes."""
+        if call_metrics is None:
+            return
+        span = next((s for s in stages.spans if s.name == CHAT), None)
+        if span is not None:
+            span.detail.update(call_metrics.detail())
 
     def _record_usage(
         self, messages: list[BaseMessage], model: str, *, fell_through: bool
