@@ -396,6 +396,21 @@ describe("the starred task on a chat turn", () => {
     expect(chat).not.toHaveBeenCalled();
   });
 
+  it("keeps an unsent draft when model status stays unavailable", async () => {
+    vi.mocked(waitForModels).mockRejectedValueOnce(
+      new Error("Model status is temporarily unavailable. Check that Lemonade is running, then try again."),
+    );
+    renderWithClient(<Harness focusTaskKey={null} threadId={null} />);
+    await sendMessage("keep this while Lemonade recovers");
+
+    expect((screen.getByPlaceholderText(/Chat about your tasks/) as HTMLInputElement).value)
+      .toBe("keep this while Lemonade recovers");
+    expect(screen.getByRole("alert").textContent)
+      .toContain("Model status is temporarily unavailable. Check that Lemonade is running, then try again.");
+    expect(api.createChatSession).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
+  });
+
   it("detaches a pending chat prerequisite wait when the composer unmounts", async () => {
     let ready!: () => void;
     vi.mocked(waitForModels).mockReturnValue(new Promise((resolve) => { ready = resolve; }));

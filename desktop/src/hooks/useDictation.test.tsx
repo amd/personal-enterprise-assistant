@@ -82,6 +82,21 @@ describe("composer-owned dictation", () => {
     expect(audio.start).not.toHaveBeenCalled();
   });
 
+  it("reports unavailable model status without opening the microphone", async () => {
+    vi.mocked(waitForVoiceModels).mockRejectedValueOnce(
+      new Error("Model status is temporarily unavailable. Check that Lemonade is running, then try again."),
+    );
+    const { result } = setup();
+
+    await toggle(result);
+
+    expect(result.current.status).toBe("error");
+    expect(result.current.message).toBe(
+      "Model status is temporarily unavailable. Check that Lemonade is running, then try again.",
+    );
+    expect(audio.start).not.toHaveBeenCalled();
+  });
+
   it("shows ready instead of starting background capture when preparation finishes", async () => {
     const ready = deferred<void>();
     vi.mocked(waitForVoiceModels).mockReturnValue(ready.promise);

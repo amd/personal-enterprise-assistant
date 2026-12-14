@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { request } from "./api";
+import { ApiError, BackendUnreachableError, RequestTimeoutError, request } from "./api";
 import { waitForVoiceModels } from "./modelActivities";
 
-vi.mock("./api", () => ({ request: vi.fn() }));
+vi.mock("./api", async (importOriginal) => ({
+  ...await importOriginal<typeof import("./api")>(),
+  request: vi.fn(),
+}));
 const req = vi.mocked(request);
 const activity = (status: string, detail: string | null = null) => ({
   id: "asr", model: "Whisper-Base", status, percent: null, detail,
@@ -86,5 +89,35 @@ describe("voice model readiness waiter", () => {
     const rejection = expect(promise).rejects.toThrow("Unknown after reconnect");
     await vi.advanceTimersByTimeAsync(1_000);
     await rejection;
+  });
+
+  it.each([
+    new RequestTimeoutError("/model-activities did not answer within 10000ms"),
+    new BackendUnreachableError("Could not reach the Chief of Staff service"),
+    new ApiError(503, "No reachable Lemonade."),
+  ])("shows actionable readiness guidance instead of %s", async (failure) => {
+    req.mockRejectedValueOnce(failure);
+
+    await expect(waitForVoiceModels(vi.fn(), new AbortController().signal))
+      .rejects.toThrow("Model status is temporarily unavailable. Check that Lemonade is running, then try again.");
+  });
+
+  it("waits for a backend recovery that completes inside the desktop deadline", async () => {
+    vi.useFakeTimers();
+    req.mockResolvedValueOnce({ ready: false, activities: [activity("loading")] })
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        setTimeout(() => resolve({ activities: [activity("ready")] }), 7_500);
+      }));
+    const done = vi.fn();
+    const promise = waitForVoiceModels(vi.fn(), new AbortController().signal).then(done);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    await vi.advanceTimersByTimeAsync(7_499);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await promise;
+
+    expect(req.mock.calls.filter(([path]) => path === "/model-activities/prepare")).toHaveLength(1);
+    expect(req.mock.calls.filter(([path]) => path === "/model-activities")).toHaveLength(1);
   });
 });

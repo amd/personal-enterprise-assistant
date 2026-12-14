@@ -23,10 +23,13 @@ Two hazards this module exists to handle:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
+import random
 import shutil
 import socket
+import ssl
 import subprocess
 import time
 import zipfile
@@ -34,8 +37,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import cast
+from urllib.parse import urlsplit
 
 import httpx
+from anyio import from_thread
 
 from ..errors import ConfigError
 from ..events import emit
@@ -47,6 +52,86 @@ ASSET = f"lemonade-embeddable-{LEMONADE_VERSION}-windows-x64.zip"
 DOWNLOAD_URL = (
     f"https://github.com/lemonade-sdk/lemonade/releases/download/{RELEASE_TAG}/{ASSET}"
 )
+
+
+# Discovery and every status read share this budget inside the desktop's ten seconds.
+STATUS_REQUEST_BUDGET_S = 8.0
+_STATUS_RETRY_DELAYS = (0.5, 1.0, 2.0)
+_STATUS_CONNECT_TIMEOUT_S = 0.25
+_TRANSIENT_STATUS_CODES = frozenset({408, 429, 500, 502, 503, 504})
+_TRANSIENT_STATUS_ERRORS = (
+    httpx.ConnectError, httpx.ConnectTimeout, httpx.ReadError, httpx.ReadTimeout,
+    httpx.WriteError, httpx.WriteTimeout, httpx.PoolTimeout, httpx.RemoteProtocolError,
+)
+
+
+class StatusBudgetExhausted(Exception):
+    """A bounded model-status check ran out of its shared wall-clock budget."""
+
+
+class StatusBudget:
+    """Share a deadline and three retries across status GETs in sync API workers.
+
+    Async cancellation bounds the entire response, including trickling bodies
+    that reset HTTPX's read timeout. Reuse the server loop so a cancelled DNS
+    lookup can finish in its existing bounded executor without delaying the reply.
+    """
+
+    def __init__(self, seconds: float = STATUS_REQUEST_BUDGET_S) -> None:
+        self._deadline = time.monotonic() + seconds
+        self._retries = 0
+
+    @property
+    def remaining(self) -> float:
+        return max(0.0, self._deadline - time.monotonic())
+
+    def get(
+        self, url: str, *, headers: dict[str, str] | None = None, timeout: float = 3.0,
+        retry_connection_errors: bool = True,
+    ) -> httpx.Response:
+        async def request() -> httpx.Response:
+            if self.remaining <= 0:
+                raise StatusBudgetExhausted("Lemonade status check timed out.")
+            try:
+                async with asyncio.timeout(self.remaining), httpx.AsyncClient() as client:
+                    while True:
+                        request_timeout = min(timeout, self.remaining)
+                        connect_timeout = request_timeout
+                        if urlsplit(url).hostname in {"127.0.0.1", "::1", "localhost"}:
+                            connect_timeout = min(_STATUS_CONNECT_TIMEOUT_S, request_timeout)
+                        try:
+                            response = await client.get(
+                                url, headers=headers,
+                                timeout=httpx.Timeout(request_timeout, connect=connect_timeout),
+                            )
+                        except _TRANSIENT_STATUS_ERRORS as exc:
+                            cause: BaseException | None = exc
+                            while cause is not None:
+                                if isinstance(cause, ssl.SSLCertVerificationError):
+                                    raise
+                                cause = cause.__cause__
+                            if (
+                                isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout))
+                                and not retry_connection_errors
+                            ):
+                                raise
+                            if self._retries == len(_STATUS_RETRY_DELAYS):
+                                raise
+                        else:
+                            if (
+                                response.status_code not in _TRANSIENT_STATUS_CODES
+                                or self._retries == len(_STATUS_RETRY_DELAYS)
+                            ):
+                                return response
+                        delay = _STATUS_RETRY_DELAYS[self._retries] * random.uniform(0.8, 1.2)  # noqa: S311
+                        if delay >= self.remaining:
+                            raise StatusBudgetExhausted("Lemonade status check timed out.")
+                        self._retries += 1
+                        await asyncio.sleep(delay)
+            except TimeoutError as exc:
+                raise StatusBudgetExhausted("Lemonade status check timed out.") from exc
+
+        return from_thread.run(request)
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,7 +345,10 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def probe(base_url: str, *, api_key: str | None = None, timeout: float = 3.0) -> str | None:
+def probe(
+    base_url: str, *, api_key: str | None = None, timeout: float = 3.0,
+    budget: StatusBudget | None = None,
+) -> str | None:
     """Return the server version if a healthy Lemonade answers, else None.
 
     ``/api/v1/health`` may require auth; ``/live`` never does, which makes it the
@@ -269,7 +357,18 @@ def probe(base_url: str, *, api_key: str | None = None, timeout: float = 3.0) ->
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
     for path in ("/api/v1/health", "/live"):
         try:
-            response = httpx.get(f"{base_url}{path}", headers=headers, timeout=timeout)
+            if budget is None:
+                response = httpx.get(f"{base_url}{path}", headers=headers, timeout=timeout)
+            else:
+                # Try the fallback port immediately when connecting fails.
+                response = budget.get(
+                    f"{base_url}{path}", headers=headers, timeout=timeout,
+                    retry_connection_errors=False,
+                )
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            if budget is not None:
+                return None
+            continue
         except httpx.HTTPError:
             continue
         if response.status_code == 200:
@@ -319,14 +418,17 @@ class LemonadeSupervisor:
 
     # -- attach ----------------------------------------------------------
 
-    def find_existing(self) -> LemonadeStatus | None:
+    def find_existing(self, *, budget: StatusBudget | None = None) -> LemonadeStatus | None:
         ports = self._attach_ports
         if self._preferred_port:
             ports = (self._preferred_port, *ports)
         unauthorized = None
         for port in dict.fromkeys(ports):
             url = f"http://127.0.0.1:{port}"
-            version = probe(url, api_key=self._api_key)
+            try:
+                version = probe(url, api_key=self._api_key, budget=budget)
+            except StatusBudgetExhausted:
+                break
             if version is None:
                 continue
             if version == "unauthorized":

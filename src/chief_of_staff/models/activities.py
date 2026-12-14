@@ -21,6 +21,7 @@ import httpx
 from ..config import DEFAULT_LOCAL_MODEL, ModelSpec, Provider, Tag
 from ..errors import AssignmentRejected, UpstreamError
 from .dictation import cleanup_parameters
+from .lemonade import StatusBudget, StatusBudgetExhausted
 
 
 @dataclass(frozen=True)
@@ -85,11 +86,13 @@ class ModelActivities:
     def activity_id(self, model: str) -> str:
         return sha256(f"{self.base_url}|{model}".encode()).hexdigest()[:24]
 
-    def reconcile(self, requirements: list[ModelRequirement]) -> None:
+    def reconcile(
+        self, requirements: list[ModelRequirement], *, budget: StatusBudget | None = None
+    ) -> bool:
         """Recover configured server jobs without starting unrelated downloads."""
         try:
-            jobs = self._get("downloads", timeout=3.0)
-            health = self._get("health", timeout=3.0)
+            jobs = self._get("downloads", timeout=3.0, budget=budget)
+            health = self._get("health", timeout=3.0, budget=budget)
             active = {str(j.get("model_name")) for j in jobs}
             with self._lock:
                 for requirement in requirements:
@@ -110,16 +113,21 @@ class ModelActivities:
                         worker = self._workers.get(model)
                         if worker is None or not worker.is_alive():
                             self._start(requirement)
-        except httpx.HTTPError as exc:
+        except (
+            httpx.HTTPError, StatusBudgetExhausted, PreparationError, ValueError, TypeError
+        ) as exc:
+            detail = "Lemonade status is temporarily unavailable. Please retry."
+            if budget is None:
+                if isinstance(exc, httpx.HTTPError):
+                    detail = f"Lemonade disconnected: {exc}"
+                else:
+                    detail = str(exc)
             with self._lock:
                 for model, row in list(self._rows.items()):
                     if row["status"] != "failed":
-                        self._set(model, "unknown", f"Lemonade disconnected: {exc}")
-        except (PreparationError, ValueError, TypeError) as exc:
-            with self._lock:
-                for model, row in list(self._rows.items()):
-                    if row["status"] != "failed":
-                        self._set(model, "unknown", str(exc))
+                        self._set(model, "unknown", detail)
+            return False
+        return True
 
     def _set(
         self, model: str, state: str, detail: str | None = None, *,
@@ -209,11 +217,15 @@ class ModelActivities:
             if model in self._rows:
                 self._set(model, "unknown" if disconnected else "failed", detail)
 
-    def _get(self, path: str, *, timeout: float = 30.0) -> Any:
+    def _get(
+        self, path: str, *, timeout: float = 30.0, budget: StatusBudget | None = None
+    ) -> Any:
         if self._stop.is_set():
             raise PreparationError("Model preparation observer was closed.")
-        response = httpx.get(
-            f"{self.base_url}/api/v1/{path}", headers=self.headers, timeout=timeout
+        url = f"{self.base_url}/api/v1/{path}"
+        response = (
+            budget.get(url, headers=self.headers, timeout=timeout)
+            if budget is not None else httpx.get(url, headers=self.headers, timeout=timeout)
         )
         if response.status_code >= 400:
             raise PreparationError(f"Lemonade {path}: {response.status_code} {response.text[:400]}")

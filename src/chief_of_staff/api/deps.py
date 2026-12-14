@@ -18,7 +18,7 @@ would keep presenting a stale one for as long as it ran.
 from __future__ import annotations
 
 import sqlite3
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from fastapi import Depends, HTTPException, status
 
@@ -27,6 +27,9 @@ from ..calendar.gate import CalendarGate
 from ..config import Settings, get_settings
 from ..errors import ConfigError
 from ..storage.db import get_connection
+
+if TYPE_CHECKING:
+    from ..models.lemonade import StatusBudget
 
 
 def settings_dep() -> Settings:
@@ -66,7 +69,7 @@ def gate_dep(
     return CalendarGate(conn, settings=settings)
 
 
-def lemonade_base_url() -> str:
+def _lemonade_base_url(*, budget: StatusBudget | None = None) -> str:
     """Where a reachable Lemonade is, or a 503 that says what to do about it."""
     from ..models.lemonade import Bundle, BundleSource, LemonadeSupervisor
     from .paths import bundle_root
@@ -80,13 +83,17 @@ def lemonade_base_url() -> str:
         preferred_port=settings.lemonade.preferred_port,
         attach_ports=tuple(settings.lemonade.attach_ports),
     )
-    existing = supervisor.find_existing()
+    existing = supervisor.find_existing(budget=budget)
     if existing is None or not existing.base_url:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "No reachable Lemonade. The briefing still works; chat does not.",
         )
     return str(existing.base_url)
+
+
+def lemonade_base_url() -> str:
+    return _lemonade_base_url()
 
 
 def conversation_dep(

@@ -237,6 +237,149 @@ def test_eviction_invalidates_ready_without_silent_reload(backend):
     manager.close()
 
 
+def test_budgeted_status_failure_does_not_create_an_activity_or_write(monkeypatch):
+    from chief_of_staff.models.lemonade import StatusBudgetExhausted
+
+    class UnavailableBudget:
+        def get(self, url: str, **kwargs: Any) -> Any:
+            raise StatusBudgetExhausted("timed out")
+
+    def no_write(*args: Any, **kwargs: Any) -> Any:
+        pytest.fail("status reconciliation must not prepare a model")
+
+    monkeypatch.setattr(httpx, "post", no_write)
+    manager = ModelActivities("http://fixture")
+    try:
+        assert not manager.reconcile(
+            [ModelRequirement("tiny", "chat")], budget=UnavailableBudget()  # type: ignore[arg-type]
+        )
+        assert manager.snapshot() == []
+        assert manager._workers == {}
+    finally:
+        manager.close()
+
+
+def test_budgeted_status_failure_marks_an_existing_activity_unknown_then_recovers(backend):
+    from chief_of_staff.models.lemonade import StatusBudgetExhausted
+
+    class UnavailableBudget:
+        def get(self, url: str, **kwargs: Any) -> Any:
+            raise StatusBudgetExhausted("timed out")
+
+    class RecoveredBudget:
+        def get(self, url: str, **kwargs: Any) -> httpx.Response:
+            if url.endswith("/downloads"):
+                return httpx.Response(200, json=[])
+            return httpx.Response(200, json={"all_models_loaded": [{
+                "model_name": "tiny", "loaded": True, "backend_alive": True,
+                "backend_health": "ready",
+            }]})
+
+    backend.downloaded = True
+    backend.loaded = True
+    manager = ModelActivities("http://fixture", poll_interval=0.01)
+    requirement = ModelRequirement("tiny", "chat")
+    try:
+        manager.prepare([requirement])
+        assert settle(manager, "ready")["status"] == "ready"
+
+        assert not manager.reconcile([requirement], budget=UnavailableBudget())  # type: ignore[arg-type]
+        row = manager.snapshot()[0]
+        assert row["status"] == "unknown"
+        assert row["detail"] == "Lemonade status is temporarily unavailable. Please retry."
+
+        assert manager.reconcile([requirement], budget=RecoveredBudget())  # type: ignore[arg-type]
+        assert manager.snapshot()[0]["status"] == "ready"
+    finally:
+        manager.close()
+
+
+def test_unbudgeted_status_failure_does_not_invent_an_activity(backend):
+    """Legacy status callers distinguish no activity from an unavailable one."""
+    backend.offline = True
+    manager = ModelActivities("http://fixture")
+    try:
+        manager.reconcile([ModelRequirement("tiny", "chat")])
+        assert manager.snapshot() == []
+    finally:
+        manager.close()
+
+
+def test_snapshot_shares_one_budget_with_discovery_and_every_configured_host(monkeypatch, tmp_path):
+    from chief_of_staff.api.routes import model_activities
+    from chief_of_staff.config import Settings
+
+    seen: list[object] = []
+
+    class Budget:
+        pass
+
+    class Manager:
+        def reconcile(self, requirements: list[ModelRequirement], *, budget: object) -> bool:
+            seen.append(budget)
+            return True
+
+        def snapshot(self) -> list[dict[str, Any]]:
+            return []
+
+    primary = ModelRequirement("primary", "chat")
+    secondary = ModelRequirement("secondary", "chat")
+    monkeypatch.setattr(model_activities, "StatusBudget", Budget)
+    monkeypatch.setattr(
+        model_activities,
+        "_lemonade_base_url",
+        lambda *, budget: seen.append(budget) or "http://primary",
+    )
+    monkeypatch.setattr(
+        model_activities,
+        "grouped_requirements",
+        lambda settings, purpose, base_url: {
+            "http://primary": [primary], "http://secondary": [secondary],
+        },
+    )
+    monkeypatch.setattr(model_activities, "coordinator", lambda _: Manager())
+
+    assert model_activities.snapshot(Settings(data_dir=tmp_path)) == {"activities": []}
+    assert len(seen) == 3
+    assert len({id(item) for item in seen}) == 1
+
+
+def test_snapshot_returns_503_for_an_empty_failed_status_then_recovers(monkeypatch, tmp_path):
+    from chief_of_staff.api.routes import model_activities
+    from chief_of_staff.config import Settings
+
+    class Budget:
+        pass
+
+    class Manager:
+        available = False
+
+        def reconcile(self, requirements: list[ModelRequirement], *, budget: object) -> bool:
+            return self.available
+
+        def snapshot(self) -> list[dict[str, Any]]:
+            return []
+
+    manager = Manager()
+    requirement = ModelRequirement("tiny", "chat")
+    monkeypatch.setattr(model_activities, "StatusBudget", Budget)
+    monkeypatch.setattr(model_activities, "_lemonade_base_url", lambda **_: "http://fixture")
+    monkeypatch.setattr(
+        model_activities,
+        "grouped_requirements",
+        lambda settings, purpose, base_url: {base_url: [requirement]},
+    )
+    monkeypatch.setattr(model_activities, "coordinator", lambda _: manager)
+
+    with pytest.raises(model_activities.HTTPException) as error:
+        model_activities.snapshot(Settings(data_dir=tmp_path))
+    assert error.value.status_code == 503
+    assert error.value.detail == "Model status is unavailable. Check Lemonade and retry."
+
+    manager.available = True
+    assert model_activities.snapshot(Settings(data_dir=tmp_path)) == {"activities": []}
+
+
 def test_npu_preparation_never_silently_evicts_another_consumer(backend, monkeypatch):
     original = backend.get
 
@@ -494,9 +637,13 @@ def test_retry_reconstructs_configured_activity_after_backend_restart(
         lambda settings, purpose, base_url: {base_url: [requirement]},
     )
     try:
-        assert model_activities.snapshot(
-            Settings(data_dir=tmp_path), "http://fixture"
-        ) == {"activities": []}
+        class SyncStatusBudget:
+            def get(self, url: str, **kwargs: Any) -> httpx.Response:
+                return httpx.get(url, headers=kwargs.get("headers"), timeout=kwargs.get("timeout"))
+
+        monkeypatch.setattr(model_activities, "StatusBudget", SyncStatusBudget)
+        monkeypatch.setattr(model_activities, "_lemonade_base_url", lambda **_: "http://fixture")
+        assert model_activities.snapshot(Settings(data_dir=tmp_path)) == {"activities": []}
         result = model_activities.retry(
             activity_id, Settings(data_dir=tmp_path), "http://fixture"
         )
