@@ -43,6 +43,8 @@ The full steps, including updates and uninstalling, are in
 
 ## For developers
 
+Read [Contributing](CONTRIBUTING.md) to design a change, test it and open a pull request.
+
 Building from source, the `cos` command line, model routing and the cloud provider
 setup are covered in the [developer documentation](docs/README.md#for-developers),
 starting with [Developer setup](docs/developer/development.md).
