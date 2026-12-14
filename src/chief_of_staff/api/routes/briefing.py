@@ -6,12 +6,14 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Body, HTTPException, status
+from fastapi import APIRouter, Body, HTTPException, Query, status
 
 from ...storage.stages_repo import StagesRepo, totals
 from ...storage.tasks_repo import DISMISSED, DONE, OPEN, TasksRepo
+from ...time_utils import isoformat, parse_iso, utc_now
 from ..deps import Config, Db
 from ..schemas import (
     Activity,
@@ -72,6 +74,15 @@ WITH ranked AS (
            ) AS rn
       FROM task_evidence e
       JOIN items i ON i.item_key = e.item_key
+), source_dates AS (
+    -- `created_at` is nullable for legitimate source records. Keep the raw
+    -- values together because lexical SQL MIN gets offsets and variable-width
+    -- fractions wrong; `_earliest_source_date` compares parsed instants below.
+    SELECT e.task_key, json_group_array(i.created_at) AS created_at_json
+      FROM task_evidence e
+      JOIN items i ON i.item_key = e.item_key
+     WHERE i.created_at IS NOT NULL AND trim(i.created_at) <> ''
+     GROUP BY e.task_key
 )
 SELECT t.*,
        r.source AS ctx_source,
@@ -83,12 +94,13 @@ SELECT t.*,
        -- paragraphs of markdown and belongs on the detail route; this is the
        -- one bit the *list* needs, because without it no row can say it has
        -- one and a review nobody can find is a review nobody reads.
-       EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_key = t.task_key) AS has_review
+       EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_key = t.task_key) AS has_review,
+       d.created_at_json
   FROM tasks t
   LEFT JOIN ranked r ON r.task_key = t.task_key AND r.rn = 1
+  LEFT JOIN source_dates d ON d.task_key = t.task_key
  WHERE t.status = ? AND t.suppressed = 0
  ORDER BY t.priority DESC, t.last_evidence_at DESC
- LIMIT ?
 """
 
 # Enough to tell two threads apart at a glance, not enough to read the message
@@ -96,11 +108,58 @@ SELECT t.*,
 SNIPPET_CHARS = 120
 
 
-def _task_row(row: Any) -> dict[str, Any]:
+def _earliest_source_date(serialized: object) -> datetime | None:
+    """Return the earliest parseable source creation time from one task's evidence.
+
+    Old database rows can contain missing or malformed values. A task with no
+    reliable origin remains visible with an unknown age instead of borrowing a
+    sighting, update, schedule, or task timestamp.
+    """
+    if not isinstance(serialized, str):
+        return None
+    try:
+        values = json.loads(serialized)
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(values, list):
+        return None
+
+    dates: list[datetime] = []
+    for value in values:
+        if not isinstance(value, str) or not value.strip():
+            continue
+        try:
+            # Normalize inside the guard: an extreme but syntactically valid
+            # offset can overflow only when it converts to UTC.
+            dates.append(parse_iso(value.strip()).astimezone(UTC))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return min(dates, default=None)
+
+
+def _is_older_than(first_seen: datetime, days: int, now: datetime) -> bool:
+    """Whether an instant is strictly outside an age limit without overflow.
+
+    Comparing a `timedelta(days=days)` would overflow for an unnecessarily
+    large but otherwise valid query value. ``timedelta.days`` and its remainder
+    preserve the exact-cutoff rule without constructing one from user input.
+    """
+    age = now - first_seen
+    return age.days > days or (
+        age.days == days and (age.seconds > 0 or age.microseconds > 0)
+    )
+
+
+def _task_row(row: Any, first_seen: datetime | None) -> dict[str, Any]:
     """A task, plus where it came from. The context is null when a task has no
     surviving evidence -- possible after an item is deleted, since the link
     table cascades."""
-    task = {key: row[key] for key in row.keys() if not key.startswith("ctx_")}
+    task = {
+        key: row[key]
+        for key in row.keys()
+        if not key.startswith("ctx_") and key != "created_at_json"
+    }
+    task["first_seen_at"] = None if first_seen is None else isoformat(first_seen)
     if row["ctx_source"] is None:
         task["context"] = None
         return task
@@ -117,14 +176,36 @@ def _task_row(row: Any) -> dict[str, Any]:
 
 
 @router.get("/tasks", response_model=list[TaskRow])
-def list_tasks(conn: Db, status_filter: str = OPEN, limit: int = 50) -> list[dict[str, Any]]:
+def list_tasks(
+    conn: Db,
+    status_filter: str = OPEN,
+    limit: int = 50,
+    max_age_days: int | None = Query(default=None, gt=0),
+) -> list[dict[str, Any]]:
     if status_filter not in STATUSES:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             f"status must be one of {sorted(STATUSES)}",
         )
-    rows = conn.execute(LIST_SQL, (status_filter, min(max(limit, 1), 200)))
-    return [_task_row(row) for row in rows]
+    maximum = min(max(limit, 1), 200)
+    now = utc_now() if max_age_days is not None else None
+    tasks: list[dict[str, Any]] = []
+    # The query deliberately has no SQL LIMIT. Age filtering must happen
+    # before the API's response cap, or old high-priority rows consume the
+    # window and hide younger rows that should have been returned.
+    for row in conn.execute(LIST_SQL, (status_filter,)):
+        first_seen = _earliest_source_date(row["created_at_json"])
+        if (
+            max_age_days is not None
+            and now is not None
+            and first_seen is not None
+            and _is_older_than(first_seen, max_age_days, now)
+        ):
+            continue
+        tasks.append(_task_row(row, first_seen))
+        if len(tasks) == maximum:
+            break
+    return tasks
 
 
 # An excerpt is for orientation, not for reading the whole message in a

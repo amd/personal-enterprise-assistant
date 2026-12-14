@@ -145,7 +145,10 @@ describe("TaskNav: the open task list", () => {
     renderNav({ onOpenTask, activeTaskKey: "k-2" });
 
     (await row("Reply to Dana")).click();
-    expect(onOpenTask).toHaveBeenCalledWith("k-1");
+    expect(onOpenTask).toHaveBeenCalledWith(
+      "k-1",
+      expect.objectContaining({ task_key: "k-1" }),
+    );
 
     expect((await row("scheduler retry")).getAttribute("aria-current")).toBe("page");
     expect((await row("Reply to Dana")).getAttribute("aria-current")).toBeNull();
@@ -196,5 +199,57 @@ describe("TaskNav: the open task list", () => {
 
     expect(await screen.findByText("Nothing open")).toBeTruthy();
     await waitFor(() => expect(within(document.getElementById("chats-pane-body")!).queryByRole("status", { name: "Loading" })).toBeNull());
+  });
+
+  it("shows each collapsed row's source age without opening task details", async () => {
+    const dated = {
+      ...task("k-dated", "Older request"),
+      first_seen_at: new Date(Date.now() - 6 * 86_400_000).toISOString(),
+    } as TaskRow;
+    const unknown = { ...task("k-unknown", "Undated request"), first_seen_at: null } as TaskRow;
+    vi.mocked(api.tasks).mockResolvedValue([dated, unknown]);
+
+    renderNav();
+
+    expect((await row("Older request")).textContent).toContain("First seen 6 days ago");
+    expect((await row("Undated request")).textContent).toContain("Age unknown");
+  });
+
+  it("uses a distinct task query for a selected maximum age and restores All time", async () => {
+    const old = { ...task("k-old", "Older request"), first_seen_at: "2026-12-01T12:00:00Z" } as TaskRow;
+    const recent = { ...task("k-recent", "Recent request"), first_seen_at: "2026-12-12T12:00:00Z" } as TaskRow;
+    vi.mocked(api.tasks).mockImplementation(async (_status, maxAgeDays) =>
+      maxAgeDays === 5 ? [recent] : [old, recent],
+    );
+
+    renderNav();
+    await row("Older request");
+    expect(screen.getByText("Showing all time")).toBeTruthy();
+
+    const age = screen.getByRole("spinbutton", { name: "Maximum task age in days" });
+    fireEvent.change(age, { target: { value: "5" } });
+    await waitFor(() => expect(vi.mocked(api.tasks)).toHaveBeenCalledWith("open", 5));
+    await row("Recent request");
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Older request/ })).toBeNull());
+    expect(screen.getByText("Showing 5 days or newer")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "All time" }));
+    expect((age as HTMLInputElement).value).toBe("");
+    expect(await row("Older request")).toBeTruthy();
+    expect(screen.getByText("Showing all time")).toBeTruthy();
+  });
+
+  it("keeps an invalid age out of the request", async () => {
+    renderNav();
+    await row("Reply to Dana");
+    const age = screen.getByRole<HTMLInputElement>("spinbutton", {
+      name: "Maximum task age in days",
+    });
+
+    fireEvent.change(age, { target: { value: "0" } });
+
+    expect(age.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByText("Enter a positive whole number of days. Showing all time.")).toBeTruthy();
+    expect(vi.mocked(api.tasks)).toHaveBeenCalledWith("open");
   });
 });

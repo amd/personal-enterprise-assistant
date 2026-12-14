@@ -221,6 +221,9 @@ export function SyncListener({ children }: { children?: ReactNode }) {
       setLog(NO_LOG);
       void client.invalidateQueries({ queryKey: ["briefing"] });
       void client.invalidateQueries({ queryKey: ["tasks"] });
+      // A selected task beyond the list's result limit is reconciled through
+      // its detail query, which can also change status during a sync.
+      void client.invalidateQueries({ queryKey: ["task"] });
       void client.invalidateQueries({ queryKey: ["calendar"] });
       void client.invalidateQueries({ queryKey: ["sources"] });
       // A run's stages are written in one flush just before this event, so this is when they appear.

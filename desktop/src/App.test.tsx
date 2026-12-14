@@ -26,7 +26,7 @@ vi.mock("./components/chrome/TitleBar", () => ({ TitleBar: () => null }));
 // handlers `App` hands it, which is all the rail contributes.
 vi.mock("./components/TaskNav", () => ({
   TaskNav: (props: {
-    onOpenTask: (key: string) => void; activeTaskKey: string | null; onOpenHelp: () => void; onOpenSettings: () => void;
+    onOpenTask: (key: string, task?: TaskRow) => void; activeTaskKey: string | null; onOpenHelp: () => void; onOpenSettings: () => void;
   }) => {
     rec.pane = props;
     return <button onClick={props.onOpenSettings}>Open settings</button>;
@@ -48,7 +48,7 @@ vi.mock("./components/views/ApprovalsView", () => ({ ApprovalsView: () => null }
 const rec = vi.hoisted(() => ({
   chat: [] as Array<{ focusTaskKey: string | null; threadId: string | null }>,
   mounts: { count: 0 },
-  pane: null as null | { onOpenTask: (key: string) => void; activeTaskKey: string | null; onOpenHelp: () => void },
+  pane: null as null | { onOpenTask: (key: string, task?: TaskRow) => void; activeTaskKey: string | null; onOpenHelp: () => void },
 }));
 
 vi.mock("./components/views/ChatView", () => ({
@@ -65,7 +65,7 @@ vi.mock("./lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/api")>();
   return {
     ...actual,
-    api: { ...actual.api, manual: vi.fn(), tasks: vi.fn(), chatSessions: vi.fn(), proposals: vi.fn(), status: vi.fn() },
+    api: { ...actual.api, manual: vi.fn(), tasks: vi.fn(), task: vi.fn(), chatSessions: vi.fn(), proposals: vi.fn(), status: vi.fn() },
   };
 });
 
@@ -119,6 +119,7 @@ beforeEach(() => {
   rec.chat.length = 0;
   rec.mounts.count = 0;
   vi.mocked(api.tasks).mockResolvedValue(TASKS);
+  vi.mocked(api.task).mockResolvedValue({ task: TASKS[0] } as never);
   vi.mocked(api.chatSessions).mockResolvedValue([]);
   vi.mocked(api.proposals).mockResolvedValue([]);
   vi.mocked(api.status).mockResolvedValue({ first_sync_started: true } as ServiceStatus);
@@ -327,6 +328,30 @@ describe("the left nav's task list drives the chat (one chat per task)", () => {
 
     await waitFor(() => expect(lastChat().focusTaskKey).toBe("k-low"));
     expect(lastThread()).toBeNull();
+  });
+
+  it("opens and reconciles a task that an age filter found beyond the unfiltered result cap", async () => {
+    const beyondLimit = task("k-beyond", 5, "Older task beyond the first 200");
+    vi.mocked(api.task).mockResolvedValue({ task: beyondLimit } as never);
+    const { client } = renderApp([], "k-high");
+    await waitFor(() => expect(lastChat().focusTaskKey).toBe("k-high"));
+
+    // The row comes from the age-filtered query. It is absent from App's
+    // normal top-200 cache, so merely storing the key would fall straight
+    // back to k-high on the next render.
+    act(() => rec.pane!.onOpenTask("k-beyond", beyondLimit));
+
+    await waitFor(() => expect(lastChat().focusTaskKey).toBe("k-beyond"));
+    expect(rec.pane!.activeTaskKey).toBe("k-beyond");
+    await waitFor(() => expect(api.task).toHaveBeenCalledWith("k-beyond"));
+
+    // A Done mutation updates this detail cache before the refreshed base
+    // list can contain a lower-priority row, so the active key must fall back.
+    act(() => client.setQueryData(keys.task("k-beyond"), {
+      task: { ...beyondLimit, status: "done" },
+    }));
+
+    await waitFor(() => expect(rec.pane!.activeTaskKey).toBe("k-high"));
   });
 
   it("opening a task is navigation: it leaves no 'made the active task' notification", async () => {
