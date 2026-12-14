@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import type { ReactNode } from "react";
+import { formatDuration } from "../lib/time";
 import { useModels, useUsage } from "../hooks/useApi";
 import { PLACEMENT_FILL, activityLabel } from "./ModelPanel";
 import { HoverCard } from "./ui/HoverCard";
@@ -218,12 +219,13 @@ function windowLabel(report: UsageReport): string {
   return since === until ? since : `${since} - ${until}`;
 }
 
-const recordHelp = "Model calls in token records, including calls from versions before 0.3.7. Tools are counted separately.";
+// Keep the introduction version fixed when the app version changes.
+const timingSince = "0.3.7";
+const recordHelp = `Model calls in token records, including calls from versions before ${timingSince}. Tools are counted separately.`;
 const durationHelp = "Each call contributes its full duration, even when calls overlap. Time between calls is excluded.";
 const missingTiming = "No call timings are available for this period.";
 const missingTask = "No token records for this task during this period.";
-
-const timingHistory = "Versions before 0.3.7 didn't record call durations.";
+const timingHistory = `Versions before ${timingSince} didn't record call durations.`;
 
 function UsageDetail({ report }: { report: UsageReport }) {
   return (
@@ -233,7 +235,7 @@ function UsageDetail({ report }: { report: UsageReport }) {
       </Section>
       <Section
         title="Timed calls"
-        description={`${report.call_metrics?.measured_stages ? "Time spent on model and tool calls." : missingTiming} ${timingHistory}`}
+        description={`${report.call_metrics ? "Time spent on model and tool calls." : missingTiming} ${timingHistory}`}
         className="border-t border-zinc-100 dark:border-separator"
       >
         <CallMetrics metrics={report.call_metrics} />
@@ -325,8 +327,7 @@ function Totals({ report }: { report: UsageReport }) {
  * total can exceed the enclosing stage's wall-clock time. Time between calls
  * is intentionally excluded.
  */
-function CallMetrics({ metrics }: { metrics: UsageReport["call_metrics"] }) {
-  const measured = metrics && metrics.measured_stages > 0 ? metrics : undefined;
+function CallMetrics({ metrics: measured }: { metrics: UsageReport["call_metrics"] }) {
   const failures: Array<[string, number]> = [];
   if (measured && measured.inference_calls.failed > 0) failures.push(["inference", measured.inference_calls.failed]);
   if (measured && measured.tool_calls.failed > 0) failures.push(["tool", measured.tool_calls.failed]);
@@ -376,11 +377,12 @@ function CallMetricRow({
   description,
   metric,
 }: {
-  label: string;
+  label: "Inference" | "Tools";
   description: string;
   metric?: NonNullable<UsageReport["call_metrics"]>["inference_calls"];
 }) {
   const kind = label === "Inference" ? "model" : "tool";
+  const ms = metric?.duration_ms;
   const calls = metric && `${metric.count.toLocaleString()} ${kind} call${metric.count === 1 ? "" : "s"}`;
   return (
     <tr>
@@ -397,24 +399,10 @@ function CallMetricRow({
         className="py-0.5 pl-3 text-right tabular-nums"
         title={metric ? `${metric.duration_ms.toLocaleString()} ms across ${calls}.` : missingTiming}
       >
-        {metric ? duration(metric.duration_ms) : "\u2014"}
+        {ms === undefined ? "\u2014" : ms < 1_000 ? `${ms}ms` : formatDuration(ms)}
       </td>
     </tr>
   );
-}
-
-function duration(value: number): string {
-  if (value < 1_000) return `${value}ms`;
-  if (value < 59_950) return `${(value / 1_000).toFixed(1)}s`;
-  let minutes = Math.floor(value / 60_000);
-  let seconds = Math.round((value % 60_000) / 1_000);
-  // Rounding can carry a value such as 119,999ms into the next minute.
-  // Carry it explicitly so the UI never renders the impossible "1m 60s".
-  if (seconds === 60) {
-    minutes += 1;
-    seconds = 0;
-  }
-  return `${minutes}m ${seconds}s`;
 }
 
 /** A side's column header: the word, with its series colour as a mark beside
@@ -453,17 +441,20 @@ function Figure({
       <th
         scope="row"
         title={description}
-        aria-label={description ? `${term}. ${description}` : undefined}
+        aria-label={`${term}. ${description}`}
         className="py-0.5 text-left font-normal text-zinc-500 dark:text-ink-secondary"
       >
         {term}
       </th>
-      <td className="py-0.5 pl-4 text-right tabular-nums" title={`Cloud · ${term} · ${cloud.toLocaleString()}. ${description}`}>
-        {cloud.toLocaleString()}
-      </td>
-      <td className="py-0.5 pl-4 text-right tabular-nums" title={`Local · ${term} · ${local.toLocaleString()}. ${description}`}>
-        {local.toLocaleString()}
-      </td>
+      {([["Cloud", cloud], ["Local", local]] as const).map(([location, value]) => (
+        <td
+          key={location}
+          className="py-0.5 pl-4 text-right tabular-nums"
+          title={`${location} · ${term} · ${value.toLocaleString()}. ${description}`}
+        >
+          {value.toLocaleString()}
+        </td>
+      ))}
     </tr>
   );
 }

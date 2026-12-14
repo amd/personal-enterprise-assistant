@@ -513,14 +513,17 @@
         "description": "Observed calls of one kind and their summed invocation duration.",
         "properties": {
           "count": {
+            "minimum": 0.0,
             "title": "Count",
             "type": "integer"
           },
           "duration_ms": {
+            "minimum": 0.0,
             "title": "Duration Ms",
             "type": "integer"
           },
           "failed": {
+            "minimum": 0.0,
             "title": "Failed",
             "type": "integer"
           }
@@ -534,28 +537,18 @@
         "type": "object"
       },
       "CallMetrics": {
-        "description": "Measured model and tool work for stage rows in the report window.\n\n`duration_ms` is summed invocation time. Concurrent tools can therefore\nhave a larger combined duration than their enclosing turn's wall time.\n`unmeasured_stages` identifies historical rows written before this\ninstrumentation, so zero does not pretend those rows were measured.",
+        "description": "Summed invocation times include overlapping work from parallel tools.",
         "properties": {
           "inference_calls": {
             "$ref": "#/components/schemas/CallMetric"
           },
-          "measured_stages": {
-            "title": "Measured Stages",
-            "type": "integer"
-          },
           "tool_calls": {
             "$ref": "#/components/schemas/CallMetric"
-          },
-          "unmeasured_stages": {
-            "title": "Unmeasured Stages",
-            "type": "integer"
           }
         },
         "required": [
           "inference_calls",
-          "tool_calls",
-          "measured_stages",
-          "unmeasured_stages"
+          "tool_calls"
         ],
         "title": "CallMetrics",
         "type": "object"

@@ -54,19 +54,17 @@ async function openUsage(report: object) {
 }
 
 describe("UsageBar observed calls", () => {
-  it("shows observed inference and tool counts, summed duration, failures, and partial coverage", async () => {
+  it("shows observed inference and tool counts, summed duration, failures, and exact durations", async () => {
     const dialog = await openUsage({
       ...BASE_REPORT,
       call_metrics: {
         inference_calls: { count: 3, duration_ms: 1_850, failed: 1 },
         // A round-to-nearest-second carry must render as 2m 0s, never 1m 60s.
         tool_calls: { count: 1_200, duration_ms: 119_999, failed: 2 },
-        measured_stages: 2,
-        unmeasured_stages: 5,
       },
     });
 
-    expect(within(dialog).queryByText(/2 of 7 stages/)).toBeNull();
+    expect(within(dialog).queryByText(/stages/i)).toBeNull();
     expect(within(dialog).getByText("Timed calls").title).toBe(
       "Time spent on model and tool calls. Versions before 0.3.7 didn't record call durations.",
     );
@@ -91,8 +89,7 @@ describe("UsageBar observed calls", () => {
         { ...local, tag: "chat", placement: "local" },
       ],
       call_metrics: {
-        measured_stages: 1, unmeasured_stages: 3,
-        inference_calls: { count: 2, duration_ms: 800, failed: 0 },
+        inference_calls: { count: 2, duration_ms: 59_999, failed: 0 },
         tool_calls: { count: 0, duration_ms: 0, failed: 0 },
       },
     });
@@ -100,7 +97,7 @@ describe("UsageBar observed calls", () => {
     expect(view.getByRole("row", { name: "Chat Cloud 3 45" })).toBeTruthy();
     expect(view.getByRole("row", { name: "Chat Local 4 12,355" })).toBeTruthy();
     expect(view.getByText("12,355").title).toContain("12,345 input + 10 output");
-    expect(view.getByRole("row", { name: "Inference 2 800ms" })).toBeTruthy();
+    expect(view.getByRole("row", { name: "Inference 2 1m 0s" })).toBeTruthy();
     expect(view.getByRole("row", { name: "Tools 0 0ms" })).toBeTruthy();
     expect(view.getByText("Timed calls").title).toContain("Versions before 0.3.7");
     expect(view.getAllByText("Model calls").map(e => e.title)).toEqual([
@@ -122,12 +119,7 @@ describe("UsageBar observed calls", () => {
     vi.mocked(api.models).mockResolvedValue({ assignments: [{ tag: "chat" }], available: [] } as never);
     const dialog = await openUsage({
       ...BASE_REPORT,
-      call_metrics: {
-        inference_calls: { count: 0, duration_ms: 0, failed: 0 },
-        tool_calls: { count: 0, duration_ms: 0, failed: 0 },
-        measured_stages: 0,
-        unmeasured_stages: 54,
-      },
+      call_metrics: null,
     });
     const row = await within(dialog).findByRole("row", { name: /Chat \u2014 \u2014 \u2014/ });
     expect(within(row).getAllByRole("cell")).toHaveLength(3);

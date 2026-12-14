@@ -97,9 +97,8 @@ response handling. Retries within one invocation contribute to its duration and 
 as one call. Concurrent tools can have a combined duration greater than their enclosing
 chat turn's wall-clock time. Tool duration includes the handler's work and external
 waits. Embeddings and model work within tools have no separate inference count.
-`measured_stages` and `unmeasured_stages` distinguish rows written after this
-instrumentation from historical stage rows, so absent historical data is never
-reported as a measured zero.
+`call_metrics` is null when the period has no recorded measurements. Older
+records without timings are excluded from the totals.
 
 ## Test a packaged upgrade
 

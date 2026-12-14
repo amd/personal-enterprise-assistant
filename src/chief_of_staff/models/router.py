@@ -61,6 +61,7 @@ from ..diagnostics import detail, failure
 from ..errors import ConfigError, UpstreamError
 from ..events import emit
 from ..net.tls import ssl_context
+from ..storage.stage_log import measure_inference
 from .catalogue import target_of
 
 SERVICE = "lemonade"
@@ -220,22 +221,12 @@ class ModelRouter:
                 ),
                 timeout=self._timeout,
             )
-        # Count the model request itself, excluding readiness and local prompt
-        # preparation.  `_post` encloses any transport retries, so this is one
-        # logical invocation with its full elapsed time.
-        started = time.perf_counter()
-        failed = True
-        try:
-            payload = self._post("/api/v1/chat/completions", body, base_url=base)
-            completion = _parse(payload, tag, target)
-            failed = False
-        finally:
-            from ..storage.stage_log import note_inference_call
 
-            note_inference_call(
-                (time.perf_counter() - started) * 1000,
-                failed=failed,
-            )
+        def request() -> Completion:
+            payload = self._post("/api/v1/chat/completions", body, base_url=base)
+            return _parse(payload, tag, target)
+
+        completion = measure_inference(request)
         self._report(completion)
 
         if tag is Tag.DICTATE and completion.finish_reason == "length":

@@ -1759,20 +1759,11 @@ export interface components {
         };
         /**
          * CallMetrics
-         * @description Measured model and tool work for stage rows in the report window.
-         *
-         *     `duration_ms` is summed invocation time. Concurrent tools can therefore
-         *     have a larger combined duration than their enclosing turn's wall time.
-         *     `unmeasured_stages` identifies historical rows written before this
-         *     instrumentation, so zero does not pretend those rows were measured.
+         * @description Summed invocation times include overlapping work from parallel tools.
          */
         CallMetrics: {
             inference_calls: components["schemas"]["CallMetric"];
-            /** Measured Stages */
-            measured_stages: number;
             tool_calls: components["schemas"]["CallMetric"];
-            /** Unmeasured Stages */
-            unmeasured_stages: number;
         };
         /**
          * ChainMember

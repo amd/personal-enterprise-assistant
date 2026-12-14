@@ -40,7 +40,7 @@ import json
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING, Any
 from ..diagnostics import failure, record
 from ..events import BUS, emit
 from ..time_utils import isoformat, utc_now
+from .call_metrics import CallTimings
 
 if TYPE_CHECKING:
     from ..models.router import Completion
@@ -262,9 +263,6 @@ class Span:
     items_in: int = 0
     items_out: int = 0
     duration_ms: int = 0
-    # Kept outside `detail` because the persisted shape stays integral
-    # milliseconds. Several short calls still need to add up before rounding.
-    inference_duration_ms: float = 0.0
     calls: int = 0
     input_tokens: int = 0
     cached_input_tokens: int = 0
@@ -276,6 +274,7 @@ class Span:
     #: route_to -> how many calls it served. The breakdown behind ``model``.
     models: Counter[str] = field(default_factory=Counter)
     detail: dict[str, Any] = field(default_factory=dict)
+    timings: CallTimings = field(default_factory=CallTimings)
 
     @property
     def model(self) -> str:
@@ -312,28 +311,10 @@ class Span:
 _CURRENT: ContextVar[Span | None] = ContextVar("cos_current_span", default=None)
 
 
-def call_metrics_detail() -> dict[str, dict[str, int]]:
-    """A present-but-zero measurement for every newly written stage row.
-
-    Older rows have neither key, which lets reports distinguish telemetry that
-    was unavailable from a measured stage with no model or tool work.
-    """
-    return {
-        "inference_calls": {"count": 0, "duration_ms": 0, "failed": 0},
-        "tool_calls": {"count": 0, "duration_ms": 0, "failed": 0},
-    }
-
-
-def note_inference_call(duration_ms: float, *, failed: bool = False) -> None:
-    """Attribute one routed model invocation to the open stage, if any."""
+def measure_inference(action: Callable[[], Completion]) -> Completion:
+    """Time a routed completion when a stage is collecting measurements."""
     span = _CURRENT.get()
-    if span is None:
-        return
-    metrics = span.detail.setdefault("inference_calls", {})
-    metrics["count"] = int(metrics.get("count", 0)) + 1
-    span.inference_duration_ms += max(0.0, duration_ms)
-    metrics["duration_ms"] = round(span.inference_duration_ms)
-    metrics["failed"] = int(metrics.get("failed", 0)) + int(failed)
+    return action() if span is None else span.timings.measure("inference_calls", action)
 
 
 def note_completion(completion: Completion, placement: str = "") -> None:
@@ -370,13 +351,7 @@ class StageLog:
         span = self._spans.get(name)
         is_new = span is None
         if span is None:
-            span = Span(
-                name=name,
-                seq=len(self._spans),
-                started_at=utc_now(),
-                tag=tag,
-                detail=call_metrics_detail(),
-            )
+            span = Span(name=name, seq=len(self._spans), started_at=utc_now(), tag=tag)
             self._spans[name] = span
         span.items_in += items_in
         if is_new:
@@ -405,6 +380,7 @@ class StageLog:
             )
             span.duration_ms += int((time.monotonic() - started) * 1000)
             _CURRENT.reset(token)
+            span.detail.update(span.timings.detail())
             self.publish()
 
     def snapshot(self) -> dict[str, Any]:
@@ -490,12 +466,7 @@ class StageLog:
         """
         span = self._spans.get(name)
         if span is None:
-            span = Span(
-                name=name,
-                seq=len(self._spans),
-                started_at=utc_now(),
-                detail=call_metrics_detail(),
-            )
+            span = Span(name=name, seq=len(self._spans), started_at=utc_now())
             self._spans[name] = span
         span.outcome = "skipped"
         span.items_in += items_in

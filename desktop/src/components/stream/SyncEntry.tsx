@@ -8,6 +8,7 @@ import {
   type SyncEntry as Entry,
   type SyncGroup,
 } from "../../lib/syncActivity";
+import { formatDuration } from "../../lib/time";
 import type { SyncLogLine } from "../../lib/types";
 import { TONE_TEXT } from "../../lib/tone";
 
@@ -242,13 +243,6 @@ function formatClock(ms: number): string {
   const m = Math.floor((total % 3600) / 60);
   const s = String(total % 60).padStart(2, "0");
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
-}
-
-function formatDuration(ms: number): string {
-  const seconds = ms / 1000;
-  if (seconds < 60) return `${seconds.toFixed(1)}s`;
-  const whole = Math.round(seconds);
-  return `${Math.floor(whole / 60)}m ${whole % 60}s`;
 }
 
 const DOT_FRAMES = [".", "..", "..."];

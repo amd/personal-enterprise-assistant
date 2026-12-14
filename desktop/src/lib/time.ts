@@ -19,6 +19,14 @@ const FULL_FMT = new Intl.DateTimeFormat(undefined, {
   minute: "2-digit",
 });
 
+// Carry the rounded tenth into the next minute instead of showing 60.0s.
+export function formatDuration(ms: number): string {
+  const seconds = ms / 1000;
+  if (ms < 59_950) return `${seconds.toFixed(1)}s`;
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}m ${whole % 60}s`;
+}
+
 export function formatTime(value: string): string {
   return TIME_FMT.format(parseIso(value));
 }

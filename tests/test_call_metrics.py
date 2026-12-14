@@ -12,11 +12,11 @@ import httpx
 import pytest
 from langchain_core.messages import ToolMessage
 
-from chief_of_staff.agent.call_metrics import CallMetrics
-from chief_of_staff.agent.conversation import Conversation
+from chief_of_staff.agent.conversation import Conversation, _timing_middleware
 from chief_of_staff.config import ModelSettings, Settings, Tag
 from chief_of_staff.errors import UpstreamError
 from chief_of_staff.models.router import ModelRouter
+from chief_of_staff.storage.call_metrics import CallTimings
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
 from chief_of_staff.storage.stage_log import StageLog
@@ -27,12 +27,13 @@ from chief_of_staff.storage.stages_repo import StagesRepo
 def db(tmp_path):
     conn = connect(tmp_path / "cos.db")
     migrate(conn)
-    return conn
+    yield conn
+    conn.close()
 
 
 def test_middleware_counts_successes_and_failures() -> None:
-    metrics = CallMetrics()
-    model, tool = metrics.middleware()
+    metrics = CallTimings()
+    model, tool = _timing_middleware(metrics)
 
     assert model.wrap_model_call(None, lambda _: object()) is not None
     assert tool.wrap_tool_call(
@@ -44,15 +45,18 @@ def test_middleware_counts_successes_and_failures() -> None:
     with pytest.raises(RuntimeError, match="tool failed"):
         tool.wrap_tool_call(None, lambda _: (_ for _ in ()).throw(RuntimeError("tool failed")))
 
+    tool.wrap_tool_call(
+        None, lambda _: ToolMessage(content="failed", tool_call_id="tool-2", status="error")
+    )
     detail = metrics.detail()
     assert detail["inference_calls"]["count"] == 2
     assert detail["inference_calls"]["failed"] == 1
-    assert detail["tool_calls"]["count"] == 2
-    assert detail["tool_calls"]["failed"] == 1
+    assert detail["tool_calls"]["count"] == 3
+    assert detail["tool_calls"]["failed"] == 2
 
 
 def test_parallel_tools_sum_their_invocation_durations() -> None:
-    metrics = CallMetrics()
+    metrics = CallTimings()
 
     def invoke() -> None:
         metrics.measure("tool_calls", lambda: time.sleep(0.01))
@@ -68,10 +72,10 @@ def test_parallel_tools_sum_their_invocation_durations() -> None:
 
 
 def test_sub_millisecond_chat_calls_accumulate_before_rounding(monkeypatch) -> None:
-    metrics = CallMetrics()
+    metrics = CallTimings()
     ticks = iter((0.0, 0.0004, 0.0004, 0.0008, 0.0008, 0.0012))
     monkeypatch.setattr(
-        "chief_of_staff.agent.call_metrics.time.perf_counter", lambda: next(ticks)
+        "chief_of_staff.storage.call_metrics.time.perf_counter", lambda: next(ticks)
     )
     for _ in range(3):
         metrics.measure("tool_calls", lambda: None)
@@ -81,7 +85,7 @@ def test_sub_millisecond_chat_calls_accumulate_before_rounding(monkeypatch) -> N
 def test_sub_millisecond_routed_calls_accumulate_before_rounding(monkeypatch) -> None:
     ticks = iter((0.0, 0.0004, 0.0004, 0.0008, 0.0008, 0.0012))
     monkeypatch.setattr(
-        "chief_of_staff.models.router.time.perf_counter", lambda: next(ticks)
+        "chief_of_staff.storage.call_metrics.time.perf_counter", lambda: next(ticks)
     )
     monkeypatch.setattr(
         httpx,
