@@ -204,10 +204,16 @@ checkbox is 24px square, with a clickable On/Off label at least 44px high.
 
 ## Onboarding navigation
 
-The onboarding progress indicator and Back/Skip/Next (or final-screen actions)
-sit together above the screen heading and content, in both the overlay and
-Settings. Keep them independent of the form's height so changing screens or
-expanding connection instructions does not move the navigation.
+The connection title, screen count and navigation buttons share one header in
+both the overlay and Settings. The controls wrap when space is limited and stay
+above the scrolling form. Both hosts show one connection at a time in deployment order.
+
+Lead each account with its status and identity. A green check marks Connected,
+a red cross marks Disconnected, and a red exclamation marks Reconnect required.
+If a health check cannot reach the service, use a neutral Status unavailable.
+Keep the words beside the icons in both themes. Show Connect or Reconnect directly
+when needed. Put optional changes and removal under Manage, with a separate
+confirmation before removal.
 
 ## Disclosure chevrons
 

@@ -43,7 +43,7 @@ export const SETTINGS_SUBTITLE = "What each source watches, and how much weight 
 
 /** Body only -- the title and subtitle are the modal's, so they are not
  * repeated here. */
-export function SettingsView() {
+export function SettingsView({ onClose }: { onClose?: () => void }) {
   const profileApplying = useProfileApplying();
   const sections: { id: string; label: string; render: () => React.ReactNode }[] = [
     // Alphabetical by label.
@@ -60,7 +60,7 @@ export function SettingsView() {
         <RoutingProfiles />
       </div>
     ) },
-    { id: "onboarding", label: "Onboarding", render: () => <ConnectWizard inline /> },
+    { id: "onboarding", label: "Onboarding", render: () => <ConnectWizard inline onClose={onClose} /> },
     { id: "projects", label: "Projects", render: () => <ProjectsSection /> },
     { id: "voice", label: "Voice", render: () => <VoiceSection /> },
   ];

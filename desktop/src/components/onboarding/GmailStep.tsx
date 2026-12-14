@@ -6,11 +6,13 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ApiError } from "../../lib/api";
 import { Button } from "../ui/Button";
 
-export function GmailStep({ onConnected, verify }: {
+export function GmailStep({ onConnected, onCancel, address, verify }: {
+  address: string | null;
   onConnected: () => void;
+  onCancel: () => void;
   verify: (email: string, password: string) => Promise<unknown>;
 }) {
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(address ?? "");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -44,17 +46,20 @@ export function GmailStep({ onConnected, verify }: {
       </ol>
       <Button type="button" onClick={() => void openUrl("https://myaccount.google.com/apppasswords")}>Open Google app passwords</Button>
       <label className="block">Gmail address
-        <input type="email" required autoComplete="email" value={email} disabled={busy}
-          className="block w-full rounded border px-2 py-1" onChange={(event) => setEmail(event.target.value)} />
+        <input type="email" required autoFocus={!address} autoComplete="email" value={email} disabled={busy}
+          className="mt-1 block w-full rounded-md border border-control bg-surface-reading px-3 py-2" onChange={(event) => setEmail(event.target.value)} />
       </label>
       <label className="block">Google app password
-        <input type="password" required autoComplete="off" value={password} disabled={busy}
-          className="block w-full rounded border px-2 py-1" onChange={(event) => setPassword(event.target.value)} />
+        <input type="password" required autoFocus={Boolean(address)} autoComplete="off" value={password} disabled={busy}
+          className="mt-1 block w-full rounded-md border border-control bg-surface-reading px-3 py-2" onChange={(event) => setPassword(event.target.value)} />
       </label>
-      {error && <p role="alert">{error}</p>}
-      <Button type="submit" variant="primary" disabled={busy || !email.trim() || !password.trim()}>
-        {busy ? "Connecting…" : "Connect Gmail"}
-      </Button>
+      {error && <p role="alert" className="text-disconnected">{error}</p>}
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" variant="primary" disabled={busy || !email.trim() || !password.trim()}>
+          {busy ? "Connecting…" : "Connect Gmail"}
+        </Button>
+        <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
+      </div>
     </form>
   );
 }

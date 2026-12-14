@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { request } from "./api";
 import type { GraphFinish, GraphStart } from "./types";
 
-export type ConnectionType = "microsoft" | "gmail" | "gateway" | "jira" | "github" | "hackernews";
+export type ConnectionType = "outlook" | "microsoft" | "gmail" | "gateway" | "jira" | "github" | "hackernews";
 
 export interface ConnectionAccount {
   id: string;
@@ -28,6 +28,19 @@ export interface DeploymentConnection {
 }
 
 export const connectionsKey = ["deployment-connections"] as const;
+
+// Startup and Settings must apply the single pre-profile health reading to
+// the same connection. A changed target requires its own fresh sign-in.
+export function microsoftPromptConnection(connections: DeploymentConnection[]) {
+  const matching = connections.filter((connection) => connection.type === "microsoft");
+  return matching.find((connection) => connection.accounts.some((account) => account.status === "reauth_required"))
+    ?? matching[0];
+}
+
+export function canReadLegacyHealth(connection?: DeploymentConnection) {
+  return Boolean(connection?.accounts.some((account) => account.legacy && account.status === "connected")
+    && !connection.accounts.some((account) => account.status === "reauth_required"));
+}
 
 function accountsPath(id: string) {
   return `/connections/${encodeURIComponent(id)}/accounts`;

@@ -892,6 +892,30 @@
             "if": {
               "properties": {
                 "type": {
+                  "const": "outlook"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "authMethod": {
+                  "enum": [
+                    "unavailable"
+                  ]
+                },
+                "endpoint": {
+                  "type": "null"
+                },
+                "tenantId": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "type": {
                   "const": "microsoft"
                 }
               }
@@ -997,6 +1021,7 @@
               "cloud-api-token",
               "mcp-basic",
               "mcp-pat",
+              "unavailable",
               "device-code",
               "app-password",
               "pat",
@@ -1066,6 +1091,7 @@
             "enum": [
               "gateway",
               "jira",
+              "outlook",
               "microsoft",
               "gmail",
               "github",

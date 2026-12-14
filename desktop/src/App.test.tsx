@@ -135,8 +135,8 @@ beforeEach(() => {
 describe("profile-driven onboarding entry points", () => {
   const profiles: { name: string; connections: Omit<DeploymentConnection, "accounts">[] }[] = [
     { name: "generic defaults", connections: [
-      { id: "microsoft", type: "microsoft", label: "Microsoft", authMethod: "device-code" },
-      { id: "gmail", type: "gmail", label: "Google", authMethod: "app-password" },
+      { id: "outlook", type: "outlook", label: "Outlook.com", authMethod: "unavailable" },
+      { id: "gmail", type: "gmail", label: "Gmail", authMethod: "app-password" },
       { id: "github", type: "github", label: "GitHub", authMethod: "pat" },
       { id: "jira-cloud", type: "jira", label: "Jira Cloud", authMethod: "cloud-api-token" },
       { id: "hackernews", type: "hackernews", label: "Hacker News", authMethod: "none" },
@@ -169,10 +169,10 @@ describe("profile-driven onboarding entry points", () => {
       for (const [index, connection] of connections.entries()) {
         expect(await pane.findByRole("heading", { name: connection.label })).toBeTruthy();
         if (connection.endpoint) {
-          expect(pane.getByText(`Endpoint: ${connection.endpoint}`)).toBeTruthy();
+          expect(pane.getByText(connection.endpoint, { exact: false })).toBeTruthy();
         }
         if (connection.type === "gateway" || connection.authMethod === "cloud-api-token") {
-          fireEvent.click(pane.getByRole("button", { name: "Connect" }));
+          fireEvent.click(pane.getByRole("button", { name: connection.type === "gateway" ? "Add API key" : "Connect" }));
           if (connection.type === "gateway") {
             expect(pane.getByLabelText("API key")).toBeTruthy();
           } else {

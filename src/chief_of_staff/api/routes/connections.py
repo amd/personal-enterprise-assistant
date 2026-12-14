@@ -11,7 +11,7 @@ import time
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, SecretStr
 
 from ...auth.connect import Verdict, basic_header, store_github, store_jira
@@ -26,6 +26,7 @@ from ...net.tls import ssl_context
 from ...storage.connection_accounts import KEYS, AccountRepo, ConnectionAccount, binding_for
 from ..deps import Db
 from ..schemas import GraphFinish, GraphStart
+from .auth import invalidate_connection_health
 
 router = APIRouter(prefix="/connections", tags=["connections"])
 # Serializes credential activation and deletion, including changes spanning SQLite
@@ -97,10 +98,14 @@ def _get(conn: Db, connection_id: str, account_id: str) -> tuple[ConnectionSpec,
 
 
 def _view(account: ConnectionAccount, spec: ConnectionSpec) -> AccountView:
+    status = account.status_for(spec)
+    # Gateway recovery names a connection, but each saved key has its own account.
+    if spec.type == "gateway" and status == "connected" and not account.store().get("gateway.key"):
+        status = "reauth_required"
     return AccountView(
         id=account.id,
         identity=account.identity,
-        status=account.status_for(spec),
+        status=status,
         legacy=account.legacy,
         site_url=(
             "https://" + account.principal.removeprefix("https://").partition("/")[0]
@@ -227,7 +232,9 @@ def _verify_gateway(spec: ConnectionSpec, key: str, stage: ConnectionAccount) ->
 
 
 @router.post("/{connection_id}/accounts/{account_id}/verify", response_model=AccountView)
-def verify(connection_id: str, account_id: str, body: Credential, conn: Db) -> AccountView:
+def verify(
+    connection_id: str, account_id: str, body: Credential, conn: Db, request: Request
+) -> AccountView:
     spec, account = _get(conn, connection_id, account_id)
     _target(spec, body)
     key = body.credential.get_secret_value()
@@ -302,6 +309,8 @@ def verify(connection_id: str, account_id: str, body: Credential, conn: Db) -> A
         raise HTTPException(
             400, "Could not verify the credential with the configured service."
         ) from None
+    if account.legacy:
+        invalidate_connection_health(request, account.kind)
     if spec.type == "gateway":
         from ...config import get_settings
         from ...models.configured_gateways import refresh_running
@@ -351,7 +360,7 @@ def start(connection_id: str, account_id: str, body: Target, conn: Db) -> dict[s
 
 
 @router.post("/{connection_id}/accounts/{account_id}/finish", response_model=GraphFinish)
-def finish(connection_id: str, account_id: str, conn: Db) -> GraphFinish:
+def finish(connection_id: str, account_id: str, conn: Db, request: Request) -> GraphFinish:
     spec, account = _get(conn, connection_id, account_id)
     if spec.type != "microsoft":
         raise HTTPException(400, "Device sign-in is available for Microsoft connections.")
@@ -391,17 +400,21 @@ def finish(connection_id: str, account_id: str, conn: Db) -> GraphFinish:
         except (CosError, httpx.HTTPError, ValueError):
             stage.clear()
             raise HTTPException(400, "Microsoft could not verify this sign-in.") from None
+    if account.legacy:
+        invalidate_connection_health(request, account.kind)
     return GraphFinish(upn=identity, scopes=len(who.scopes))
 
 
 @router.delete("/{connection_id}/accounts/{account_id}", status_code=204)
-def disconnect(connection_id: str, account_id: str, conn: Db) -> Response:
+def disconnect(connection_id: str, account_id: str, conn: Db, request: Request) -> Response:
     with _write_lock:
         spec, account = _get(conn, connection_id, account_id)
         if account.kind == "microsoft":
             account.forget_device()
         account.clear()
         AccountRepo(conn).remove(account)
+    if account.legacy:
+        invalidate_connection_health(request, account.kind)
     if spec.type == "gateway":
         from ...config import get_settings
         from ...models.configured_gateways import refresh_running

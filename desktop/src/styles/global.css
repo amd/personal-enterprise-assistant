@@ -86,8 +86,9 @@
      darker gold would have been the obvious fix and is exactly the forbidden
      one. */
   --color-accent-ink: #1f1f1f;
-  /* The completion check in the active task rail. */
+  /* Completed tasks and verified accounts share the same positive state. */
   --color-task-done: #166534;
+  --color-disconnected: #b42328;
 
   /* Caution, and the one place this app deliberately leaves the AMD palette.
      Resolved per appearance, like `--color-accent-ink` above.
@@ -226,6 +227,7 @@
   --color-mark: #888888;
   --color-accent-ink: #c1a968;
   --color-task-done: #86efac;
+  --color-disconnected: #ff9b9b;
 
   /* Lightened for charcoal: the old violet failed AA on hovered surfaces.
      Warning is an accessibility hue, not a tinted AMD brand accent. */

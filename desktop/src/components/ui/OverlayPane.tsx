@@ -9,6 +9,7 @@ interface Props {
   /** The line that says what this is about. Required: an overlay with no
    * heading is a box that appeared for no stated reason. */
   title: string;
+  header?: ReactNode;
   /** A second, quieter line. Optional. A node rather than a string so a
    * consumer can emphasise part of it -- the wizard's `title` is the same
    * word on every screen, so which connector it is has to be legible here. */
@@ -53,6 +54,7 @@ interface Props {
  */
 export function OverlayPane({
   title,
+  header,
   detail,
   icon,
   actions,
@@ -89,7 +91,7 @@ export function OverlayPane({
         <div className="flex items-start gap-3 px-5 pt-5">
           {icon && <div className="shrink-0 mt-0.5">{icon}</div>}
           <div className="min-w-0 flex-1">
-            <h2 className="text-base font-semibold tracking-tight">{title}</h2>
+            {header ?? <h2 className="text-base font-semibold tracking-tight">{title}</h2>}
             {detail && (
               <p className="text-sm text-zinc-500 dark:text-ink-secondary mt-1">{detail}</p>
             )}
@@ -98,14 +100,14 @@ export function OverlayPane({
             <button
               onClick={onClose}
               aria-label="Close"
-              className="shrink-0 text-zinc-400 dark:text-ink-secondary hover:text-zinc-700 dark:hover:text-ink-primary"
+              className={`shrink-0 text-zinc-400 dark:text-ink-secondary hover:text-zinc-700 dark:hover:text-ink-primary ${header ? "mt-2" : ""}`}
             >
               <X size={16} />
             </button>
           )}
         </div>
 
-        {children && <div className="px-5 pt-5">{children}</div>}
+        {children && <div className={header ? "px-5" : "px-5 pt-5"}>{children}</div>}
 
         {actions && (
           <div className="flex justify-end gap-2 px-5 py-5 mt-1">{actions}</div>

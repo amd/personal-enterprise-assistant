@@ -9,7 +9,7 @@ import { ChatView } from "./components/views/ChatView";
 import { SettingsView, SETTINGS_SUBTITLE } from "./components/views/SettingsView";
 import { ManualView, useManual } from "./components/views/ManualView";
 import { Modal } from "./components/ui/Modal";
-import { useConnections, type DeploymentConnection } from "./lib/connections";
+import { useConnections, microsoftPromptConnection, canReadLegacyHealth } from "./lib/connections";
 import { ConnectWizard } from "./components/onboarding/ConnectWizard";
 import { AutoOpenedContext } from "./components/onboarding/autoOpened";
 import { TitleBar } from "./components/chrome/TitleBar";
@@ -34,18 +34,6 @@ import { APP_NAME } from "./lib/app";
 import type { CalendarEvent } from "./lib/types";
 import { diagnostic } from "./lib/diagnostics";
 
-// An expired sibling needs its own connection's screen even if an earlier
-// connection of the same type is healthy.
-function microsoftPromptConnection(connections: DeploymentConnection[]) {
-  const matching = connections.filter((connection) => connection.type === "microsoft");
-  return matching.find((connection) => connection.accounts.some((account) => account.status === "reauth_required"))
-    ?? matching[0];
-}
-
-function canReadLegacyHealth(connection?: DeploymentConnection) {
-  return Boolean(connection?.accounts.some((account) => account.legacy && account.status === "connected"));
-}
-
 // Chat is the shell: the day's header and the conversation. The side pane
 // holds the open task list -- including a task's detail, which opens inside
 // that list rather than anywhere else -- above a strip of the day's calendar,
@@ -67,7 +55,7 @@ export default function App() {
   const connections = directory.isError ? [] : directory.data?.connections ?? [];
   const microsoft = microsoftPromptConnection(connections);
   const expiredMicrosoft = microsoft?.accounts.some((a) => a.status === "reauth_required");
-  const useLegacyGraph = !expiredMicrosoft && canReadLegacyHealth(microsoft);
+  const useLegacyGraph = canReadLegacyHealth(microsoft);
   const graphHealth = useGraphHealth(useLegacyGraph);
   const gatewayHealth = useGatewayHealth(connections.some((connection) => connection.type === "gateway"));
   const gateway = connections.find((connection) => connection.type === "gateway"
@@ -268,7 +256,7 @@ export default function App() {
           centered
           onClose={() => setSettingsOpen(false)}
         >
-          <SettingsView />
+          <SettingsView onClose={() => setSettingsOpen(false)} />
         </Modal>
       )}
 
