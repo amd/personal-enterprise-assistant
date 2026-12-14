@@ -4,6 +4,7 @@
 
 import base64
 import json
+from types import SimpleNamespace
 
 import httpx
 import keyring
@@ -59,6 +60,15 @@ def new(client, cid):
     response = client.post(base)
     assert response.status_code == 201, response.text
     return base + "/" + response.json()["id"]
+
+
+def test_personal_outlook_does_not_create_a_work_account(fixture):
+    client, _db, path = fixture
+    profile(path, spec("outlook", "unavailable"), spec("microsoft", "device-code"))
+    personal, work = client.get("/connections").json()["connections"]
+    assert personal["accounts"] == []
+    assert client.post(f"/connections/{personal['id']}/accounts").status_code == 400
+    assert client.post(f"/connections/{work['id']}/accounts").status_code == 201
 
 
 def test_gmail_restart_rotation_and_sibling(fixture, monkeypatch):
@@ -220,6 +230,52 @@ def test_ms_accounts_have_separate_device_flows_and_principals(fixture, monkeypa
     assert GraphAuth(right.store()).is_authenticated()
 
 
+def test_reconnecting_adopted_accounts_refreshes_only_their_health(fixture, monkeypatch):
+    from chief_of_staff.api.routes import auth
+    from chief_of_staff.connectors.base import AuthState
+
+    client, _db, path = fixture
+    endpoint = "https://models.example.test/v1"
+    profile(path, spec("microsoft", "device-code"), spec("gateway", "api-key", endpoint=endpoint))
+    monkeypatch.setattr(
+        AccountRepo,
+        "_legacy_identity",
+        staticmethod(lambda spec, store: spec.endpoint or "reader@example.test"),
+    )
+    monkeypatch.setattr(AccountRepo, "_legacy_principal", staticmethod(lambda spec, store: None))
+    entries = client.get("/connections").json()["connections"]
+    urls = {
+        row["type"]: f"/connections/{row['id']}/accounts/{row['accounts'][0]['id']}"
+        for row in entries
+    }
+    graph = client.app.state.graph_health_cache = auth._HealthCache()
+    gateway = client.app.state.gateway_health_cache = auth._GatewayHealthCache()
+    graph.state(lambda: AuthState.EXPIRED)
+    gateway.result(frozenset(), lambda: {"state": "needs_key"})
+
+    def verify(spec, key, stage):
+        stage.store().set("gateway.key", key)
+        return endpoint
+
+    monkeypatch.setattr(api, "_verify_gateway", verify)
+    monkeypatch.setattr("chief_of_staff.models.configured_gateways.refresh_running", lambda _: None)
+    response = client.post(
+        urls["gateway"] + "/verify", json={"expected_endpoint": endpoint, "credential": "test-key"}
+    )
+    assert response.status_code == 200
+    assert gateway.result(frozenset(), lambda: {"state": "ok"})["state"] == "ok"
+    assert graph.state(lambda: AuthState.OK) == AuthState.EXPIRED
+
+    def finish(self):
+        self._store.set("graph.token", "test-token")
+        return SimpleNamespace(tenant_id="tenant", upn="reader@example.test", scopes=[])
+
+    monkeypatch.setattr(GraphAuth, "poll_once", finish)
+    monkeypatch.setattr(api.GraphClient, "me", lambda self: {"id": "reader"})
+    assert client.post(urls["microsoft"] + "/finish").status_code == 200
+    assert graph.state(lambda: AuthState.OK) == AuthState.OK
+
+
 def test_gateway_verifies_key_before_activation(fixture, monkeypatch):
     client, db, path = fixture
     endpoint = "https://llm.example.test/v1"
@@ -261,6 +317,9 @@ def test_gateway_verifies_key_before_activation(fixture, monkeypatch):
     assert calls == [endpoint + "/models"] * 4
     account = AccountRepo(db).accounts_for("gateway")[0]
     assert account.store().get("gateway.key") == "valid"
+    account.store().delete("gateway.key")
+    entry = client.get("/connections").json()["connections"][0]
+    assert entry["accounts"][0]["status"] == "reauth_required"
 
 
 def test_legacy_jira_preserves_subject_and_auth_method(fixture, monkeypatch):

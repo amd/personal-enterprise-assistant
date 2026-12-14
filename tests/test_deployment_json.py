@@ -16,7 +16,7 @@ def test_profile_order_and_defaults(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     monkeypatch.setenv("ProgramData", str(tmp_path / "machine"))
     assert [c.id for c in load_deployment().connections] == [
-        "microsoft",
+        "outlook",
         "gmail",
         "github",
         "jira-cloud",

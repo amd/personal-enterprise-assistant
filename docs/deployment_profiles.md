@@ -7,7 +7,7 @@ first-run wizard opens before the first sync, and users can return to Settings a
 
 ## Locate or validate a profile
 
-CoS checks an absolute path in `COS_DEPLOYMENT_JSON`, then `%LOCALAPPDATA%\ChiefOfStaff\deployment.json`, then `%ProgramData%\ChiefOfStaff\deployment.json`. The first available file wins. Without a file, a generic installation offers Microsoft work accounts, personal Gmail, GitHub, Jira Cloud and Hacker News. A Windows installation marked by a wrapper requires its distribution's profile. A malformed file, missing explicit override or missing marked profile produces a configuration error.
+CoS checks an absolute path in `COS_DEPLOYMENT_JSON`, then `%LOCALAPPDATA%\ChiefOfStaff\deployment.json`, then `%ProgramData%\ChiefOfStaff\deployment.json`. The first available file wins. Without a file, a generic installation shows Outlook.com (personal sign-in is pending), personal Gmail, GitHub, Jira Cloud and Hacker News. A Windows installation marked by a wrapper requires its distribution's profile. A malformed file, missing explicit override or missing marked profile produces a configuration error.
 
 Use UTF-8 JSON, schema version 1, up to 128 connections and a maximum file size of 1 MiB. Unknown properties and duplicate JSON members are errors. The [schema](examples/deployment.schema.json) describes field types. The [example](examples/deployment.json) includes two different connections to the same Jira service. Validate with the project's Python environment:
 
@@ -24,6 +24,7 @@ Every entry requires `id`, `type`, `label` and `authMethod`. The array order set
 | `gateway` | `api-key` (subscription-key header) or `bearer-key` (Bearer) | `endpoint`, the approved model API base URL |
 | `jira` | `cloud-api-token` | Each account supplies its own Atlassian Cloud site, email and classic API token during onboarding |
 | `jira` | `mcp-basic` or `mcp-pat` | `endpoint`, the approved Jira MCP service URL |
+| `outlook` | `unavailable` | Personal Outlook.com onboarding placeholder |
 | `microsoft` | `device-code` | Optional `tenantId` as a directory GUID for an organizational tenant |
 | `gmail` | `app-password` | Personal Gmail using IMAP |
 | `github` | `pat` | GitHub personal access token |

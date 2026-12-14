@@ -313,6 +313,15 @@ def _gateway_health_cache(request: Request) -> _GatewayHealthCache:
         return cache
 
 
+def invalidate_connection_health(request: Request, kind: str) -> None:
+    """Both sign-in APIs can replace the credential behind the startup check."""
+    _cache(request).invalidate()
+    if kind == "microsoft":
+        _health_cache(request).invalidate()
+    elif kind == "gateway":
+        _gateway_health_cache(request).invalidate()
+
+
 def _provider_row(provider: str, store: SecretStore) -> dict[str, Any]:
     """One provider's row, in strict ``env`` > ``stored`` > ``none`` precedence.
 
@@ -642,8 +651,7 @@ def graph_finish(request: Request) -> dict[str, Any]:
     # says otherwise has to go -- and so does the health answer, which is
     # stickily `expired` for exactly the user who has just fixed it. Without
     # this, the wizard they completed reopens behind them.
-    _cache(request).invalidate()
-    _health_cache(request).invalidate()
+    invalidate_connection_health(request, "microsoft")
     return {"upn": identity.upn, "scopes": len(identity.scopes)}
 
 
@@ -702,8 +710,7 @@ def connect_gateway(body: GatewayCredential, request: Request, settings: Config)
     wizard polls to decide whether to stay open.
     """
     saved = _saved(store_gateway_key(body.key, name=body.name, settings=settings))
-    _cache(request).invalidate()
-    _gateway_health_cache(request).invalidate()
+    invalidate_connection_health(request, "gateway")
     return saved
 
 
@@ -722,8 +729,7 @@ def forget_gateway(body: GatewayForget, request: Request, settings: Config) -> d
     vault-versus-Lemonade split this route already exists to avoid.
     """
     saved = _saved(forget_gateway_key(body.name, settings=settings))
-    _cache(request).invalidate()
-    _gateway_health_cache(request).invalidate()
+    invalidate_connection_health(request, "gateway")
     return saved
 
 
