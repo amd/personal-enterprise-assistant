@@ -13,7 +13,8 @@ from ...auth.secrets import SecretStore
 from ...config import Settings, Tag
 from ...models.activities import ModelActivities, ModelRequirement, activities_for, job_requirement
 from ...models.catalogue import target_of
-from ..deps import Config, lemonade_base_url
+from ...models.lemonade import StatusBudget
+from ..deps import Config, _lemonade_base_url, lemonade_base_url
 from ..schemas import ModelActivitySnapshot, ModelPrepareRequest, ModelPrepareResponse
 
 router = APIRouter(prefix="/model-activities", tags=["model-activities"])
@@ -82,18 +83,22 @@ def response(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 @router.get("", response_model=ModelActivitySnapshot)
-def snapshot(
-    settings: Config, base_url: Annotated[str, Depends(lemonade_base_url)]
-) -> dict[str, Any]:
+def snapshot(settings: Config) -> dict[str, Any]:
+    budget = StatusBudget()
+    base_url = _lemonade_base_url(budget=budget)
     groups: dict[str, list[ModelRequirement]] = {}
     for purpose in ("voice", "chat", "pipeline", "embedding"):
         for host, required in grouped_requirements(settings, purpose, base_url).items():
             groups.setdefault(host, []).extend(required)
     rows = []
+    unavailable = False
     for host, required in groups.items():
         manager = coordinator(host)
-        manager.reconcile(required)
+        if not manager.reconcile(required, budget=budget):
+            unavailable = True
         rows.extend(manager.snapshot())
+    if unavailable and not rows:
+        raise HTTPException(503, "Model status is unavailable. Check Lemonade and retry.")
     return {"activities": rows}
 
 

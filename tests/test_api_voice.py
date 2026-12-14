@@ -105,13 +105,24 @@ def lemonade(monkeypatch) -> FakeLemonade:
 
 
 @pytest.fixture
-def client(settings, db):
+def client(settings, db, monkeypatch):
     # `base_url` is load-bearing: `LocalOnlyMiddleware` checks the `Host`
     # header, and TestClient's default `testserver` is not in the allowlist.
     app = create_app(settings, with_scheduler=False)
     app.dependency_overrides[db_dep] = lambda: db
     app.dependency_overrides[settings_dep] = lambda: settings
     app.dependency_overrides[lemonade_base_url] = lambda: BASE_URL
+    monkeypatch.setattr(
+        "chief_of_staff.api.routes.model_activities._lemonade_base_url", lambda **_: BASE_URL
+    )
+
+    class SyncStatusBudget:
+        def get(self, url: str, **kwargs: Any) -> httpx.Response:
+            return httpx.get(url, headers=kwargs.get("headers"), timeout=kwargs.get("timeout"))
+
+    monkeypatch.setattr(
+        "chief_of_staff.api.routes.model_activities.StatusBudget", SyncStatusBudget
+    )
     with TestClient(app, base_url="http://127.0.0.1:8765") as test_client:
         yield test_client
 
