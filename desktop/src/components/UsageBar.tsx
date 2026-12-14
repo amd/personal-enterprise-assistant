@@ -218,16 +218,12 @@ function windowLabel(report: UsageReport): string {
   return since === until ? since : `${since} - ${until}`;
 }
 
-const recordHelp = "Model calls in token records, including older calls without timing. Tools are counted separately.";
+const recordHelp = "Model calls in token records, including calls from versions before 0.3.7. Tools are counted separately.";
 const durationHelp = "Each call contributes its full duration, even when calls overlap. Time between calls is excluded.";
 const missingTiming = "No call timings are available for this period.";
 const missingTask = "No token records for this task during this period.";
 
-function timingHelp(metrics: UsageReport["call_metrics"]) {
-  if (!metrics?.measured_stages) return missingTiming;
-  const total = metrics.measured_stages + metrics.unmeasured_stages;
-  return `Model and tool calls with recorded durations. Timing available for ${metrics.measured_stages} of ${total} ${total === 1 ? "stage" : "stages"}.`;
-}
+const timingHistory = "Versions before 0.3.7 didn't record call durations.";
 
 function UsageDetail({ report }: { report: UsageReport }) {
   return (
@@ -237,7 +233,7 @@ function UsageDetail({ report }: { report: UsageReport }) {
       </Section>
       <Section
         title="Timed calls"
-        description={timingHelp(report.call_metrics)}
+        description={`${report.call_metrics?.measured_stages ? "Time spent on model and tool calls." : missingTiming} ${timingHistory}`}
         className="border-t border-zinc-100 dark:border-separator"
       >
         <CallMetrics metrics={report.call_metrics} />
