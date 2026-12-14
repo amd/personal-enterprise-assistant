@@ -219,10 +219,15 @@ function windowLabel(report: UsageReport): string {
 }
 
 const recordHelp = "Model calls in token records, including older calls without timing. Tools are counted separately.";
-const timingHelp = "A stage is a step in a job or chat. Only stages with call timings count here. Some older calls have only token records. Failed calls can have only timings.";
 const durationHelp = "Each call contributes its full duration, even when calls overlap. Time between calls is excluded.";
 const missingTiming = "No call timings are available for this period.";
 const missingTask = "No token records for this task during this period.";
+
+function timingHelp(metrics: UsageReport["call_metrics"]) {
+  if (!metrics?.measured_stages) return missingTiming;
+  const total = metrics.measured_stages + metrics.unmeasured_stages;
+  return `Model and tool calls with recorded durations. Timing available for ${metrics.measured_stages} of ${total} ${total === 1 ? "stage" : "stages"}.`;
+}
 
 function UsageDetail({ report }: { report: UsageReport }) {
   return (
@@ -232,7 +237,7 @@ function UsageDetail({ report }: { report: UsageReport }) {
       </Section>
       <Section
         title="Timed calls"
-        description={report.call_metrics?.measured_stages ? timingHelp : missingTiming}
+        description={timingHelp(report.call_metrics)}
         className="border-t border-zinc-100 dark:border-separator"
       >
         <CallMetrics metrics={report.call_metrics} />
@@ -326,18 +331,12 @@ function Totals({ report }: { report: UsageReport }) {
  */
 function CallMetrics({ metrics }: { metrics: UsageReport["call_metrics"] }) {
   const measured = metrics && metrics.measured_stages > 0 ? metrics : undefined;
-  const stages = measured ? measured.measured_stages + measured.unmeasured_stages : 0;
   const failures: Array<[string, number]> = [];
   if (measured && measured.inference_calls.failed > 0) failures.push(["inference", measured.inference_calls.failed]);
   if (measured && measured.tool_calls.failed > 0) failures.push(["tool", measured.tool_calls.failed]);
 
   return (
     <div>
-      <p className="mb-1 text-zinc-500 dark:text-ink-secondary" title={measured ? timingHelp : missingTiming}>
-        {measured
-          ? `Call timing available for ${measured.measured_stages} of ${stages} ${stages === 1 ? "stage" : "stages"}`
-          : missingTiming}
-      </p>
       <table className="w-full">
         <thead>
           <tr className="border-b border-zinc-100 dark:border-separator text-zinc-500 dark:text-ink-secondary">

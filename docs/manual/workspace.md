@@ -25,7 +25,7 @@ Ask chat to propose the change. When **Approvals** appears, open it and check th
 
 Hover over **Tokens** below the calendar. **Token records** groups model calls and tokens by cloud and local models. **By task** groups the same records by activity, such as ranking or chat. A task that used both locations has two rows. Add the model calls in each location to check the totals above. Cached input is already part of input.
 
-**Timed calls** shows how many stages recorded measurements during sync and chat. Older stages can have token records without call timings, so the two call counts can differ. A dash means the measurement is unavailable. A zero in **Count** means no calls of that kind ran in the measured stages.
+**Timed calls** lists model and tool calls with recorded durations. Hover over the heading to see how many stages have timing data. Older stages can have token records without call timings, so the two call counts can differ. A dash means the measurement is unavailable. A zero in **Count** means no calls of that kind ran in the measured stages.
 
 - **Inference** counts each model request. One chat turn can make several requests. Automatic retries within a request count as part of that request.
 - **Tools** counts each time the agent runs a tool. Running the same search twice counts twice. The next turn counts only new calls.

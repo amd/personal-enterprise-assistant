@@ -66,8 +66,10 @@ describe("UsageBar observed calls", () => {
       },
     });
 
-    expect(within(dialog).getByText("Call timing available for 2 of 7 stages")).toBeTruthy();
-    expect(within(dialog).getByText("Timed calls").title).toContain("older");
+    expect(within(dialog).queryByText(/2 of 7 stages/)).toBeNull();
+    expect(within(dialog).getByText("Timed calls").title).toBe(
+      "Model and tool calls with recorded durations. Timing available for 2 of 7 stages.",
+    );
     expect(within(dialog).getByText("Count").title).toContain("failed");
     expect(within(dialog).getByText("Total time").title).toContain("overlap");
     const inference = within(dialog).getByRole("row", { name: /Inference 3 1\.9s/ });
@@ -100,7 +102,7 @@ describe("UsageBar observed calls", () => {
     expect(view.getByText("12,355").title).toContain("12,345 input + 10 output");
     expect(view.getByRole("row", { name: "Inference 2 800ms" })).toBeTruthy();
     expect(view.getByRole("row", { name: "Tools 0 0ms" })).toBeTruthy();
-    expect(view.getByText("Call timing available for 1 of 4 stages")).toBeTruthy();
+    expect(view.getByText("Timed calls").title).toContain("1 of 4 stages");
     expect(view.getAllByText("Model calls").map(e => e.title)).toEqual([
       expect.stringContaining("token records"), expect.stringContaining("token records"),
     ]);
@@ -108,6 +110,8 @@ describe("UsageBar observed calls", () => {
 
   it("keeps the call columns visible for missing and unmeasured reports", async () => {
     const dialog = await openUsage(BASE_REPORT);
+    expect(within(dialog).queryByText(/No call timings/)).toBeNull();
+    expect(within(dialog).getByText("Timed calls").title).toBe("No call timings are available for this period.");
     expect(within(dialog).getByRole("columnheader", { name: "Total time" })).toBeTruthy();
     expect(within(dialog).getByRole("row", { name: "Inference \u2014 \u2014" })).toBeTruthy();
     expect(within(dialog).getByRole("row", { name: "Tools \u2014 \u2014" })).toBeTruthy();
