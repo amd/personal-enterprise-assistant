@@ -122,6 +122,14 @@ def test_dark_surface_hierarchy_and_text_on_raised_surfaces() -> None:
         assert contrast(DARK["--color-warn"], surface) >= TEXT_MIN
 
 
+@pytest.mark.parametrize("tokens", [LIGHT, DARK], ids=["light", "dark"])
+def test_onboarding_connection_status_contrast(tokens: dict[str, str]) -> None:
+    for state in ("task-done", "disconnected"):
+        for surface in ("recessed", "raised"):
+            background = tokens[f"--color-surface-{surface}"]
+            assert contrast(tokens[f"--color-{state}"], background) >= TEXT_MIN
+
+
 def test_dark_controls_and_status_marks_remain_distinguishable() -> None:
     """Essential outlines/marks must contrast even on the brightest surface."""
     for role in ("recessed", "reading", "raised", "hover"):

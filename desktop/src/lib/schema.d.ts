@@ -1883,7 +1883,7 @@ export interface components {
              * Authmethod
              * @enum {string}
              */
-            authMethod: "api-key" | "bearer-key" | "cloud-api-token" | "mcp-basic" | "mcp-pat" | "device-code" | "app-password" | "pat" | "none";
+            authMethod: "api-key" | "bearer-key" | "cloud-api-token" | "mcp-basic" | "mcp-pat" | "unavailable" | "device-code" | "app-password" | "pat" | "none";
             /** Endpoint */
             endpoint?: string | null;
             /** Id */
@@ -1900,8 +1900,8 @@ export interface components {
              * Type
              * @enum {string}
              */
-            type: "gateway" | "jira" | "microsoft" | "gmail" | "github" | "hackernews";
-        } & (unknown & unknown & unknown & unknown & unknown & unknown);
+            type: "gateway" | "jira" | "outlook" | "microsoft" | "gmail" | "github" | "hackernews";
+        } & (unknown & unknown & unknown & unknown & unknown & unknown & unknown);
         /**
          * ConnectorAuth
          * @description One row of ``GET /auth/status``: a source and what it says about itself.

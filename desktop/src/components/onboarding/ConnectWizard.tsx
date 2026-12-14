@@ -3,37 +3,25 @@
 
 import { useState } from "react";
 import { GithubLogo, GoogleLogo, Kanban, Key, Newspaper, WindowsLogo } from "@phosphor-icons/react";
-import { useConnections, type DeploymentConnection } from "../../lib/connections";
+import { useGraphHealth } from "../../hooks/useApi";
+import { canReadLegacyHealth, microsoftPromptConnection, useConnections, type DeploymentConnection } from "../../lib/connections";
 import { StartFirstSync, useFirstSyncPending } from "../StartFirstSync";
 import { OverlayPane } from "../ui/OverlayPane";
 import { Button } from "../ui/Button";
 import { AccountPanel } from "./AccountPanel";
 
 const icons = {
-  microsoft: WindowsLogo, gmail: GoogleLogo, jira: Kanban, gateway: Key, github: GithubLogo, hackernews: Newspaper,
+  outlook: WindowsLogo, microsoft: WindowsLogo, gmail: GoogleLogo, jira: Kanban, gateway: Key, github: GithubLogo, hackernews: Newspaper,
 };
 
-function ConnectionScreen({ connection }: { connection: DeploymentConnection }) {
-  const [personalOutlook, setPersonalOutlook] = useState(false);
-  const Icon = icons[connection.type];
-  return (
-    <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pb-3">
-      <div className="flex items-center gap-3 border-b border-zinc-200 dark:border-separator pb-3">
-        <Icon size={22} aria-hidden="true" />
-        <h3 className="text-xl font-semibold">{connection.label}</h3>
-      </div>
-      {connection.type === "microsoft" && (
-        <fieldset className="flex flex-wrap gap-2">
-          <legend className="sr-only">Microsoft account type</legend>
-          <Button aria-pressed={!personalOutlook} variant={personalOutlook ? "outline" : "primary"}
-            onClick={() => setPersonalOutlook(false)}>Work or school account</Button>
-          <Button aria-pressed={personalOutlook} variant={personalOutlook ? "primary" : "outline"}
-            onClick={() => setPersonalOutlook(true)}>Personal Outlook.com account</Button>
-        </fieldset>
-      )}
-      {personalOutlook ? <p>Not supported at this time</p> : <AccountPanel connection={connection} />}
-    </div>
-  );
+function useLegacyStatus(connections: DeploymentConnection[], step?: DeploymentConnection) {
+  // App owns the probes. Observe its cached readings without polling again.
+  const health = useGraphHealth(false);
+  if (!step || step.type !== "microsoft" || !canReadLegacyHealth(step) ||
+      microsoftPromptConnection(connections) !== step) return;
+  const state = health.data?.state;
+  if (health.isError || state === "unreachable") return "unavailable";
+  if (state === "expired" || state === "needs_sign_in") return "reauth_required";
 }
 
 export function ConnectWizard({ onClose, initialConnectionId, inline = false }: {
@@ -45,9 +33,11 @@ export function ConnectWizard({ onClose, initialConnectionId, inline = false }: 
   const connections = profile.data?.connections ?? [];
   const index = Math.max(0, connections.findIndex((connection) => connection.id === selected));
   const step = connections[index];
+  const legacyStatus = useLegacyStatus(connections, step);
   const last = index === connections.length - 1;
   const advance = () => setSelected(connections[index + 1].id);
 
+  let header;
   let content;
   if (profile.isError) {
     content = <div role="alert" className="space-y-2">
@@ -57,24 +47,41 @@ export function ConnectWizard({ onClose, initialConnectionId, inline = false }: 
   } else if (!step) {
     content = <p role="status">{profile.isLoading ? "Loading connections…" : "No connections configured."}</p>;
   } else {
-    content = (
-      <>
-        <nav aria-label="Onboarding" className="flex flex-wrap items-center justify-between gap-3 mb-5">
-          <span className="text-sm">Screen {index + 1} of {connections.length}</span>
-          <div className="flex flex-wrap items-center gap-2">
-            {index > 0 && <Button variant="ghost" onClick={() => setSelected(connections[index - 1].id)}>Back</Button>}
-            {!last && !inline && <Button variant="ghost" onClick={advance}>Skip</Button>}
-            {last && <StartFirstSync onStarted={inline ? undefined : onClose} />}
-            {!last && <Button variant="primary" onClick={advance}>Next</Button>}
-            {last && !inline && <Button variant={firstSyncPending ? "outline" : "primary"} onClick={onClose}>Done</Button>}
-          </div>
-        </nav>
-        <div className="flex flex-col" style={inline ? undefined : { maxHeight: "min(620px, calc(100vh - 300px))" }}>
-          <ConnectionScreen key={JSON.stringify([step.id, step.type, step.authMethod, step.endpoint, step.tenantId])} connection={step} />
+    const Icon = icons[step.type];
+    const needsSetup = step.type !== "outlook" && step.type !== "hackernews" &&
+      (legacyStatus === "reauth_required" || step.accounts.some((account) => account.status === "reauth_required") ||
+        !step.accounts.some((account) => account.status === "connected"));
+    header = (
+      <nav aria-label="Onboarding" className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-zinc-200 pb-3 dark:border-separator">
+        <h2 className="flex min-w-0 items-center gap-2 text-xl font-semibold tracking-tight">
+          <Icon size={22} aria-hidden="true" className="shrink-0" />
+          <span className="break-words">{step.label}</span>
+        </h2>
+        <span aria-live="polite" className="text-sm font-medium tabular-nums text-zinc-600 dark:text-ink-secondary">Screen {index + 1} of {connections.length}</span>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {index > 0 && <Button variant="ghost" onClick={() => setSelected(connections[index - 1].id)}>Back</Button>}
+          {last && <StartFirstSync onStarted={onClose} />}
+          {!last && <Button variant={needsSetup ? "outline" : "primary"} onClick={advance}>Next</Button>}
+          {last && onClose && <Button variant={firstSyncPending ? "outline" : "primary"} onClick={onClose}>Done</Button>}
         </div>
-      </>
+      </nav>
+    );
+    content = (
+      <div key={JSON.stringify([step.id, step.type, step.authMethod, step.endpoint, step.tenantId])}
+        className="min-h-0 flex-1 overflow-y-auto py-5">
+        {step.type === "outlook"
+          ? <p className="text-sm text-zinc-600 dark:text-ink-secondary">Personal Outlook.com sign-in is not available yet.</p>
+          : <AccountPanel connection={step} legacyStatus={legacyStatus} />}
+      </div>
     );
   }
-  if (inline) return <div>{content}</div>;
-  return <OverlayPane title="Onboarding" onClose={() => onClose?.()} width={560}>{content}</OverlayPane>;
+  if (inline) return <div className="mx-auto flex h-full max-w-xl flex-col">{header}{content}</div>;
+  return <OverlayPane title="Onboarding" header={header} onClose={() => onClose?.()} width={616}>
+    <div className="flex h-[min(520px,calc(100dvh-220px))] flex-col">
+      {content}
+      {step && !profile.isError && <p className="border-t border-zinc-200 py-3 text-sm text-zinc-600 dark:border-separator dark:text-ink-secondary">
+        You can finish setup later in Settings → Onboarding.
+      </p>}
+    </div>
+  </OverlayPane>;
 }

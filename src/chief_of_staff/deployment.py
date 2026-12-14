@@ -21,6 +21,7 @@ class ProfileError(ValueError):
 AUTH_METHODS = {
     "gateway": {"api-key", "bearer-key"},
     "jira": {"mcp-basic", "mcp-pat", "cloud-api-token"},
+    "outlook": {"unavailable"},
     "microsoft": {"device-code"},
     "gmail": {"app-password"},
     "github": {"pat"},
@@ -62,7 +63,7 @@ class ConnectionSpec(BaseModel):
     )
 
     id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
-    type: Literal["gateway", "jira", "microsoft", "gmail", "github", "hackernews"]
+    type: Literal["gateway", "jira", "outlook", "microsoft", "gmail", "github", "hackernews"]
     label: str = Field(min_length=1, max_length=128)
     auth_method: Literal[
         "api-key",
@@ -70,6 +71,7 @@ class ConnectionSpec(BaseModel):
         "cloud-api-token",
         "mcp-basic",
         "mcp-pat",
+        "unavailable",
         "device-code",
         "app-password",
         "pat",
@@ -220,12 +222,12 @@ def load_deployment() -> DeploymentProfile:
             "schemaVersion": 1,
             "connections": [
                 {
-                    "id": "microsoft",
-                    "type": "microsoft",
-                    "label": "Microsoft",
-                    "authMethod": "device-code",
+                    "id": "outlook",
+                    "type": "outlook",
+                    "label": "Outlook.com",
+                    "authMethod": "unavailable",
                 },
-                {"id": "gmail", "type": "gmail", "label": "Google", "authMethod": "app-password"},
+                {"id": "gmail", "type": "gmail", "label": "Gmail", "authMethod": "app-password"},
                 {
                     "id": "github",
                     "type": "github",
