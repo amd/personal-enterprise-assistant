@@ -173,19 +173,9 @@ flowchart TD
     PD --> C
 ```
 
-The pull-request path runs `version` only when `pyproject.toml`,
-`.github/workflows/generic-release.yml`, or `scripts/release_version.py` changes.
-It requires a plain `major.minor.patch` version, compares the proposed
-`pyproject.toml` version with the base version, rejects a decrease, and checks that
-the backend, desktop package and lock files, Tauri, Cargo, OpenAPI, and Python
-package versions agree. It does not build, stage, or publish a release. A `main`
-push that changes `pyproject.toml` and has a valid changed version runs the full
-build, stage, verify, and publish sequence. A `pyproject.toml` change with the
-same version ends after version detection.
+The pull-request path runs `version` only when `pyproject.toml`, `.github/workflows/generic-release.yml`, or `scripts/release_version.py` changes. It requires a plain `major.minor.patch` version, compares the proposed `pyproject.toml` version with the base version, rejects a decrease, and checks that the backend, desktop package and lock files, Tauri, Cargo, OpenAPI, and Python package versions agree. It does not build, stage, or publish a release. A `main` push that changes `pyproject.toml` and has a valid changed version runs the full build, stage, verify, and publish sequence. A `pyproject.toml` change with the same version ends after version detection.
 
-For a staged release or recovery, select **Actions → Generic Windows release → Run
-workflow** on `main`, select the operation, and enter the plain `X.Y.Z` version from
-source. The build condition is restricted to `main`.
+For a staged release or recovery, select **Actions → Generic Windows release → Run workflow** on `main`, select the operation, and enter the plain `X.Y.Z` version from source. The build condition is restricted to `main`.
 
 | Operation | What it does | SHA-256 requirement | Result |
 | --- | --- | --- | --- |
@@ -194,34 +184,15 @@ source. The build condition is restricted to `main`.
 | `verify-draft` | Skips build and staging, then rechecks an existing draft for the version. | Optional. Supply a recorded MSI digest to pin the recheck to the tested file. | A verified draft, never a publication. |
 | `publish-release` | Skips build and staging, rechecks an existing draft, then publishes it. | Required in practice. The workflow rejects a blank or nonmatching input during verification. | The draft becomes the latest stable release. |
 
-`publish-release` is the manual gate after testing a draft on a disposable Windows
-profile. Record the SHA-256 of the tested x64 MSI and paste that exact lower-case
-digest into the workflow. The publish job also checks that the draft has the same
-MSI digest recorded by GitHub and that its version is newer than the current latest
-release.
+`publish-release` is the manual gate after testing a draft on a disposable Windows profile. Record the SHA-256 of the tested x64 MSI and paste that exact lower-case digest into the workflow. The publish job also checks that the draft has the same MSI digest recorded by GitHub and that its version is newer than the current latest release.
 
-If a run fails after staging, preserve the draft and inspect it before starting
-another run. Do not run `build-draft` again for the same version because staging
-creates a new release and does not replace an existing draft. If the four assets
-are complete and the draft points at the intended commit, use `verify-draft`, test
-the MSI, and use `publish-release` with the recorded digest. If the draft is
-incomplete, has the wrong target, or cannot be tested, do not publish it. Resolve
-the retained draft through the release owner's process and create a new version for
-a replacement artifact.
+If a run fails after staging, preserve the draft and inspect it before starting another run. Do not run `build-draft` again for the same version because staging creates a new release and does not replace an existing draft. If the four assets are complete and the draft points at the intended commit, use `verify-draft`, test the MSI, and use `publish-release` with the recorded digest. If the draft is incomplete, has the wrong target, or cannot be tested, do not publish it. Resolve the retained draft through the release owner's process and create a new version for a replacement artifact.
 
 ## Verify a published generic release
 
-Verify the exact release that a distributor plans to consume, rather than a file
-named similarly on another branch. The check below verifies the release tag, all
-four published assets, the updater signature, the versioned MSI URL in `latest.json`,
-and a previously recorded test digest.
+Verify the exact release that a distributor plans to consume, rather than a file named similarly on another branch. The check below verifies the release tag, all four published assets, the updater signature, the versioned MSI URL in `latest.json`, and a previously recorded test digest.
 
-Before running it, save the approved Minisign public key as a normal decoded
-Minisign key file outside the checkout and set `$TrustedUpdaterKey` to that file.
-This is a trust input established by the release owner or an existing approved
-installer. It must not be copied from the release being checked. The command fetches
-the public key in the source tag only to prove that it matches the independently
-trusted key. It requires `gh`, `git`, `python`, and `minisign` on `PATH`.
+Before running it, save the approved Minisign public key as a normal decoded Minisign key file outside the checkout and set `$TrustedUpdaterKey` to that file. This is a trust input established by the release owner or an existing approved installer. It must not be copied from the release being checked. The command fetches the public key in the source tag only to prove that it matches the independently trusted key. It requires `gh`, `git`, `python`, and `minisign` on `PATH`.
 
 ```powershell
 $Repository = 'amd/chief-of-staff'
@@ -314,10 +285,7 @@ $VerifiedMsi = $MsiPath
 Write-Host "Verified $Tag at $($Release.targetCommitish): $ExpectedUrl"
 ```
 
-The MSI `.sig` is a Tauri updater signature. It proves that the MSI was signed by
-the updater identity trusted by the app. It is separate from Windows publisher
-certificate signing. This project does not Authenticode-sign the generic MSI, so
-Windows publisher identity is not established by the `.sig`.
+The MSI `.sig` is a Tauri updater signature. It proves that the MSI was signed by the updater identity trusted by the app. It is separate from Windows publisher certificate signing. This project does not Authenticode-sign the generic MSI, so Windows publisher identity is not established by the `.sig`.
 
 ## Release and update discovery
 
@@ -326,23 +294,9 @@ Build and publish from the same HTTPS `origin`. The installer reads
 links open the same releases page. The build sets `VITE_MSI_RELEASES_URL`
 for the desktop link automatically.
 
-The feed contains the release version, notes, installer URLs and update signatures.
-Only `windows-x86_64-msi` is supplied. Legacy NSIS clients must migrate manually;
-there is no generic target that could accidentally feed an MSI to an EXE client.
-The updater fetches this feed without credentials. If the host requires sign-in,
-users download the versioned MSI from that repository's releases page. A client
-also needs a manual download when it is a legacy non-MSI installation. A signature
-or manifest failure is a reason to stop and investigate the release, never a reason
-to bypass updater verification with a manual download.
+The feed contains the release version, notes, installer URLs and update signatures. Only `windows-x86_64-msi` is supplied. Legacy NSIS clients must migrate manually; there is no generic target that could accidentally feed an MSI to an EXE client. The updater fetches this feed without credentials. If the host requires sign-in, users download the versioned MSI from that repository's releases page. A client also needs a manual download when it is a legacy non-MSI installation. A signature or manifest failure is a reason to stop and investigate the release, never a reason to bypass updater verification with a manual download.
 
-GitHub's latest stable release selects the feed. Prereleases do not advance it.
-The app checks after startup and every six hours while open, with a manual check
-in About. Installation is explicitly requested by the user and updates the whole
-app, including the backend. These are full installer downloads, not delta updates.
-The notification offers **Install and restart** and **Not now**. **Not now** hides
-the notice until the next successful six-hour check or app restart; it never starts
-a download. **Settings → About** keeps the install action available while the
-notice is deferred, so users can install whenever they are ready.
+GitHub's latest stable release selects the feed. Prereleases do not advance it. The app checks after startup and every six hours while open, with a manual check in About. Installation is explicitly requested by the user and updates the whole app, including the backend. These are full installer downloads, not delta updates. The notification offers **Install and restart** and **Not now**. **Not now** hides the notice until the next successful six-hour check or app restart; it never starts a download. **Settings → About** keeps the install action available while the notice is deferred, so users can install whenever they are ready.
 
 ## Verification before distribution
 
@@ -393,13 +347,6 @@ undo updates already installed; issue a higher-version corrective release.
 
 ## Deployment-specific onboarding
 
-An organization's wrapper adds onboarding metadata using the [deployment profile
-format](deployment_profiles.md). Delivering that UTF-8 JSON separately leaves the
-generic MSI and its generic update feed unchanged. Verify the generic release first
-with [Verify a published generic release](#verify-a-published-generic-release), then
-test the profile on a disposable Windows account.
+An organization's wrapper adds onboarding metadata using the [deployment profile format](deployment_profiles.md). Delivering that UTF-8 JSON separately leaves the generic MSI and its generic update feed unchanged. Verify the generic release first with [Verify a published generic release](#verify-a-published-generic-release), then test the profile on a disposable Windows account.
 
-If a distributor changes the MSI or its update repository, it owns the matching
-updater signing and release manifest. Keep organization-specific metadata,
-credentials, distribution tooling, and infrastructure in the distribution
-repository.
+If a distributor changes the MSI or its update repository, it owns the matching updater signing and release manifest. Keep organization-specific metadata, credentials, distribution tooling, and infrastructure in the distribution repository.
