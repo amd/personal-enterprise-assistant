@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { memo, useEffect, useState } from "react";
-import { formatTime } from "../../lib/time";
+import { Clock } from "@phosphor-icons/react";
+import { firstSeenLabel, formatFull, formatTime, parseIso } from "../../lib/time";
 import {
   countdown,
   minutesUntil,
@@ -61,6 +62,7 @@ export function TaskHeadline({ task }: { task: TaskSnapshot }) {
  * it came from -- Outlook, Teams -- which the nav row no longer carries), then
  * everything a task-list row used to unfold into (`TaskDetails`). */
 export const TaskDetailsCard = memo(function TaskDetailsCard({ task }: { task: TaskRow }) {
+  const firstSeen = task.first_seen_at;
   return (
     <section aria-label="Active task" className="overflow-hidden rounded-xl border border-zinc-200 dark:border-separator bg-white dark:bg-surface-raised">
       <TaskDetails task={task}>
@@ -69,6 +71,18 @@ export const TaskDetailsCard = memo(function TaskDetailsCard({ task }: { task: T
           <h2 data-task-headline className="text-xl font-semibold tracking-tight leading-snug break-words">
             <Highlight text={task.title} />
           </h2>
+          <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-zinc-600 dark:text-ink-secondary">
+            <Clock size={14} className="mt-[3px] shrink-0" aria-hidden="true" />
+            {firstSeen && Number.isFinite(parseIso(firstSeen).getTime()) ? (
+              <time dateTime={firstSeen} title="Based on the earliest linked source.">
+                <span className="font-medium">{firstSeenLabel(firstSeen)}</span>
+                <span className="mx-1.5" aria-hidden="true">·</span>
+                {formatFull(firstSeen)}
+              </time>
+            ) : (
+              <span title="No linked source has a usable date.">Age unknown</span>
+            )}
+          </p>
         </header>
       </TaskDetails>
     </section>

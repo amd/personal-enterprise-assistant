@@ -737,6 +737,11 @@ function PriorityExplanation({
   );
 }
 
+function sourceTime(item: Evidence): number {
+  const timestamp = item.occurs_at ? Date.parse(item.occurs_at) : NaN;
+  return Number.isFinite(timestamp) ? timestamp : Infinity;
+}
+
 function EvidenceList({ evidence, failed }: { evidence?: Evidence[]; failed: boolean }) {
   return (
     <HoverCard
@@ -763,7 +768,7 @@ function EvidenceList({ evidence, failed }: { evidence?: Evidence[]; failed: boo
             ))}</tr>
           </thead>
           <tbody>
-            {evidence.map((item) => (
+            {[...evidence].sort((a, b) => sourceTime(a) - sourceTime(b)).map((item) => (
               <tr key={item.item_key} className="border-t border-zinc-200 dark:border-separator align-top">
                 <td className="px-2 py-1.5 [overflow-wrap:anywhere]">
                   {item.url ? (
@@ -776,7 +781,7 @@ function EvidenceList({ evidence, failed }: { evidence?: Evidence[]; failed: boo
                 <td className="px-2 py-1.5 [overflow-wrap:anywhere]">
                   <span className="block font-medium">{item.source.replace(/_/g, " ")}</span>
                   {item.author && <span className="block"><Highlight text={item.author} /></span>}
-                  {item.occurs_at && <time className="block text-zinc-600 dark:text-ink-secondary" dateTime={item.occurs_at}>{formatFull(item.occurs_at)}</time>}
+                  {item.occurs_at && Number.isFinite(sourceTime(item)) && <time className="block text-zinc-600 dark:text-ink-secondary" dateTime={item.occurs_at}>{formatFull(item.occurs_at)}</time>}
                 </td>
               </tr>
             ))}

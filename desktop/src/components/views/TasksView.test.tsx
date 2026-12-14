@@ -8,6 +8,7 @@ import { renderWithClient } from "../../test/renderWithClient";
 import { TaskDetails, TaskGroups } from "./TasksView";
 import { TaskDetailsCard } from "../stream/UpNextCards";
 import { api } from "../../lib/api";
+import { formatFull } from "../../lib/time";
 import {
   groupTasksByProject,
   letModelDecideProject,
@@ -545,6 +546,16 @@ describe("folding an intent band", () => {
 // -- The task's detail, shown in its chat ------------------------------------
 
 describe("the task's details", () => {
+  it("shows the first source age and local timestamp under the active title", () => {
+    const firstSeen = new Date(Date.now() - 6 * 86_400_000).toISOString();
+    const task = { ...TASK, first_seen_at: firstSeen };
+    renderWithClient(<TaskDetailsCard task={task} />);
+    const header = screen.getByRole("heading", { name: task.title }).closest("header")!;
+    const byline = within(header).getByText("First seen 6 days ago").closest("time")!;
+    expect(byline.dateTime).toBe(firstSeen);
+    expect(byline.textContent).toContain(formatFull(firstSeen));
+  });
+
   it("keeps the task narrative and sources together, with metadata and actions in the information column", async () => {
     const task = {
       ...TASK,
@@ -557,6 +568,7 @@ describe("the task's details", () => {
     }]));
     renderWithClient(<TaskDetailsCard task={task} />);
     const card = within(screen.getByRole("region", { name: "Active task" }));
+    expect(card.getByText("Age unknown")).toBeTruthy();
     const information = card.getByRole("complementary", { name: "Task information" });
     const sources = await card.findByRole("button", { name: "Sources (1)" });
     for (const content of [card.getByText(task.title), card.getByText(task.detail), card.getByText("Blocking")]) {
@@ -638,6 +650,27 @@ describe("the task's details", () => {
     expect(await screen.findByText("Re: PR #412")).toBeTruthy();
     expect(screen.getByText("Dana Scully")).toBeTruthy();
     expect(taskDetail).toHaveBeenCalledWith("k1");
+  });
+
+  it("orders sources oldest first across roles, preserving ties and putting undated items last", async () => {
+    const source = {
+      source: "teams", author: "", url: "", excerpt: "", role: "primary" as const,
+      occurs_at: "2026-12-14T16:28:00Z",
+    };
+    const evidence: TaskDetail["evidence"] = [
+      { ...source, item_key: "1", title: "Reply" },
+      { ...source, item_key: "2", title: "Undated", occurs_at: null },
+      { ...source, item_key: "3", title: "Request", role: "supporting", occurs_at: "2026-12-14T14:30:00Z" },
+      { ...source, item_key: "4", title: "Follow-up", occurs_at: "2026-12-14T11:28:00-05:00" },
+    ];
+    taskDetail.mockResolvedValue(detail(null, evidence));
+    renderWithClient(<TaskDetails task={TASK} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sources (4)" }));
+    const rows = within(screen.getByRole("table", { name: "Sources" })).getAllByRole("row").slice(1);
+    expect(rows.map(row => within(row).getAllByRole("cell")[0].textContent)).toEqual([
+      "Request", "Reply", "Follow-up", "Undated",
+    ]);
+    expect(evidence[0].title).toBe("Reply");
   });
 
   it("opens all sources including repeated Teams links and dismisses them on Escape or task change", async () => {
