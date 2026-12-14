@@ -148,23 +148,176 @@ is included. Generated payloads and binaries are gitignored.
 
 ## Generic upstream releases with GitHub Actions
 
-A version increase merged into `main` triggers the [Generic Windows release workflow](../.github/workflows/generic-release.yml). It checks the package versions, builds and signs the MSI, stages a draft, verifies the uploaded assets, and publishes the verified release. A change to `pyproject.toml` that keeps the same version skips publication.
+A version change merged into `main` triggers the [Generic Windows release workflow](../.github/workflows/generic-release.yml). It creates a generic release only. Use the unchanged generic MSI with a separately delivered onboarding profile when an organization needs different connection metadata. The [deployment profile guide](deployment_profiles.md) covers that path.
 
-For a staged release or recovery, select **Actions → Generic Windows release → Run workflow** on `main` and enter the version from source.
+```mermaid
+flowchart TD
+    PR[Pull request changes a release-controlled file] --> V[version checks the proposed version]
+    V -->|files disagree or version decreases| F[Workflow fails]
+    V -->|versions are consistent| M[Review and merge]
+    M --> P[Push to main changes pyproject.toml]
+    P --> MV[version validates the synchronized change]
+    MV -->|invalid version or files disagree| F
+    MV -->|version unchanged| N[No release jobs]
+    MV -->|valid changed version| B[build creates, signs, and inspects the x64 MSI]
+    B --> S[stage creates draft vX.Y.Z with four assets]
+    S --> C[verify checks the draft, signature, checksums, and manifest]
+    C --> G{main push or publish-release}
+    G -->|yes| R[publish makes the verified release latest]
+    G -->|no| K[Keep the verified draft]
+    D[Workflow dispatch on main] --> BD[build-draft]
+    BD --> B
+    D --> VD[verify-draft]
+    VD --> C
+    D --> PD[publish-release with tested MSI SHA-256]
+    PD --> C
+```
 
-1. **build-draft** builds the Windows MSI with the configured updater signing
-   key, inspects the installer and stages it on the Releases page with its
-   signature, SHA256SUMS.txt and latest.json. The verification job downloads
-   the assets and checks the signature, checksums and manifest.
-2. Install the draft MSI on the test machine and record its SHA-256.
-   **verify-draft** can repeat verification with that digest.
-3. **publish-release** requires the tested digest, repeats verification, and
-   publishes those assets as the latest release. The generic app checks
-   `releases/latest/download/latest.json`. Test access to the manifest and MSI
-   without GitHub credentials before relying on automatic updates.
+The pull-request path runs `version` only when `pyproject.toml`,
+`.github/workflows/generic-release.yml`, or `scripts/release_version.py` changes.
+It requires a plain `major.minor.patch` version, compares the proposed
+`pyproject.toml` version with the base version, rejects a decrease, and checks that
+the backend, desktop package and lock files, Tauri, Cargo, OpenAPI, and Python
+package versions agree. It does not build, stage, or publish a release. A `main`
+push that changes `pyproject.toml` and has a valid changed version runs the full
+build, stage, verify, and publish sequence. A `pyproject.toml` change with the
+same version ends after version detection.
 
-If a run fails after staging, inspect the draft before retrying. The workflow
-does not replace releases. The first release is `v0.3.1`.
+For a staged release or recovery, select **Actions → Generic Windows release → Run
+workflow** on `main`, select the operation, and enter the plain `X.Y.Z` version from
+source. The build condition is restricted to `main`.
+
+| Operation | What it does | SHA-256 requirement | Result |
+| --- | --- | --- | --- |
+| Push to `main` | Builds, stages, verifies, and publishes a changed version. | The build digest is passed internally to verification. No operator-supplied digest is used. | A published latest generic release. |
+| `build-draft` | Builds and updater-signs the MSI, inspects it, creates a new draft, then verifies the draft. | Verification uses the digest produced by that build. | A verified draft, never a publication. |
+| `verify-draft` | Skips build and staging, then rechecks an existing draft for the version. | Optional. Supply a recorded MSI digest to pin the recheck to the tested file. | A verified draft, never a publication. |
+| `publish-release` | Skips build and staging, rechecks an existing draft, then publishes it. | Required in practice. The workflow rejects a blank or nonmatching input during verification. | The draft becomes the latest stable release. |
+
+`publish-release` is the manual gate after testing a draft on a disposable Windows
+profile. Record the SHA-256 of the tested x64 MSI and paste that exact lower-case
+digest into the workflow. The publish job also checks that the draft has the same
+MSI digest recorded by GitHub and that its version is newer than the current latest
+release.
+
+If a run fails after staging, preserve the draft and inspect it before starting
+another run. Do not run `build-draft` again for the same version because staging
+creates a new release and does not replace an existing draft. If the four assets
+are complete and the draft points at the intended commit, use `verify-draft`, test
+the MSI, and use `publish-release` with the recorded digest. If the draft is
+incomplete, has the wrong target, or cannot be tested, do not publish it. Resolve
+the retained draft through the release owner's process and create a new version for
+a replacement artifact.
+
+## Verify a published generic release
+
+Verify the exact release that a distributor plans to consume, rather than a file
+named similarly on another branch. The check below verifies the release tag, all
+four published assets, the updater signature, the versioned MSI URL in `latest.json`,
+and a previously recorded test digest.
+
+Before running it, save the approved Minisign public key as a normal decoded
+Minisign key file outside the checkout and set `$TrustedUpdaterKey` to that file.
+This is a trust input established by the release owner or an existing approved
+installer. It must not be copied from the release being checked. The command fetches
+the public key in the source tag only to prove that it matches the independently
+trusted key. It requires `gh`, `git`, `python`, and `minisign` on `PATH`.
+
+```powershell
+$Repository = 'amd/chief-of-staff'
+$Version = '0.3.6'
+$ExpectedMsiSha256 = '<recorded tested MSI SHA-256>'
+$TrustedUpdaterKey = 'C:\release-trust\chief-of-staff-updater.pub'
+
+$ErrorActionPreference = 'Stop'
+Remove-Variable -Name VerifiedMsi -ErrorAction Ignore
+if ($ExpectedMsiSha256 -cnotmatch '^[0-9a-f]{64}$') { throw 'Expected MSI SHA-256 must be 64 lower-case hexadecimal characters.' }
+$Tag = "v$Version"
+$Msi = "Chief-of-Staff_${Version}_x64_en-US.msi"
+$Signature = "${Msi}.sig"
+$ExpectedUrl = "https://github.com/$Repository/releases/download/$Tag/$Msi"
+$Work = Join-Path ([IO.Path]::GetTempPath()) ("chief-of-staff-release-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $Work | Out-Null
+
+if (-not (Test-Path -LiteralPath $TrustedUpdaterKey)) { throw 'Trusted updater key is missing.' }
+$Release = gh release view $Tag --repo $Repository --json tagName,targetCommitish,isDraft,assets |
+    ConvertFrom-Json
+if ($LASTEXITCODE) { throw 'Cannot read the requested release.' }
+if ($Release.tagName -ne $Tag -or $Release.isDraft -or $Release.targetCommitish -notmatch '^[0-9a-f]{40}$') {
+    throw 'Release is not a published tag with a full commit target.'
+}
+
+$ExpectedAssets = @($Msi, $Signature, 'SHA256SUMS.txt', 'latest.json') | Sort-Object
+$ActualAssets = @($Release.assets.name) | Sort-Object
+if (($ActualAssets -join "`n") -cne ($ExpectedAssets -join "`n")) { throw 'Unexpected release assets.' }
+
+gh release download $Tag --repo $Repository --dir $Work
+if ($LASTEXITCODE) { throw 'Cannot download release assets.' }
+$MsiPath = Join-Path $Work $Msi
+foreach ($Asset in $Release.assets) {
+    $Path = Join-Path $Work $Asset.name
+    $Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
+    if ($Asset.digest -cne "sha256:$Actual") { throw "GitHub digest mismatch: $($Asset.name)" }
+}
+
+$Checksums = @{}
+foreach ($Line in Get-Content -LiteralPath (Join-Path $Work 'SHA256SUMS.txt')) {
+    if ($Line -notmatch '^(?<hash>[0-9a-f]{64})  (?<name>.+)$' -or $Checksums.ContainsKey($Matches.name)) {
+        throw 'Invalid SHA256SUMS.txt.'
+    }
+    $Checksums[$Matches.name] = $Matches.hash
+}
+foreach ($Name in @($Msi, $Signature)) {
+    $Actual = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $Work $Name)).Hash.ToLowerInvariant()
+    if ($Checksums[$Name] -cne $Actual) { throw "Checksum mismatch: $Name" }
+}
+if ($Checksums.Count -ne 2) { throw 'SHA256SUMS.txt has unexpected entries.' }
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $MsiPath).Hash.ToLowerInvariant() -cne $ExpectedMsiSha256) {
+    throw 'The MSI differs from the recorded tested digest.'
+}
+
+$Installer = New-Object -ComObject WindowsInstaller.Installer
+$Database = $Installer.OpenDatabase($MsiPath, 0)
+$View = $Database.OpenView("SELECT Value FROM Property WHERE Property = 'ProductVersion'")
+$View.Execute()
+$Record = $View.Fetch()
+if ($null -eq $Record -or $Record.StringData(1) -ne $Version) { throw 'MSI ProductVersion differs from the release version.' }
+$Template = $Database.SummaryInformation(0).Property(7)
+if ($Template -cnotmatch '^x64(?:;|$)') { throw "MSI SummaryInformation Template is not x64: $Template" }
+
+$Source = Join-Path $Work 'source'
+git clone --quiet --depth 1 --branch $Tag "https://github.com/$Repository.git" $Source
+if ($LASTEXITCODE) { throw 'Cannot fetch source at the release tag.' }
+$TagCommit = (git -C $Source rev-parse HEAD).Trim()
+if ($LASTEXITCODE -or $TagCommit -cne $Release.targetCommitish) { throw 'The cloned tag does not match the release target.' }
+$TaggedVersion = (& python -c "import sys,tomllib; print(tomllib.load(open(sys.argv[1], 'rb'))['project']['version'])" (Join-Path $Source 'pyproject.toml')).Trim()
+if ($LASTEXITCODE -or $TaggedVersion -ne $Version) { throw 'The tagged source version differs from the release version.' }
+$TaggedKey = Join-Path $Work 'tag-updater.pub'
+[IO.File]::WriteAllBytes($TaggedKey, [Convert]::FromBase64String((Get-Content -LiteralPath (Join-Path $Source 'packaging\updater.pub') -Raw).Trim()))
+if ((Get-FileHash -Algorithm SHA256 -LiteralPath $TaggedKey).Hash -cne (Get-FileHash -Algorithm SHA256 -LiteralPath $TrustedUpdaterKey).Hash) {
+    throw 'The updater key in the release tag is not the trusted key.'
+}
+[IO.File]::WriteAllBytes((Join-Path $Work 'updater.minisig'), [Convert]::FromBase64String((Get-Content -LiteralPath (Join-Path $Work $Signature) -Raw).Trim()))
+& minisign -Vm (Join-Path $Work $Msi) -p $TrustedUpdaterKey -x (Join-Path $Work 'updater.minisig')
+if ($LASTEXITCODE) { throw 'Updater signature is invalid.' }
+
+$Manifest = Get-Content -LiteralPath (Join-Path $Work 'latest.json') -Raw | ConvertFrom-Json
+$Target = $Manifest.platforms.'windows-x86_64-msi'
+if (@($Manifest.platforms.PSObject.Properties.Name).Count -ne 1 -or $Manifest.platforms.PSObject.Properties.Name -cne 'windows-x86_64-msi') {
+    throw 'latest.json has unexpected update platforms.'
+}
+if ($Manifest.version -ne $Version -or $Target.url -cne $ExpectedUrl -or $Target.signature -cne (Get-Content -LiteralPath (Join-Path $Work $Signature) -Raw).Trim()) {
+    throw 'latest.json does not describe this versioned signed MSI.'
+}
+
+$VerifiedMsi = $MsiPath
+Write-Host "Verified $Tag at $($Release.targetCommitish): $ExpectedUrl"
+```
+
+The MSI `.sig` is a Tauri updater signature. It proves that the MSI was signed by
+the updater identity trusted by the app. It is separate from Windows publisher
+certificate signing. This project does not Authenticode-sign the generic MSI, so
+Windows publisher identity is not established by the `.sig`.
 
 ## Release and update discovery
 
@@ -177,7 +330,10 @@ The feed contains the release version, notes, installer URLs and update signatur
 Only `windows-x86_64-msi` is supplied. Legacy NSIS clients must migrate manually;
 there is no generic target that could accidentally feed an MSI to an EXE client.
 The updater fetches this feed without credentials. If the host requires sign-in,
-users download the MSI from that repository's releases page.
+users download the versioned MSI from that repository's releases page. A client
+also needs a manual download when it is a legacy non-MSI installation. A signature
+or manifest failure is a reason to stop and investigate the release, never a reason
+to bypass updater verification with a manual download.
 
 GitHub's latest stable release selects the feed. Prereleases do not advance it.
 The app checks after startup and every six hours while open, with a manual check
@@ -185,7 +341,7 @@ in About. Installation is explicitly requested by the user and updates the whole
 app, including the backend. These are full installer downloads, not delta updates.
 The notification offers **Install and restart** and **Not now**. **Not now** hides
 the notice until the next successful six-hour check or app restart; it never starts
-a download. **Settings ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ About** keeps the install action available while the
+a download. **Settings → About** keeps the install action available while the
 notice is deferred, so users can install whenever they are ready.
 
 ## Verification before distribution
@@ -237,6 +393,13 @@ undo updates already installed; issue a higher-version corrective release.
 
 ## Deployment-specific onboarding
 
-Build the generic MSI from the intended distribution checkout. To rehearse a build elsewhere, pass the intended generic distribution URL with `--repository` to `scripts/build_installer.py`. This sets the compiled homepage and update endpoint. The signing key remains the configured publisher key.
+An organization's wrapper adds onboarding metadata using the [deployment profile
+format](deployment_profiles.md). Delivering that UTF-8 JSON separately leaves the
+generic MSI and its generic update feed unchanged. Verify the generic release first
+with [Verify a published generic release](#verify-a-published-generic-release), then
+test the profile on a disposable Windows account.
 
-An organization's wrapper adds onboarding metadata using the [deployment profile format](deployment_profiles.md). Keep organization-specific metadata and packaging instructions in the distribution repository.
+If a distributor changes the MSI or its update repository, it owns the matching
+updater signing and release manifest. Keep organization-specific metadata,
+credentials, distribution tooling, and infrastructure in the distribution
+repository.
