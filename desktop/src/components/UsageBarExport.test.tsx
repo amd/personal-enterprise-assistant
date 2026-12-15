@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithClient } from "../test/renderWithClient";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api } from "../lib/api";
 import { UsageBar } from "./UsageBar";
+
+vi.mock("@tauri-apps/plugin-opener", () => ({ revealItemInDir: vi.fn() }));
 
 vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
@@ -98,26 +101,40 @@ describe("UsageBar weekly export", () => {
     expect(within(reopened).getByRole("button", { name: "Exporting…" }).getAttribute("aria-disabled")).toBe("true");
 
     complete?.(EXPORT);
-    expect(await within(reopened).findByText("Saved weekly export for 2026-10-05 through 2026-10-11.")).toBeTruthy();
+    await waitFor(() => expect(revealItemInDir).toHaveBeenCalledWith(EXPORT.path));
+    expect(revealItemInDir).toHaveBeenCalledTimes(1);
   });
 
-  it("exports a completed UTC week and keeps its result when the hover reopens", async () => {
+  it("reveals the saved CSV from an icon in the title and omits the footer", async () => {
     vi.mocked(api.exportUsage).mockResolvedValue(EXPORT as never);
     const dialog = await openUsage();
-
-    expect(within(dialog).getByText("Weekly CSV")).toBeTruthy();
-    expect(within(dialog).getByText("Last completed week · Monday–Sunday (UTC)")).toBeTruthy();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Export CSV" }));
-
-    expect(await within(dialog).findByText("Saved weekly export for 2026-10-05 through 2026-10-11.")).toBeTruthy();
-    expect(within(dialog).getByText(EXPORT.path)).toBeTruthy();
+    const button = within(dialog).getByRole("button", { name: "Export CSV" });
+    expect(button.title).toBe("Export CSV");
+    expect(button.textContent).toBe("");
+    expect(button.closest("header")?.textContent).toContain("Token usage");
+    expect(within(dialog).queryByText("Weekly CSV")).toBeNull();
+    expect(within(dialog).queryByText(/Last completed week/)).toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(revealItemInDir).toHaveBeenCalledWith(EXPORT.path));
     expect(api.exportUsage).toHaveBeenCalledTimes(1);
+    expect(within(dialog).queryByText(EXPORT.path)).toBeNull();
+  });
 
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog", { name: /Token usage/ })).toBeNull();
-    fireEvent.click(screen.getByText("Tokens"));
-    const reopened = await screen.findByRole("dialog", { name: /Token usage/ });
-    expect(within(reopened).getByText(EXPORT.path)).toBeTruthy();
+  it("selects both files when the export includes timed calls", async () => {
+    const timing_path = EXPORT.path.replace(".csv", ".timed-calls.csv");
+    vi.mocked(api.exportUsage).mockResolvedValue({ ...EXPORT, timing_path });
+    const dialog = await openUsage();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Export CSV" }));
+    await waitFor(() => expect(revealItemInDir).toHaveBeenCalledWith([EXPORT.path, timing_path]));
+  });
+
+  it("keeps the saved path available if Explorer fails", async () => {
+    vi.mocked(api.exportUsage).mockResolvedValue(EXPORT as never);
+    vi.mocked(revealItemInDir).mockRejectedValueOnce(new Error("Explorer unavailable"));
+    const dialog = await openUsage();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Export CSV" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain(EXPORT.path);
+    expect(api.exportUsage).toHaveBeenCalledTimes(1);
   });
 
   it("shows an actionable error when the export cannot be saved", async () => {
@@ -129,5 +146,6 @@ describe("UsageBar weekly export", () => {
     expect((await within(dialog).findByRole("alert")).textContent).toBe(
       "Could not export the weekly CSV. Check Downloads before trying again.",
     );
+    expect(revealItemInDir).not.toHaveBeenCalled();
   });
 });

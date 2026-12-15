@@ -3587,7 +3587,7 @@
         "type": "object"
       },
       "UsageExport": {
-        "description": "A completed UTC-week ledger snapshot saved into Downloads.",
+        "description": "Seven local calendar days saved to Downloads. The end date is exclusive.",
         "properties": {
           "path": {
             "title": "Path",
@@ -3597,8 +3597,19 @@
             "title": "Report Id",
             "type": "string"
           },
+          "timing_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timing Path"
+          },
           "week_end": {
-            "description": "Exclusive end of the Monday-to-Monday UTC week.",
+            "description": "Exclusive end of the displayed date range.",
             "format": "date",
             "title": "Week End",
             "type": "string"
@@ -7126,7 +7137,7 @@
     },
     "/usage/export": {
       "post": {
-        "description": "Save the most recently completed UTC-week ledger snapshot as CSV.",
+        "description": "Save the seven local calendar days shown in Tokens, including today.",
         "operationId": "export_weekly_usage_usage_export_post",
         "responses": {
           "200": {

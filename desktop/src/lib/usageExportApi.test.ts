@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 describe("api.exportUsage", () => {
-  it("posts once to save the CSV and returns the completed UTC week", async () => {
+  it("posts once to save the CSV and returns the panel date range", async () => {
     const expected = {
       path: "C:\\Users\\Example\\Downloads\\chief-of-staff-usage-2026-10-05.csv",
       week_start: "2026-10-05",

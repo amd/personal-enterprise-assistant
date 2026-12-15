@@ -1354,7 +1354,7 @@ export interface paths {
         put?: never;
         /**
          * Export Weekly Usage
-         * @description Save the most recently completed UTC-week ledger snapshot as CSV.
+         * @description Save the seven local calendar days shown in Tokens, including today.
          */
         post: operations["export_weekly_usage_usage_export_post"];
         delete?: never;
@@ -3121,17 +3121,19 @@ export interface components {
         };
         /**
          * UsageExport
-         * @description A completed UTC-week ledger snapshot saved into Downloads.
+         * @description Seven local calendar days saved to Downloads. The end date is exclusive.
          */
         UsageExport: {
             /** Path */
             path: string;
             /** Report Id */
             report_id: string;
+            /** Timing Path */
+            timing_path?: string | null;
             /**
              * Week End
              * Format: date
-             * @description Exclusive end of the Monday-to-Monday UTC week.
+             * @description Exclusive end of the displayed date range.
              */
             week_end: string;
             /**

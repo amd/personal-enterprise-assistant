@@ -1,0 +1,8 @@
+{
+  "classify": "Data ingestion",
+  "extract": "Searching",
+  "associate": "Assigning projects",
+  "rank": "Ranking sources",
+  "summarize": "Summarizing",
+  "dictate": "Voice"
+}

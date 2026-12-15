@@ -6,35 +6,41 @@
 from __future__ import annotations
 
 import csv
+import json
 import sqlite3
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
+from zoneinfo import ZoneInfo
 
+from .config import Tag
 from .storage.db import guard
 from .storage.settings_repo import SettingsRepo
 from .time_utils import isoformat, utc_now
 
-FIELDNAMES = (
-    "schema_version",
-    "source_id",
-    "report_id",
-    "week_start",
-    "week_end_exclusive",
-    "timezone",
-    "exported_at",
-    "job",
-    "placement",
-    "units",
-    "calls",
-    "input_tokens",
-    "cached_input_tokens",
-    "output_tokens",
-    "total_tokens",
+if TYPE_CHECKING:
+    from .api.schemas import CallMetrics
+
+ACTIVITY_LABELS: dict[str, str] = json.loads(
+    Path(__file__).with_name("activity_labels.json").read_text(encoding="utf-8")
 )
+TASK_ORDER = {tag.value: index for index, tag in enumerate(Tag)}
+DATES = ("Start date", "End date", "Exported at (UTC)")
+FIELDNAMES = (
+    "Task",
+    "Location",
+    "Model calls",
+    "Tokens",
+    "Input",
+    "Cached input",
+    "Output",
+    *DATES,
+)
+TIMING_FIELDS = ("Kind", "Count", "Total time (ms)", "Failed calls", *DATES)
 
 
 class UsageExportWriteError(OSError):
@@ -43,18 +49,23 @@ class UsageExportWriteError(OSError):
 
 @dataclass(frozen=True, slots=True)
 class Week:
-    """A Monday-to-Monday UTC reporting range."""
+    """Local calendar dates with an exclusive end."""
 
     start: date
     end: date
+    zone: ZoneInfo
 
     @property
     def start_at(self) -> datetime:
-        return datetime(self.start.year, self.start.month, self.start.day, tzinfo=UTC)
+        return datetime(
+            self.start.year, self.start.month, self.start.day, tzinfo=self.zone
+        ).astimezone(UTC)
 
     @property
     def end_at(self) -> datetime:
-        return datetime(self.end.year, self.end.month, self.end.day, tzinfo=UTC)
+        return datetime(self.end.year, self.end.month, self.end.day, tzinfo=self.zone).astimezone(
+            UTC
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,16 +76,16 @@ class UsageExport:
     week_start: date
     week_end: date
     report_id: str
+    timing_path: Path | None
 
 
-def completed_week(now: datetime | None = None) -> Week:
-    """Return the latest Monday-through-Sunday week that has fully ended."""
-    reference = now or utc_now()
-    if reference.tzinfo is None:
+def usage_window(now: datetime, timezone: str, days: int = 7) -> Week:
+    """The same local calendar days as the Tokens panel, including today."""
+    if now.tzinfo is None:
         raise ValueError("Reporting time must be timezone-aware.")
-    today = reference.astimezone(UTC).date()
-    end = today - timedelta(days=today.weekday())
-    return Week(start=end - timedelta(days=7), end=end)
+    zone = ZoneInfo(timezone)
+    end = now.astimezone(zone).date() + timedelta(days=1)
+    return Week(start=end - timedelta(days=days), end=end, zone=zone)
 
 
 def export_usage(
@@ -82,30 +93,29 @@ def export_usage(
     downloads: Path,
     *,
     now: datetime | None = None,
+    timezone: str = "UTC",
+    metrics: CallMetrics | None = None,
 ) -> UsageExport:
-    """Write the current completed-week ledger snapshot into ``downloads``."""
+    """Write the current seven-day ledger snapshot into ``downloads``."""
     exported_at = now or utc_now()
-    week = completed_week(exported_at)
+    week = usage_window(exported_at, timezone)
     source_id = SettingsRepo(conn).usage_export_source_id()
-    report_id = str(uuid5(UUID(source_id), f"usage-export:{week.start}:{week.end}"))
+    report_id = str(uuid5(UUID(source_id), f"usage-export:{week.start}:{week.end}:{timezone}"))
     metadata = {
-        "schema_version": "1",
-        "source_id": source_id,
-        "report_id": report_id,
-        "week_start": week.start.isoformat(),
-        "week_end_exclusive": week.end.isoformat(),
-        "timezone": "UTC",
-        "exported_at": isoformat(exported_at),
+        "Start date": week.start.isoformat(),
+        "End date": (week.end - timedelta(days=1)).isoformat(),
+        "Exported at (UTC)": isoformat(exported_at),
     }
     rows = _aggregate(conn, week)
     path: Path | None = None
+    timing_path: Path | None = None
     try:
         with NamedTemporaryFile(
             mode="w",
             encoding="utf-8-sig",
             newline="",
             dir=downloads,
-            prefix=f"Chief-of-Staff-usage-{week.start}-",
+            prefix=f"Chief-of-Staff-usage-{week.start}-{report_id[:12]}-",
             suffix=".csv",
             delete=False,
         ) as exported:
@@ -114,14 +124,34 @@ def export_usage(
             writer.writeheader()
             for row in rows:
                 writer.writerow({**metadata, **row})
+        # Timers cover whole stages, so never attribute them to a task or location.
+        if metrics is not None:
+            with path.with_suffix(".timed-calls.csv").open(
+                "x", encoding="utf-8-sig", newline=""
+            ) as timed:
+                timing_path = Path(timed.name)
+                writer = csv.DictWriter(timed, fieldnames=TIMING_FIELDS)
+                writer.writeheader()
+                for kind, metric in (
+                    ("Inference", metrics.inference_calls),
+                    ("Tools", metrics.tool_calls),
+                ):
+                    writer.writerow(
+                        {
+                            **metadata,
+                            "Kind": kind,
+                            "Count": metric.count,
+                            "Total time (ms)": metric.duration_ms,
+                            "Failed calls": metric.failed,
+                        }
+                    )
     except OSError as exc:
-        if path is not None:
-            with suppress(OSError):
-                path.unlink(missing_ok=True)
+        for created in (path, timing_path):
+            if created is not None:
+                with suppress(OSError):
+                    created.unlink(missing_ok=True)
         raise UsageExportWriteError("Could not write usage export.") from exc
-    if path is None:  # pragma: no cover - NamedTemporaryFile returns or raises.
-        raise UsageExportWriteError("Could not write usage export.")
-    return UsageExport(path, week.start, week.end, report_id)
+    return UsageExport(path, week.start, week.end, report_id, timing_path)
 
 
 def _aggregate(conn: sqlite3.Connection, week: Week) -> list[dict[str, str | int]]:
@@ -131,7 +161,7 @@ def _aggregate(conn: sqlite3.Connection, week: Week) -> list[dict[str, str | int
     with guard(conn):
         records = conn.execute(
             """
-            SELECT tag AS job, placement, COUNT(*) AS units,
+            SELECT tag, placement,
                    COALESCE(SUM(calls), 0) AS calls,
                    COALESCE(SUM(input_tokens), 0) AS input_tokens,
                    COALESCE(SUM(cached_input_tokens), 0) AS cached_input_tokens,
@@ -141,36 +171,35 @@ def _aggregate(conn: sqlite3.Connection, week: Week) -> list[dict[str, str | int
              GROUP BY tag, placement
              ORDER BY tag, placement
             """,
-            (f"{week.start}T00:00:00", f"{week.end}T00:00:00"),
+            (isoformat(week.start_at).removesuffix("Z"), isoformat(week.end_at).removesuffix("Z")),
         ).fetchall()
     if not records:
         return [
             {
-                "job": "",
-                "placement": "",
-                "units": 0,
-                "calls": 0,
-                "input_tokens": 0,
-                "cached_input_tokens": 0,
-                "output_tokens": 0,
-                "total_tokens": 0,
+                "Task": "No token records",
+                "Location": "",
+                "Model calls": 0,
+                "Input": 0,
+                "Cached input": 0,
+                "Output": 0,
+                "Tokens": 0,
             }
         ]
     rows: list[dict[str, str | int]] = []
-    for record in records:
+    for record in sorted(records, key=lambda r: TASK_ORDER.get(r["tag"], len(TASK_ORDER))):
+        tag = str(record["tag"])
+        label = ACTIVITY_LABELS.get(tag, tag[:1].upper() + tag[1:].replace("_", " "))
         input_tokens = int(record["input_tokens"])
         output_tokens = int(record["output_tokens"])
         rows.append(
             {
-                "job": _safe_cell(str(record["job"])),
-                "placement": _safe_cell(str(record["placement"])),
-                "units": int(record["units"]),
-                "calls": int(record["calls"]),
-                "input_tokens": input_tokens,
-                "cached_input_tokens": int(record["cached_input_tokens"]),
-                "output_tokens": output_tokens,
-                # Cached input is already part of input_tokens.
-                "total_tokens": input_tokens + output_tokens,
+                "Task": _safe_cell(label),
+                "Location": _safe_cell(str(record["placement"]).capitalize()),
+                "Model calls": int(record["calls"]),
+                "Input": input_tokens,
+                "Cached input": int(record["cached_input_tokens"]),
+                "Output": output_tokens,
+                "Tokens": input_tokens + output_tokens,
             }
         )
     return rows

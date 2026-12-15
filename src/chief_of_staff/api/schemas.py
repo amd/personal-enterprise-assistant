@@ -1192,11 +1192,12 @@ class UsageReport(BaseModel):
 
 
 class UsageExport(BaseModel):
-    """A completed UTC-week ledger snapshot saved into Downloads."""
+    """Seven local calendar days saved to Downloads. The end date is exclusive."""
 
     path: str
     week_start: date
-    week_end: date = Field(description="Exclusive end of the Monday-to-Monday UTC week.")
+    week_end: date = Field(description="Exclusive end of the displayed date range.")
+    timing_path: str | None = None
     report_id: str
 
 

@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 import { useRef, useState, type ReactNode } from "react";
+import { CircleNotch, Export } from "@phosphor-icons/react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { formatDuration } from "../lib/time";
 import { useModels, useUsage } from "../hooks/useApi";
 import { api } from "../lib/api";
 import { PLACEMENT_FILL, activityLabel } from "./ModelPanel";
 import { HoverCard } from "./ui/HoverCard";
-import type { UsageByTag, UsageExport, UsageReport, UsageTotals } from "../lib/types";
+import type { UsageByTag, UsageReport, UsageTotals } from "../lib/types";
 
 /**
  * How the window's token spend split between the cloud and this machine.
@@ -44,9 +46,9 @@ import type { UsageByTag, UsageExport, UsageReport, UsageTotals } from "../lib/t
  */
 export function UsageBar() {
   const { data, isLoading, isError, refetch, isFetching } = useUsage();
-  // The hover card unmounts when it closes. Keep a completed export visible
-  // when someone reopens the card to copy its saved path.
-  const [exportResult, setExportResult] = useState<ExportResult>("idle");
+  const [saving, setSaving] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const exportLabel = saving ? "Exporting…" : "Export CSV";
   // `aria-disabled` keeps the focused button in the card. A ref closes the
   // small gap before React renders its pending state, when a second click can
   // otherwise start a second file export.
@@ -55,13 +57,20 @@ export function UsageBar() {
   async function exportCsv(): Promise<void> {
     if (exportInFlight.current) return;
     exportInFlight.current = true;
-    setExportResult("saving");
+    setSaving(true);
+    setExportError("");
+    let path: string | undefined;
     try {
-      setExportResult(await api.exportUsage());
+      const result = await api.exportUsage();
+      path = result.path;
+      await revealItemInDir(result.timing_path ? [path, result.timing_path] : path);
     } catch {
-      setExportResult("failed");
+      setExportError(path
+        ? `Could not open File Explorer. CSV saved to ${path}`
+        : "Could not export the weekly CSV. Check Downloads before trying again.");
     } finally {
       exportInFlight.current = false;
+      setSaving(false);
     }
   }
 
@@ -112,6 +121,20 @@ export function UsageBar() {
   return (
     <HoverCard
       title={`Token usage -- ${data.days} day${data.days === 1 ? "" : "s"}`}
+      headerAction={
+        <button
+          type="button"
+          title={exportLabel}
+          aria-label={exportLabel}
+          aria-disabled={saving}
+          onClick={() => void exportCsv()}
+          className="-my-1.5 -mr-1.5 grid size-7 shrink-0 place-items-center rounded-md text-zinc-600 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-zinc-700 dark:text-ink-primary dark:hover:bg-surface-recessed dark:focus-visible:outline-control"
+        >
+          {saving
+            ? <CircleNotch aria-hidden size={16} className="animate-spin" />
+            : <Export aria-hidden size={16} />}
+        </button>
+      }
       width={380}
       className="block"
       stickyOnClick
@@ -130,7 +153,12 @@ export function UsageBar() {
         </button>
       )}
     >
-      <UsageDetail report={data} exportResult={exportResult} onExport={exportCsv} />
+      {exportError && (
+        <p role="alert" className="select-text break-all px-3 pt-2 text-xs text-rose-700 dark:text-rose-400">
+          {exportError}
+        </p>
+      )}
+      <UsageDetail report={data} />
     </HoverCard>
   );
 }
@@ -256,17 +284,7 @@ const missingTiming = "No call timings are available for this period.";
 const missingTask = "No token records for this task during this period.";
 const timingHistory = `Versions before ${timingSince} didn't record call durations.`;
 
-function UsageDetail({
-  report,
-  exportResult,
-  onExport,
-}: {
-  report: UsageReport;
-  exportResult: ExportResult;
-  onExport: () => Promise<void>;
-}) {
-  const saving = exportResult === "saving";
-
+function UsageDetail({ report }: { report: UsageReport }) {
   return (
     <div className="text-xs">
       <Section title="Token records" description="Model calls and tokens grouped by where the model ran. Each call also appears under By task.">
@@ -286,49 +304,9 @@ function UsageDetail({
       >
         <TagTable report={report} />
       </Section>
-      <Section
-        title="Weekly CSV"
-        description="Save last week's token records by task and location to Downloads."
-        className="border-t border-zinc-100 dark:border-separator"
-      >
-        <p className="text-zinc-500 dark:text-ink-secondary">
-          Last completed week · Monday–Sunday (UTC)
-        </p>
-        <button
-          type="button"
-          aria-disabled={saving}
-          onClick={() => void onExport()}
-          className={`mt-2 rounded-md border border-zinc-500 px-3 py-1.5 font-medium text-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-700 dark:border-control dark:text-ink-primary dark:focus-visible:outline-control ${
-            saving ? "cursor-default opacity-50" : "hover:text-accent-ink"
-          }`}
-        >
-          {saving ? "Exporting…" : "Export CSV"}
-        </button>
-        {typeof exportResult === "object" && (
-          <p role="status" className="mt-2 text-zinc-600 dark:text-ink-secondary">
-            Saved weekly export for {exportResult.week_start} through {previousUtcDay(exportResult.week_end)}.
-            <span className="mt-1 block select-text break-all font-mono">{exportResult.path}</span>
-          </p>
-        )}
-        {exportResult === "failed" && (
-          <p role="alert" className="mt-2 text-rose-700 dark:text-rose-400">
-            Could not export the weekly CSV. Check Downloads before trying again.
-          </p>
-        )}
-      </Section>
     </div>
   );
 }
-
-/** The server returns a half-open UTC interval. Keep the subtraction in UTC so
- * a browser west of UTC cannot label the saved Sunday as Saturday. */
-function previousUtcDay(exclusiveEnd: string): string {
-  const date = new Date(`${exclusiveEnd}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() - 1);
-  return date.toISOString().slice(0, 10);
-}
-
-type ExportResult = "idle" | "saving" | "failed" | UsageExport;
 
 function Section({
   title,
