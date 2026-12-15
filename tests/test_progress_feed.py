@@ -16,8 +16,8 @@ import threading
 import pytest
 from freezegun import freeze_time
 
-from chief_of_staff import progress_feed
 from chief_of_staff.events import BUS, Event, emit
+from chief_of_staff.integrations.graph.client import current_sync
 from chief_of_staff.progress_feed import attached, describe, friendly_error, source_label
 from chief_of_staff.storage import stage_log
 from chief_of_staff.storage.stage_log import (
@@ -357,7 +357,7 @@ class TestCollectNarrates:
         assert all("401" not in text for text in lines)
         fetch_stage = next(s for s in snap["stages"] if s["stage"] == "fetch")
         assert fetch_stage["detail"]["sources"]["jira"]["error"] == "not connected"
-        assert progress_feed._source == ""
+        assert current_sync.get() is None
 
     def test_calendar_reconciliation_names_its_graph_deferral(self, tmp_path, monkeypatch):
         from chief_of_staff.briefing import collect as mod
@@ -401,7 +401,7 @@ class TestCollectNarrates:
                 narrate=False,
                 review=False,
             )
-            assert progress_feed._source == ""
+            assert current_sync.get() is None
 
         assert "outlook calendar: unavailable. We'll try again next sync." in texts()
         assert "microsoft graph: unavailable. We'll try again next sync." not in texts()

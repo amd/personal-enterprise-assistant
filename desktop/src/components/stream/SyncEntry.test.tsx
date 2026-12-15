@@ -228,21 +228,11 @@ describe("SyncEntry", () => {
   it("uses a connector name and safe failure reason for an account-scoped source", () => {
     const source = "account/microsoft/account-42/2f8c0d33dfb514a0f4b93ce8251afcf9/onenote";
     const activity = syncActivity();
-    activity.stages[0] = stage({
-      seq: 1,
-      stage: "fetch",
-      items_in: 1,
-      items_out: 0,
-      detail: {
-        sources: {
-          [source]: {
-            items: 0,
-            outcome: "failed",
-            error: "unavailable. We'll try again next sync.",
-          },
-        },
+    activity.stages[0].detail = {
+      sources: {
+        [source]: { items: 0, outcome: "failed", error: "unavailable. We'll try again next sync." },
       },
-    });
+    };
 
     const { container } = renderOpen(groupFor(activity));
     expect(screen.getByText("OneNote is unavailable. We'll try again next sync.")).toBeTruthy();

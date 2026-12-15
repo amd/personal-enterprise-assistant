@@ -14,6 +14,9 @@ from chief_of_staff.briefing.collect import collect
 from chief_of_staff.connectors.account_collection import AccountConnector
 from chief_of_staff.connectors.base import FetchResult, Item, Outcome
 from chief_of_staff.connectors.onenote import OneNoteConnector
+from chief_of_staff.connectors.outlook_calendar import OutlookCalendarConnector
+from chief_of_staff.connectors.outlook_mail import OutlookMailConnector
+from chief_of_staff.integrations.graph import client as graph_client
 from chief_of_staff.integrations.graph.client import GraphClient
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.items_repo import ItemsRepo
@@ -47,85 +50,77 @@ class HealthyConnector:
         )
 
 
-@pytest.fixture(autouse=True)
-def clear_sync_deferrals():
-    from chief_of_staff.integrations.graph import client as graph_client
-
-    with graph_client._DEFERRED_LOCK:
-        graph_client._DEFERRED_UNTIL.clear()
-    yield
-    with graph_client._DEFERRED_LOCK:
-        graph_client._DEFERRED_UNTIL.clear()
-
-
-def test_long_graph_retry_after_defers_only_that_source_and_recovery_clears_warning(
-    tmp_path, monkeypatch
-):
-    """A OneNote outage must not delay Gmail or leave a stale health warning."""
-    from chief_of_staff.integrations.graph import client as graph_client
-
+@pytest.fixture
+def sync(tmp_path, monkeypatch):
     conn = connect(tmp_path / "cos.db")
     migrate(conn)
-    items = ItemsRepo(conn)
     runs = RunsRepo(conn)
-    scopes = ScopesRepo(conn)
     clock = [100.0]
-    monkeypatch.setattr(graph_client.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(graph_client, "ssl_context", lambda: True)
+    calls = []
+    responses = [httpx.Response(503, headers={"Retry-After": "120"})]
 
-    calls: list[str] = []
-    responses: list[httpx.Response] = [
-        httpx.Response(503, json={}, headers={"Retry-After": "120"}),
-    ]
-
-    def send(_method: str, path: str, **_kwargs: object) -> httpx.Response:
+    def send(_method, path, **kwargs):
         calls.append(path)
         return responses.pop(0)
 
+    monkeypatch.setattr(graph_client, "_DEFERRED_UNTIL", {})
+    monkeypatch.setattr(graph_client.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(graph_client.time, "sleep", lambda delay: pytest.fail(f"slept {delay}"))
+    monkeypatch.setattr(graph_client, "ssl_context", lambda: True)
     monkeypatch.setattr(graph_client.httpx, "request", send)
-    monkeypatch.setattr(graph_client.time, "sleep", lambda _delay: None)
-
-    graph = GraphClient(auth=SimpleNamespace(access_token=lambda: "test-token"))
+    auth = SimpleNamespace(access_token=lambda: "test-token", is_authenticated=lambda: True)
+    graph = GraphClient(auth=auth)
     monkeypatch.setattr(graph, "request", REQUEST.__get__(graph))
+    healthy = HealthyConnector()
+
+    def run(run_id, *sources):
+        return collect(
+            compute_window("UTC"),
+            items_repo=ItemsRepo(conn),
+            scopes_repo=ScopesRepo(conn),
+            runs_repo=runs,
+            graph=graph,
+            run_id=run_id,
+            connectors=[*sources, healthy],
+            with_chain=False,
+            narrate=False,
+            review=False,
+        )
+
+    return SimpleNamespace(
+        run=run, graph=graph, calls=calls, clock=clock, responses=responses,
+        runs=runs, conn=conn, healthy=healthy,
+    )
+
+
+def test_long_retry_after_preserves_healthy_results_and_clears_warning_on_recovery(sync):
     onenote = AccountConnector(
-        OneNoteConnector(client=graph),
+        OneNoteConnector(client=sync.graph),
         connection_id="connection",
         account_id="account",
         identity="me@example.com",
         binding="test binding",
     )
 
-    def run(run_id: str):
-        return collect(
-            compute_window("UTC"),
-            items_repo=items,
-            scopes_repo=scopes,
-            runs_repo=runs,
-            graph=None,
-            run_id=run_id,
-            connectors=[onenote, HealthyConnector()],
-            with_chain=False,
-            narrate=False,
-            review=False,
-        )
+    def state():
+        return next(row for row in sync.runs.states() if row["source"] == onenote.name)
 
-    first = run("long-retry-after")
+    first = sync.run("long-retry-after", onenote)
     assert [result.outcome for result in first.results] == [Outcome.FAILED, Outcome.OK]
-    assert calls == ["https://graph.microsoft.com/v1.0/me/onenote/notebooks/getRecentNotebooks(includePersonalNotebooks=true)"]
-    assert conn.execute("SELECT COUNT(*) FROM items WHERE source = 'gmail'").fetchone()[0] == 1
-    first_state = {row["source"]: row for row in runs.states()}[onenote.name]
+    assert len(sync.calls) == 1 and "/me/onenote/notebooks/" in sync.calls[0]
+    assert sync.conn.execute("SELECT COUNT(*) FROM items WHERE source = 'gmail'").fetchone()[0] == 1
+    first_state = state()
     assert first_state["consecutive_failures"] == 1
     assert first_state["last_error"] is not None
 
-    skipped = run("still-deferred")
+    skipped = sync.run("still-deferred", onenote)
     assert [result.outcome for result in skipped.results] == [Outcome.SKIPPED, Outcome.OK]
-    assert len(calls) == 1, "the deferred OneNote source must not call Graph early"
-    deferred_state = {row["source"]: row for row in runs.states()}[onenote.name]
-    assert deferred_state["consecutive_failures"] == 1
-    assert deferred_state["last_error"] == first_state["last_error"]
+    assert len(sync.calls) == 1
+    assert state()["consecutive_failures"] == 1
+    assert state()["last_error"] == first_state["last_error"]
 
-    clock[0] = 220.0
-    responses.extend([
+    sync.clock[0] = 220.0
+    sync.responses.extend([
         httpx.Response(200, json={"value": []}),
         httpx.Response(200, json={"value": [{"id": "n", "displayName": "Notebook"}]}),
         httpx.Response(200, json={"value": [{"id": "s", "displayName": "Section"}]}),
@@ -134,60 +129,28 @@ def test_long_graph_retry_after_defers_only_that_source_and_recovery_clears_warn
         }]}),
         httpx.Response(200, text="<p>Recovered note</p>"),
     ])
-    recovered = run("recovered")
+    recovered = sync.run("recovered", onenote)
     assert [result.outcome for result in recovered.results] == [Outcome.OK, Outcome.OK]
-    recovered_state = {row["source"]: row for row in runs.states()}[onenote.name]
-    assert recovered_state["consecutive_failures"] == 0
-    assert recovered_state["last_error"] is None
+    assert not sync.responses
+    assert state()["consecutive_failures"] == 0
+    assert state()["last_error"] is None
 
 
-def test_identity_retry_after_does_not_block_a_healthy_source(tmp_path, monkeypatch):
-    """Identity has its own defer key, so an outage cannot block source work."""
-    from chief_of_staff.integrations.graph import client as graph_client
+def test_identity_retry_after_does_not_block_a_healthy_source(sync):
+    for run_id in ("identity-outage", "identity-deferred"):
+        result = sync.run(run_id)
+        assert result.identity.error
+        assert [source.outcome for source in result.results] == [Outcome.OK]
+        assert len(sync.calls) == 1
+    assert sync.healthy.calls == 2
 
-    conn = connect(tmp_path / "cos.db")
-    migrate(conn)
-    items = ItemsRepo(conn)
-    scopes = ScopesRepo(conn)
-    clock = [100.0]
-    monkeypatch.setattr(graph_client.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(graph_client, "ssl_context", lambda: True)
-    monkeypatch.setattr(graph_client.time, "sleep", lambda _delay: None)
 
-    calls: list[str] = []
-    responses = [httpx.Response(503, json={}, headers={"Retry-After": "120"})]
-
-    def send(_method: str, path: str, **_kwargs: object) -> httpx.Response:
-        calls.append(path)
-        return responses.pop(0)
-
-    monkeypatch.setattr(graph_client.httpx, "request", send)
-    graph = GraphClient(
-        auth=SimpleNamespace(access_token=lambda: "test-token", is_authenticated=lambda: True)
+@pytest.mark.parametrize("connector", [OutlookMailConnector, OutlookCalendarConnector])
+def test_account_auth_probe_cannot_hide_the_original_outage(sync, connector):
+    source = AccountConnector(
+        connector(sync.graph), "work", "id", "me@example.com", binding="test",
+        on_expired=lambda: pytest.fail("a temporary outage cannot expire the account"),
     )
-    monkeypatch.setattr(graph, "request", REQUEST.__get__(graph))
-    healthy = HealthyConnector()
-
-    def run(run_id: str):
-        return collect(
-            compute_window("UTC"),
-            items_repo=items,
-            scopes_repo=scopes,
-            graph=graph,
-            run_id=run_id,
-            connectors=[healthy],
-            with_chain=False,
-            narrate=False,
-            review=False,
-        )
-
-    first = run("identity-outage")
-    assert first.identity.error
-    assert [result.outcome for result in first.results] == [Outcome.OK]
-    assert len(calls) == 1
-
-    second = run("identity-deferred")
-    assert second.identity.error
-    assert [result.outcome for result in second.results] == [Outcome.OK]
-    assert len(calls) == 1, "the deferred identity check must not call Graph early"
-    assert healthy.calls == 2
+    assert sync.run("outage", source).results[0].outcome is Outcome.FAILED
+    assert sync.run("deferred", source).results[0].outcome is Outcome.SKIPPED
+    assert len(sync.calls) == 1

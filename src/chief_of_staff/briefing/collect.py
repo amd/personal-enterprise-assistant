@@ -22,7 +22,7 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 
 from ..config import Tag
@@ -34,9 +34,9 @@ from ..dedupe.identity import cluster_items
 from ..errors import AuthError, CosError, UpstreamError
 from ..events import emit
 from ..integrations.github.client import GitHubClient
-from ..integrations.graph.client import GraphClient, sync_deferred_error, sync_retry_scope
+from ..integrations.graph.client import GraphClient, sync_retry_scope
 from ..models.router import ModelRouter, extract_json
-from ..progress_feed import friendly_error, set_current_source, short_model, source_label
+from ..progress_feed import friendly_error, short_model, source_label
 from ..signals.org_chain import as_distance_map, as_id_map, lookup_chain
 from ..storage.items_repo import ItemsRepo, WriteResult
 from ..storage.org_chain_repo import OrgChainRepo
@@ -396,17 +396,11 @@ def fetch_all_sources(
         )
         if on_start is not None:
             on_start(connector.name)
-        with sync_retry_scope(connector.name):
-            deferred = sync_deferred_error()
-            result = (
-                FetchResult(
-                    source=connector.name,
-                    outcome=Outcome.SKIPPED,
-                    error=str(deferred),
-                )
-                if deferred is not None
-                else safe_fetch(connector, ctx)
-            )
+        # Teams can still read messages when an optional Graph name lookup is blocked.
+        with sync_retry_scope(connector.name) as fetch:
+            result = safe_fetch(connector, ctx)
+            if fetch.first_request_blocked and result.outcome is Outcome.FAILED:
+                result = replace(result, outcome=Outcome.SKIPPED)
         results.append(result)
         if on_result is not None:
             on_result(result)
@@ -883,13 +877,11 @@ def collect(
     with stages.span(FETCH) as fetch_span:
 
         def source_start(source: str) -> None:
-            set_current_source(source)
             fetch_span.detail.setdefault("sources", {})[source] = {"outcome": "running"}
             stages.publish(force=True)
             log_line(f"{source_label(source)}: fetching…", force=True)
 
         def source_done(r: FetchResult) -> None:
-            set_current_source("")
             fetch_span.detail.setdefault("sources", {})[r.source] = _source_detail(r)
             stages.publish(force=True)
             _log_source_done(r)
@@ -940,16 +932,11 @@ def collect(
             inner = bound.inner if bound else entry
             if isinstance(inner, OutlookCalendarConnector):
                 ctx = FetchContext(window, identity.me, identity.chain, identity.chain_ids)
-                source = bound.name if bound else inner.name
-                with sync_retry_scope(source):
-                    set_current_source(source)
-                    try:
-                        deleted, refreshed, errors = _reconcile_calendar(
-                            results, items_repo, inner,
-                            bound.scoped_context(ctx) if bound else ctx, bound,
-                        )
-                    finally:
-                        set_current_source("")
+                with sync_retry_scope(entry.name):
+                    deleted, refreshed, errors = _reconcile_calendar(
+                        results, items_repo, inner,
+                        bound.scoped_context(ctx) if bound else ctx, bound,
+                    )
                 calendar_deleted_ids.extend(deleted)
                 items.extend(refreshed)
                 calendar_lookup_errors += errors
