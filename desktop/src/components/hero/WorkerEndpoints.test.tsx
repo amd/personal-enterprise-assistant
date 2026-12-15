@@ -127,11 +127,12 @@ describe("WorkerEndpoints", () => {
     expect(jobsScope.getByText("Chat")).toBeTruthy();
   });
 
-  it("renders all eight tags, not the mockup's five, each with its machine and model", async () => {
+  it("shows seven active jobs and hides the legacy cleanup assignment", async () => {
     renderWithClient(<WorkerEndpoints />);
     await screen.findByRole("group", { name: "This laptop" });
 
-    expect(await screen.findByText(/8 jobs .* 3 endpoints/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Model assigned to dictate" })).toBeNull();
+    expect(await screen.findByText(/7 jobs .* 3 endpoints/)).toBeTruthy();
     // The two tags with no entry in `ACTIVITY` fall back to sentence case
     // rather than announcing themselves as the unhandled case.
     expect(screen.getByText("Code review")).toBeTruthy();
@@ -151,7 +152,7 @@ describe("WorkerEndpoints", () => {
 
     const onprem = within(await screen.findByRole("group", { name: "On-prem server" }));
     expect(onprem.getByText("Ready")).toBeTruthy();
-    expect(onprem.getByText("0 of 8 jobs · 0%")).toBeTruthy();
+    expect(onprem.getByText("0 of 7 jobs · 0%")).toBeTruthy();
   });
 
   it("flickers only the column whose own job is executing", async () => {
@@ -269,7 +270,7 @@ describe("WorkerEndpoints", () => {
       const button = await screen.findByRole("button", { name: "Private" });
       button.click();
 
-      // Voice keeps its own cleanup model while the other jobs move tiers.
+      // Legacy cleanup assignments are never moved.
       await vi.waitFor(() => expect(assignModel).toHaveBeenCalledTimes(4));
       expect(assignModel).not.toHaveBeenCalledWith("dictate", expect.anything());
       expect(assignModel).toHaveBeenCalledWith("rank", "local-model");
@@ -323,12 +324,12 @@ describe("WorkerEndpoints", () => {
       for (const name of ["Agent Hub", "On-prem server"]) {
         const column = await screen.findByRole("group", { name });
         await vi.waitFor(() => expect(column.querySelector(".grayscale")).toBeTruthy());
-        expect(within(column).getByText("0 of 8 jobs · 0%")).toBeTruthy();
+        expect(within(column).getByText("0 of 7 jobs · 0%")).toBeTruthy();
       }
 
       const cloud = await screen.findByRole("group", { name: "Cloud" });
       expect(cloud.querySelector(".grayscale")).toBeNull();
-      expect(within(cloud).getByText("7 of 8 jobs · 88%")).toBeTruthy();
+      expect(within(cloud).getByText("7 of 7 jobs · 100%")).toBeTruthy();
       expect(within(cloud).getByText("Active")).toBeTruthy();
 
       release(STATUS);
@@ -373,14 +374,14 @@ describe("WorkerEndpoints", () => {
   it("remembers separate job choices across demo, Settings and restart", async () => {
     localStorage.clear();
     const legacy = "example.chat-model";
-    const voice = "Gemma-3-4B-it-GGUF";
-    const defaultVoice = "local-model";
+    const alternate = "Gemma-3-4B-it-GGUF";
+    const defaultModel = "local-model";
     const available = [...STATUS.available,
-      { model: voice, placement: "local", recipe: "llamacpp", downloaded: true },
+      { model: alternate, placement: "local", recipe: "llamacpp", downloaded: true },
     ];
     const rows = STATUS.assignments.map((row) => ({
       ...row,
-      target: row.tag === "dictate" ? defaultVoice : row.tag === "summarize" ? legacy : row.target,
+      target: row.tag === "extract" ? defaultModel : row.tag === "summarize" ? legacy : row.target,
       placement: row.tag === "summarize" ? "cloud" : row.placement,
       overridden: row.tag === "summarize",
     }));
@@ -395,7 +396,7 @@ describe("WorkerEndpoints", () => {
     }
     models.mockImplementation(async () => response());
     assignModel.mockImplementation(async (tag, model) => change(tag, model, true));
-    vi.mocked(api.resetModel).mockImplementation(async (tag) => change(tag, tag === "dictate" ? defaultVoice : "local-model", false));
+    vi.mocked(api.resetModel).mockImplementation(async (tag) => change(tag, defaultModel, false));
 
     const demo = renderWithClient(<WorkerEndpoints />);
     async function selectProfile(name: string) {
@@ -408,27 +409,27 @@ describe("WorkerEndpoints", () => {
     }
     await selectProfile("Turbo");
     expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model");
-    fireEvent.click(screen.getByRole("button", { name: "Model assigned to dictate" }));
-    fireEvent.click(await screen.findByRole("option", { name: new RegExp(voice) }));
-    await waitFor(() => expect(rows.find((row) => row.tag === "dictate")!.target).toBe(voice));
+    fireEvent.click(screen.getByRole("button", { name: "Model assigned to extract" }));
+    fireEvent.click(await screen.findByRole("option", { name: new RegExp(alternate) }));
+    await waitFor(() => expect(rows.find((row) => row.tag === "extract")!.target).toBe(alternate));
 
     demo.unmount();
     renderWithClient(<RoutingProfiles />);
     expect((await screen.findByRole("button", { name: "Turbo" })).getAttribute("aria-pressed")).toBe("true");
     await selectProfile("Balanced");
     expect(rows.find((row) => row.tag === "summarize")!.target).toBe(legacy);
-    expect(rows.find((row) => row.tag === "dictate")!.target).toBe(defaultVoice);
+    expect(rows.find((row) => row.tag === "extract")!.target).toBe(defaultModel);
     // Reset a migrated override to Balanced's own recipe, then verify it stays cleared.
     fireEvent.click(screen.getByRole("button", { name: /reset summarize/i }));
     await waitFor(() => expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model"));
     await selectProfile("Turbo");
-    expect(rows.find((row) => row.tag === "dictate")!.target).toBe(voice);
-    fireEvent.click(screen.getByRole("button", { name: /reset dictate/i }));
-    await waitFor(() => expect(rows.find((row) => row.tag === "dictate")!.target).toBe(defaultVoice));
+    expect(rows.find((row) => row.tag === "extract")!.target).toBe(alternate);
+    fireEvent.click(screen.getByRole("button", { name: /reset extract/i }));
+    await waitFor(() => expect(rows.find((row) => row.tag === "extract")!.target).toBe(defaultModel));
     await selectProfile("Balanced");
     expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model");
     await selectProfile("Turbo");
-    expect(rows.find((row) => row.tag === "dictate")!.target).toBe(defaultVoice);
+    expect(rows.find((row) => row.tag === "extract")!.target).toBe(defaultModel);
   });
 
   it("identifies unapplied jobs after reopening Settings and retries only those jobs", async () => {

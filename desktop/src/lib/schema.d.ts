@@ -1480,7 +1480,7 @@ export interface paths {
         put?: never;
         /**
          * Transcribe
-         * @description A WAV in; the raw transcript and the cleaned text out.
+         * @description Return the recognized speech directly in both text fields.
          *
          *     **Two failures here look identical and must not be reported alike**, which
          *     is the same reasoning hard constraint #13 records for GitHub's ambiguous
@@ -1674,7 +1674,10 @@ export interface components {
         };
         /** Body_transcribe_voice_transcribe_post */
         Body_transcribe_voice_transcribe_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_unlock_task_tasks__task_key__unlock_post */
@@ -3356,13 +3359,7 @@ export interface components {
         };
         /**
          * VoiceTranscript
-         * @description One dictation, both before and after the cleanup pass.
-         *
-         *     Only ``text`` is typed into the target window. ``transcript`` is carried
-         *     anyway because a user told the wrong words were heard cannot otherwise
-         *     tell a mis-hearing from a cleanup that rewrote a correct transcript, and
-         *     those have different remedies -- speak more clearly, or change the model
-         *     ``dictate`` is assigned to.
+         * @description Both fields contain the same speech transcript for client compatibility.
          */
         VoiceTranscript: {
             /** Ms */

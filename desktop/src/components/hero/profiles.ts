@@ -19,7 +19,6 @@ export const JOB_ORDER: readonly string[] = [
   "classify",
   "extract",
   "associate",
-  "dictate",
   "summarize",
   "rank",
   "code_review",

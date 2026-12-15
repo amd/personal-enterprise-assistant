@@ -12,6 +12,7 @@ interface Session {
   recorder: Recorder;
   abort: AbortController;
   hasAudio: boolean;
+  preparation?: Promise<void | Error>;
 }
 
 async function openMicrophone(candidate: Session): Promise<void> {
@@ -97,9 +98,26 @@ export function useDictation(composer: string | null, insert: (text: string) => 
     };
   }, [cancel]);
 
+  function prepare(candidate: Session) {
+    // A failure can arrive while the user is still speaking. Keep recording
+    // and offer retry with the same audio after the microphone closes.
+    return waitForVoiceModels((message) => {
+      if (owns(candidate) && phase.current === "waiting") update("waiting", message);
+    }, candidate.abort.signal).then(
+      () => { candidate.preparation = undefined; },
+      (cause: unknown) => cause instanceof Error ? cause : new Error(String(cause)),
+    );
+  }
+
   async function transcribe(candidate: Session): Promise<void> {
-    update("transcribing", "Transcribing and cleaning up…");
     try {
+      if (candidate.preparation) {
+        update("waiting", "Waiting for speech recognition…");
+        const failure = await candidate.preparation;
+        if (!owns(candidate)) return;
+        if (failure) throw failure;
+      }
+      update("transcribing", "Transcribing…");
       const reply = await api.transcribe(candidate.recorder.take());
       if (!owns(candidate)) return;
       if (!reply.text.trim()) throw new Error("Transcription returned no text. Retry or discard the recording.");
@@ -132,24 +150,14 @@ export function useDictation(composer: string | null, insert: (text: string) => 
     // Failed audio is kept until the user explicitly retries or discards it.
     if (session.current?.hasAudio) return;
     cancel();
+    if (!foreground()) {
+      update("ready", "Focus the chat and activate the microphone to start.");
+      return;
+    }
     const candidate: Session = { composer, recorder: new Recorder(), abort: new AbortController(), hasAudio: false };
     session.current = candidate;
-    update("waiting", "Preparing voice models…");
-    let requestingMicrophone = false;
+    update("starting", "Opening microphone…");
     try {
-      await waitForVoiceModels((message) => {
-        if (owns(candidate)) update("waiting", message);
-      }, candidate.abort.signal);
-      if (!owns(candidate)) return;
-      if (!foreground()) {
-        session.current = null;
-        candidate.abort.abort();
-        candidate.recorder.discard();
-        update("ready", "Voice models ready. Activate the microphone to start.");
-        return;
-      }
-      requestingMicrophone = true;
-      update("starting", "Waiting for microphone permission…");
       await openMicrophone(candidate);
       if (!owns(candidate)) {
         candidate.recorder.discard();
@@ -159,6 +167,7 @@ export function useDictation(composer: string | null, insert: (text: string) => 
         cancel();
         return;
       }
+      candidate.preparation = prepare(candidate);
       update("recording", "Recording — activate the microphone to transcribe. Escape cancels.");
     } catch (cause) {
       if (!owns(candidate)) return;
@@ -166,13 +175,16 @@ export function useDictation(composer: string | null, insert: (text: string) => 
       session.current = null;
       candidate.abort.abort();
       const message = cause instanceof Error ? cause.message : String(cause);
-      update("error", requestingMicrophone ? `Microphone unavailable: ${message}` : message);
+      update("error", `Microphone unavailable: ${message}`);
     }
   }
 
   async function retry(): Promise<void> {
     const candidate = session.current;
-    if (phase.current === "error" && candidate?.hasAudio) await transcribe(candidate);
+    if (phase.current === "error" && candidate?.hasAudio) {
+      candidate.preparation = prepare(candidate);
+      await transcribe(candidate);
+    }
   }
 
   const isBusy = () => ["waiting", "starting", "recording", "transcribing"].includes(phase.current);

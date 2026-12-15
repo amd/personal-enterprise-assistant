@@ -13,8 +13,8 @@ When tasks appear, select one to see its summary and sources. To bring in work f
 ## Run chat and briefings with local Lemonade
 
 1. Finish onboarding with **Done**. You can skip Microsoft and the other online sources while trying the app with local data.
-2. Open **Settings → Appearance** and enable **Demo**. In **Worker Endpoints → Jobs**, use each job’s model picker. Select a chat model listed under **This laptop** for all eight jobs. **Private** also uses other endpoints, so selecting that preset leaves some jobs elsewhere.
-3. Choose a local model that supports tool calling for **Chat**. One tested configuration uses **Qwen3-8B-GGUF** for all eight jobs with the model downloaded in Lemonade. Wait for model preparation to finish before sending a message. If a model cannot load on your device, choose a smaller compatible local model and retry.
+2. Open **Settings → Appearance** and enable **Demo**. In **Worker Endpoints → Jobs**, use each job’s model picker. Select a chat model listed under **This laptop** for all seven jobs. **Private** also uses other endpoints, so selecting that preset leaves some jobs elsewhere.
+3. Choose a local model that supports tool calling for **Chat**. One tested configuration uses **Qwen3-8B-GGUF** for all seven jobs with the model downloaded in Lemonade. Wait for model preparation to finish before sending a message. If a model cannot load on your device, choose a smaller compatible local model and retry.
 4. Turn **Demo** off to return to the workspace. Choose a folder containing a sample document in **Settings → Files**, then run **Sync**. Once a task is visible, ask chat for its title and compare the reply with the task list. Turn **Demo** back on to inspect model activity after chat and the next briefing.
 
 Public web search requires a configured, supported gateway with web search access. Without one, chat displays **Web search unavailable** for a failed search. Local task lookup and briefing generation use the local models you selected.
