@@ -41,19 +41,20 @@ from __future__ import annotations
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import ValidationError
 
-from ...config import Settings
+from ...downloads import downloads_dir as _downloads
 from ...models.usage_log import LogReport
 from ...storage.token_usage_repo import UsageUnit
 from ...time_utils import isoformat, utc_now
+from ...usage_export import export_usage, usage_window
 from ..deps import Config, Db
-from ..schemas import CallMetrics, UsageReport
+from ..schemas import CallMetrics, UsageExport, UsageReport
 
 router = APIRouter(tags=["usage"])
 
@@ -120,19 +121,6 @@ def _call_metrics(conn: sqlite3.Connection, since: datetime) -> CallMetrics | No
             totals.inference_calls.add(metrics.inference_calls)
             totals.tool_calls.add(metrics.tool_calls)
     return totals
-
-
-def window_start(settings: Settings, days: int) -> datetime:
-    """The UTC moment a ``days``-long *local* window begins.
-
-    Local midnight ``days - 1`` ago, so "7 days" means seven calendar days
-    including today rather than a rolling 168 hours ending now. The two differ
-    by however far into today it is, which is exactly the difference between
-    "this week" and "the last week" to a person reading it.
-    """
-    zone = ZoneInfo(settings.timezone)
-    midnight = datetime.now(zone).replace(hour=0, minute=0, second=0, microsecond=0)
-    return (midnight - timedelta(days=days - 1)).astimezone(UTC)
 
 
 def _by_day(units: list[UsageUnit], tz: str, days: int) -> list[dict[str, Any]]:
@@ -307,6 +295,26 @@ def _cross_check(log: LogReport, ledger_cloud_input: int) -> dict[str, Any]:
     }
 
 
+@router.post("/usage/export", response_model=UsageExport)
+def export_weekly_usage(conn: Db, settings: Config) -> UsageExport:
+    """Save By task and Timed calls in one Excel workbook for the displayed week."""
+    try:
+        now = utc_now()
+        since = usage_window(now, settings.timezone).start_at
+        exported = export_usage(
+            conn, _downloads(), now=now, timezone=settings.timezone,
+            metrics=_call_metrics(conn, since),
+        )
+    except OSError as exc:
+        raise HTTPException(500, "Could not save usage export to Downloads.") from exc
+    return UsageExport(
+        path=str(exported.path),
+        week_start=exported.week_start,
+        week_end=exported.week_end,
+        report_id=exported.report_id,
+    )
+
+
 @router.get("/usage", response_model=UsageReport)
 def usage(
     conn: Db,
@@ -317,7 +325,7 @@ def usage(
     from ...models.usage_log import read_since
     from ...storage.token_usage_repo import TokenUsageRepo
 
-    since = window_start(settings, days)
+    since = usage_window(utc_now(), settings.timezone, days).start_at
     units = TokenUsageRepo(conn).units_since(since)
 
     cloud, local = _Bucket(), _Bucket()

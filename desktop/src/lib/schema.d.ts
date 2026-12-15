@@ -1343,6 +1343,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/usage/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Export Weekly Usage
+         * @description Save By task and Timed calls in one Excel workbook for the displayed week.
+         */
+        post: operations["export_weekly_usage_usage_export_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/voice/asr-models": {
         parameters: {
             query?: never;
@@ -3098,6 +3118,27 @@ export interface components {
             /** Date */
             date: string;
             local: components["schemas"]["UsageTotals"];
+        };
+        /**
+         * UsageExport
+         * @description Seven local calendar days saved to Downloads. The end date is exclusive.
+         */
+        UsageExport: {
+            /** Path */
+            path: string;
+            /** Report Id */
+            report_id: string;
+            /**
+             * Week End
+             * Format: date
+             * @description Exclusive end of the displayed date range.
+             */
+            week_end: string;
+            /**
+             * Week Start
+             * Format: date
+             */
+            week_start: string;
         };
         /**
          * UsageModel
@@ -5245,6 +5286,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    export_weekly_usage_usage_export_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageExport"];
                 };
             };
         };

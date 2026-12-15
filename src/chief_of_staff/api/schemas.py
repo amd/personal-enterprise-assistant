@@ -27,6 +27,7 @@ returning a declared field fails in our tests instead of in the UI.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, SecretStr
@@ -1226,6 +1227,15 @@ class UsageReport(BaseModel):
     by_model: list[UsageModel]
     cross_check: UsageCrossCheck
     call_metrics: CallMetrics | None = None
+
+
+class UsageExport(BaseModel):
+    """Seven local calendar days saved to Downloads. The end date is exclusive."""
+
+    path: str
+    week_start: date
+    week_end: date = Field(description="Exclusive end of the displayed date range.")
+    report_id: str
 
 
 # Voice dictation -----------------------------------------------------------

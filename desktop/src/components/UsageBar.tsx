@@ -1,9 +1,12 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { CircleNotch, Export } from "@phosphor-icons/react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { formatDuration } from "../lib/time";
 import { useModels, useUsage } from "../hooks/useApi";
+import { api } from "../lib/api";
 import { PLACEMENT_FILL, activityLabel } from "./ModelPanel";
 import { HoverCard } from "./ui/HoverCard";
 import type { UsageByTag, UsageReport, UsageTotals } from "../lib/types";
@@ -43,6 +46,33 @@ import type { UsageByTag, UsageReport, UsageTotals } from "../lib/types";
  */
 export function UsageBar() {
   const { data, isLoading, isError, refetch, isFetching } = useUsage();
+  const [saving, setSaving] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const exportLabel = saving ? "Exporting…" : "Export to Excel";
+  // `aria-disabled` keeps the focused button in the card. A ref closes the
+  // small gap before React renders its pending state, when a second click can
+  // otherwise start a second file export.
+  const exportInFlight = useRef(false);
+
+  async function exportWorkbook(): Promise<void> {
+    if (exportInFlight.current) return;
+    exportInFlight.current = true;
+    setSaving(true);
+    setExportError("");
+    let path: string | undefined;
+    try {
+      const result = await api.exportUsage();
+      path = result.path;
+      await revealItemInDir(path);
+    } catch {
+      setExportError(path
+        ? `Could not open File Explorer. Workbook saved to ${path}`
+        : "Could not export the weekly workbook. Check Downloads before trying again.");
+    } finally {
+      exportInFlight.current = false;
+      setSaving(false);
+    }
+  }
 
   // Three rows exactly as tall as each other, whatever the state, so nothing
   // below the strip moves when it loads, fails, or recovers.
@@ -91,16 +121,43 @@ export function UsageBar() {
   return (
     <HoverCard
       title={`Token usage -- ${data.days} day${data.days === 1 ? "" : "s"}`}
+      headerAction={
+        <button
+          type="button"
+          title={exportLabel}
+          aria-label={exportLabel}
+          aria-disabled={saving}
+          onClick={() => void exportWorkbook()}
+          className="-my-1.5 -mr-1.5 grid size-7 shrink-0 place-items-center rounded-md text-zinc-600 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-zinc-700 dark:text-ink-primary dark:hover:bg-surface-recessed dark:focus-visible:outline-control"
+        >
+          {saving
+            ? <CircleNotch aria-hidden size={16} className="animate-spin" />
+            : <Export aria-hidden size={16} />}
+        </button>
+      }
       width={380}
       className="block"
-      trigger={
-        <Frame>
-          <Header window={label} />
-          <Track cloudPct={cloudPct} localPct={localPct} />
-          <Caption cloudPct={cloudPct} localPct={localPct} />
-        </Frame>
-      }
+      stickyOnClick
+      trigger={(disclosure) => (
+        <button
+          type="button"
+          {...disclosure}
+          aria-label={`Token usage for ${label}. Open details and weekly Excel export.`}
+          className="block w-full rounded-md border-0 bg-transparent p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-700 dark:focus-visible:outline-control"
+        >
+          <Frame>
+            <Header window={label} />
+            <Track cloudPct={cloudPct} localPct={localPct} />
+            <Caption cloudPct={cloudPct} localPct={localPct} />
+          </Frame>
+        </button>
+      )}
     >
+      {exportError && (
+        <p role="alert" className="select-text break-all px-3 pt-2 text-xs text-rose-700 dark:text-rose-400">
+          {exportError}
+        </p>
+      )}
       <UsageDetail report={data} />
     </HoverCard>
   );
@@ -467,10 +524,8 @@ function Figure({
  *
  * - An assigned tag with no row in `by_tag` has no token records in this window.
  *   Each missing value gets a dash to distinguish it from a measured zero.
- * - A row whose tag matches no assignment is kept and marked. `dictate` is
- *   live here today and exists in no `Tag` enum in this repo; it arrives from
- *   concurrent voice work. Dropping it would under-report real spend to make
- *   the table tidy.
+ * - Keep historical records such as dictation after their assignment is retired.
+ *   Dropping them would under-report usage.
  *
  * Matching is on the raw wire string. There is no enum to narrow it to that
  * would survive the backend growing a tag before the UI is regenerated.

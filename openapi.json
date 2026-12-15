@@ -3586,6 +3586,38 @@
         "title": "UsageDay",
         "type": "object"
       },
+      "UsageExport": {
+        "description": "Seven local calendar days saved to Downloads. The end date is exclusive.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "report_id": {
+            "title": "Report Id",
+            "type": "string"
+          },
+          "week_end": {
+            "description": "Exclusive end of the displayed date range.",
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "week_start",
+          "week_end",
+          "report_id"
+        ],
+        "title": "UsageExport",
+        "type": "object"
+      },
       "UsageModel": {
         "description": "One model's spend and speed, from Lemonade's own log.\n\nThe companion to `UsageByTag`, and the two answer different questions.\n`by_tag` comes from our ledger and says what a *task type* cost; it cannot\ncompare models, because several tags share one. This says what a *model*\ncost and how fast it was, which is the view that compares two providers --\nbut it comes from the log, so it counts every client of that Lemonade, not\nonly this app.\n\n`duration_ms_*` includes failed calls on purpose: a call that timed out\nafter 30s is the most informative latency sample there is, and dropping it\nwould hide the failure this view exists to show. Read it with\n`failed_calls`.\n\n`ttft_ms_*` and `tokens_per_second_*` carry a sample count because both\nfields are nullable upstream -- time-to-first-token is absent on\nnon-streaming cloud calls -- so a median may rest on far fewer rows than\n`calls` suggests. `null` means nothing reported it, never zero.",
         "properties": {
@@ -7087,6 +7119,33 @@
           }
         ],
         "summary": "Usage",
+        "tags": [
+          "usage"
+        ]
+      }
+    },
+    "/usage/export": {
+      "post": {
+        "description": "Save By task and Timed calls in one Excel workbook for the displayed week.",
+        "operationId": "export_weekly_usage_usage_export_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageExport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Export Weekly Usage",
         "tags": [
           "usage"
         ]

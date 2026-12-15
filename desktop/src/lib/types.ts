@@ -105,6 +105,7 @@ export type UsageByTag = S["UsageByTag"];
 export type UsageDay = S["UsageDay"];
 export type UsageRun = S["UsageRun"];
 export type UsageReport = S["UsageReport"];
+export type UsageExport = S["UsageExport"];
 
 // Stage timing. `Activity` is a sync run or a single chat turn; `kind` says
 // which, and for chat `id` identifies the turn while `thread_id` identifies

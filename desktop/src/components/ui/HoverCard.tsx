@@ -23,6 +23,7 @@ interface Props {
     "aria-controls": string | undefined;
   }) => ReactNode);
   title: string;
+  headerAction?: ReactNode;
   children: ReactNode;
   /** Card width in px. Clamped to the viewport on small windows; the caret
    * stays on the trigger regardless. */
@@ -127,6 +128,7 @@ export function useCloseHoverCard(): () => void {
 export function HoverCard({
   trigger,
   title,
+  headerAction,
   children,
   width = 520,
   className = "",
@@ -408,9 +410,10 @@ export function HoverCard({
                   : "-top-[5px] border-l border-t"
               }`}
             />
-            <div className="shrink-0 px-3 py-2 text-xs font-medium border-b border-zinc-100 dark:border-separator">
+            <header className="flex shrink-0 items-center justify-between gap-2 px-3 py-2 text-xs font-medium border-b border-zinc-100 dark:border-separator">
               {title}
-            </div>
+              {headerAction}
+            </header>
             <div className="flex-1 min-h-0 overflow-y-auto">
               <HoverCardCloseContext.Provider value={close}>
                 <HoverCardHoldContext.Provider value={hold}>

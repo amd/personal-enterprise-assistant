@@ -35,8 +35,10 @@ from __future__ import annotations
 import json
 import sqlite3
 from typing import Any
+from uuid import UUID, uuid4
 
 from ..time_utils import isoformat, utc_now
+from .db import guard, transaction
 
 ASSIGNMENTS_KEY = "models.assignments"
 ROUTING_PROFILES_KEY = "models.routing_profiles"
@@ -55,6 +57,10 @@ VOICE_KEY = "voice"
 # job syncs: a fresh install would otherwise run over a half-configured set of
 # accounts while onboarding is still open. See `scheduler.jobs.first_sync_started`.
 FIRST_SYNC_KEY = "sync.first_started"
+
+# Random once per local database. It identifies an exported report without
+# carrying account names, source content, or a machine name.
+USAGE_EXPORT_SOURCE_ID_KEY = "usage_export.source_id"
 
 
 class SettingsRepo:
@@ -164,3 +170,32 @@ class SettingsRepo:
         """Record the first sync. Only the first call writes."""
         if not self.first_sync_started_at():
             self.set(FIRST_SYNC_KEY, isoformat(utc_now()))
+
+    # -- usage export ------------------------------------------------------
+
+    def usage_export_source_id(self) -> str:
+        """Return one stable random identifier for this local database."""
+        with guard(self._conn):
+            if existing := self._stored_usage_export_source_id():
+                return existing
+            if self._conn.in_transaction:
+                source_id = str(uuid4())
+                self.set(USAGE_EXPORT_SOURCE_ID_KEY, source_id)
+                return source_id
+            # Take the write lock before the second read. A different connection
+            # may have initialized the identifier while this one waited.
+            with transaction(self._conn):
+                if existing := self._stored_usage_export_source_id():
+                    return existing
+                source_id = str(uuid4())
+                self.set(USAGE_EXPORT_SOURCE_ID_KEY, source_id)
+                return source_id
+
+    def _stored_usage_export_source_id(self) -> str | None:
+        value = self.get(USAGE_EXPORT_SOURCE_ID_KEY)
+        if not isinstance(value, str):
+            return None
+        try:
+            return str(UUID(value))
+        except ValueError:
+            return None
