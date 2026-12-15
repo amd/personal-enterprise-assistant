@@ -389,11 +389,9 @@ def _collect(
     # rather than next run's problem. It was moved out of the pass-wide
     # transaction first and for the same reason that transaction is now gone
     # entirely -- minutes of model time under the write lock.
-    embedded = (
-        0
-        if account_target or not selected_connectors
-        else index_pass(settings, conn, base_url)
-    )
+    embedded = 0
+    if selected_connectors and not account_target:
+        embedded = index_pass(settings, conn, base_url)
 
     # `sync.finished` is deliberately NOT emitted here. It belongs to
     # `run_sync`, after the lock is released -- see the comment there.

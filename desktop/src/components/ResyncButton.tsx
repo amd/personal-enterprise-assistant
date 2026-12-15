@@ -82,7 +82,6 @@ export function ResyncButton() {
   const hintId = useId();
   const [open, setOpen] = useState(false);
   const [requested, setRequested] = useState(false);
-  const [error, setError] = useState<unknown | null>(null);
   // One timer, re-armed rather than stacked. A `setTimeout` per click lets an
   // older timer clear a newer flag -- click at t=0 and again at t=25, and the
   // first fires at t=90 against a 65-second-old request -- and fires after
@@ -114,15 +113,13 @@ export function ResyncButton() {
   function start(hours: number): void {
     setOpen(false);
     setRequested(true);
-    setError(null);
     disarm();
     ceiling.current = setTimeout(() => setRequested(false), CEILING_MS);
     trigger.mutate(hours, {
       // Rule 2: the request never landed, so no run will ever confirm it.
-      onError: (failure) => {
+      onError: () => {
         disarm();
         setRequested(false);
-        setError(failure);
       },
     });
   }
@@ -147,7 +144,7 @@ export function ResyncButton() {
     <div className="relative" title={hint}>
       <button
         onClick={() => {
-          setError(null);
+          trigger.reset();
           setOpen((v) => !v);
         }}
         disabled={busy}
@@ -175,12 +172,12 @@ export function ResyncButton() {
       <span id={hintId} className="sr-only">
         {hint}
       </span>
-      {error !== null && (
+      {trigger.isError && (
         <div
           role="alert"
           className="absolute right-0 top-full z-30 mt-2 w-80 rounded-md border border-zinc-200 bg-white p-2 shadow-lg dark:border-separator dark:bg-surface-raised"
         >
-          <ErrorBanner error={error} />
+          <ErrorBanner error={trigger.error} />
         </div>
       )}
 

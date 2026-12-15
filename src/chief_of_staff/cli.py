@@ -1408,18 +1408,17 @@ def sync(
         initial_lookback_days=settings.initial_lookback_days,
         initial_max_items=settings.initial_max_items,
     )
-    if selected_connectors:
-        TokenUsageRepo(conn).roll_up_into_run(run_id)
+    if not selected_connectors:
+        console.print(f"[yellow]{NO_SOURCES_MESSAGE}[/yellow]")
+        return
+    TokenUsageRepo(conn).roll_up_into_run(run_id)
 
     # Last, because embedding is seconds to minutes of model time. It was
     # already kept out of the pass-wide transaction for that reason; that
     # transaction is now gone for the same one.
     from .scheduler.jobs import index_pass
 
-    embedded = index_pass(settings, conn) if selected_connectors else 0
-
-    if not selected_connectors:
-        console.print(f"[yellow]{NO_SOURCES_MESSAGE}[/yellow]")
+    embedded = index_pass(settings, conn)
 
     table = Table(
         "source", "outcome", "items", "window", "ms", "detail",

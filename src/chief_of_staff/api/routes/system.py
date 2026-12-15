@@ -179,8 +179,6 @@ def trigger_sync(
     written here, before the background task, so the very next ``/status``
     already says so and the UI's "Start first sync" goes away at once.
     """
-    from ... import connectors  # noqa: F401  -- importing registers them
-
     if not for_collection(conn):
         raise HTTPException(status_code=409, detail=NO_SOURCES_MESSAGE)
     mark_first_sync_started(conn)

@@ -69,13 +69,17 @@ function sourceText(source: string, n: number): string {
 }
 
 function fetchEntries(stage: StageRow): SyncEntry[] {
-  const sources = stage.detail?.sources;
-  const noConnectedSources =
-    stage.outcome === "failed" &&
-    stage.detail?.reason === NO_CONNECTED_SOURCES;
-  if (!sources || typeof sources !== "object") {
-    return noConnectedSources ? [noConnectedSourcesEntry(stage)] : [];
+  if (stage.outcome === "failed" && stage.detail?.reason === NO_CONNECTED_SOURCES) {
+    return [{
+      key: `fetch:${NO_CONNECTED_SOURCES}`,
+      count: 0,
+      text: stage.error || "No connected sync sources.",
+      placement: null,
+      outcome: stage.outcome,
+    }];
   }
+  const sources = stage.detail?.sources;
+  if (!sources || typeof sources !== "object") return [];
   const entries: SyncEntry[] = [];
   for (const [source, raw] of Object.entries(
     sources as Record<string, SourceDetail>,
@@ -91,19 +95,7 @@ function fetchEntries(stage: StageRow): SyncEntry[] {
       outcome,
     });
   }
-  return entries.length > 0 || !noConnectedSources
-    ? entries
-    : [noConnectedSourcesEntry(stage)];
-}
-
-function noConnectedSourcesEntry(stage: StageRow): SyncEntry {
-  return {
-    key: `fetch:${NO_CONNECTED_SOURCES}`,
-    count: 0,
-    text: stage.error || "No connected sync sources.",
-    placement: null,
-    outcome: stage.outcome,
-  };
+  return entries;
 }
 
 // Empty when no completion landed, so there is nothing truthful to show.
