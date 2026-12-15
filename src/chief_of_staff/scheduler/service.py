@@ -70,7 +70,7 @@ class Scheduler:
         scheduler = BackgroundScheduler(timezone=self.settings.timezone)
         scheduler.add_job(
             self._morning,
-            CronTrigger(hour=self.settings.briefing_hour, minute=0),
+            CronTrigger(hour=self.settings.briefing_hour, minute=0, timezone=scheduler.timezone),
             id="morning-briefing",
             replace_existing=True,
             coalesce=True,
