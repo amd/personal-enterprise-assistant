@@ -407,14 +407,45 @@ def test_jira_cloud_accounts_verify_fetch_and_keep_site_and_subject(fixture):
         assert account.store().get("jira.mcp_authorization") == initial
         connector = build_scoped_connector(account, load_deployment().connections[0], "jira")
         assert connector.fetch(ctx).outcome == Outcome.FAILED
-        me.respond(json={"accountId": "alpha-id"})
-        mock.get(alpha + "/rest/api/3/mypermissions").respond(
-            json={"permissions": {"BROWSE_PROJECTS": {"havePermission": False}}}
+        me.respond(401, text="untrusted upstream response prose")
+        response = client.post(one + "/verify", json=dict(body, credential="replacement"))
+        assert response.status_code == 400
+        assert response.json()["detail"] == (
+            "Jira Cloud refused the credential. Reconnect using the email and classic API token "
+            "for this site."
         )
-        assert client.post(one + "/verify", json=body).status_code == 400
+        assert "untrusted upstream response prose" not in response.text
+        assert account.store().get("jira.mcp_authorization") == initial
+        me.respond(json={"accountId": "alpha-id"})
+        permissions = mock.get(alpha + "/rest/api/3/mypermissions").respond(
+            json={
+                "permissions": {"BROWSE_PROJECTS": {"havePermission": False}},
+                "message": "untrusted upstream response prose",
+            }
+        )
+        response = client.post(one + "/verify", json=dict(body, credential="replacement"))
+        assert response.status_code == 400
+        assert response.json()["detail"] == (
+            "Jira Cloud denied access. Ask your Jira administrator to check site access and the "
+            "Browse Projects permission."
+        )
+        assert "untrusted upstream response prose" not in response.text
+        assert account.store().get("jira.mcp_authorization") == initial
+        permissions.respond(403, text="untrusted upstream response prose")
+        response = client.post(one + "/verify", json=dict(body, credential="replacement"))
+        assert response.status_code == 400
+        assert response.json()["detail"] == (
+            "Jira Cloud denied access. Ask your Jira administrator to check site access and the "
+            "Browse Projects permission."
+        )
+        assert "untrusted upstream response prose" not in response.text
         assert account.store().get("jira.mcp_authorization") == initial
         me.respond(302, headers={"Location": "https://other.example.test/"})
-        assert client.post(one + "/verify", json=body).status_code == 400
+        response = client.post(one + "/verify", json=body)
+        assert response.status_code == 400
+        assert response.json()["detail"] == (
+            "Could not verify the credential with the configured service."
+        )
         assert all(
             call.request.url.host in {"alpha.atlassian.net", "beta.atlassian.net"}
             for call in mock.calls

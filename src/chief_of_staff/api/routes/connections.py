@@ -20,7 +20,7 @@ from ...auth.graph_auth import GraphAuth, poll_interval
 from ...connectors.jira import PROBE_JQL
 from ...deployment import ConnectionSpec, DeploymentProfile, ProfileError, load_deployment
 from ...diagnostics import failure, record
-from ...errors import AuthError, ConfigError, CosError
+from ...errors import AuthError, ConfigError, CosError, JiraToolError
 from ...integrations.graph.client import GraphClient
 from ...integrations.jira import cloud
 from ...net.tls import ssl_context
@@ -310,9 +310,19 @@ def verify(
     except (AuthError, CosError, ValueError, httpx.HTTPError, RuntimeError) as exc:
         failure("connection.verify_failed", exc, provider=spec.type)
         stage.clear()
-        raise HTTPException(
-            400, "Could not verify the credential with the configured service."
-        ) from None
+        detail = "Could not verify the credential with the configured service."
+        if spec.type == "jira" and spec.auth_method == "cloud-api-token":
+            if isinstance(exc, AuthError):
+                detail = (
+                    "Jira Cloud refused the credential. Reconnect using the email and classic API "
+                    "token for this site."
+                )
+            elif isinstance(exc, JiraToolError) and exc.status == 403:
+                detail = (
+                    "Jira Cloud denied access. Ask your Jira administrator to check "
+                    "site access and the Browse Projects permission."
+                )
+        raise HTTPException(400, detail) from None
     if account.legacy:
         invalidate_connection_health(request, account.kind)
     if spec.type == "gateway":
