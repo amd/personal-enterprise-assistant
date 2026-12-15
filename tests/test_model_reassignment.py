@@ -1669,8 +1669,8 @@ class TestOverHttp:
 
         monkeypatch.setattr(httpx, "get", incomplete_get)
         monkeypatch.setattr(
-            "chief_of_staff.api.routes.models._repair_provider_once",
-            lambda *_args: pytest.fail("incomplete metadata must not repair a provider"),
+            "chief_of_staff.models.assignments.recover_provider",
+            lambda *_args, **_kwargs: pytest.fail("incomplete metadata must not repair a provider"),
         )
         response = client.put("/models/rank", json={"model": target}, headers=self.auth())
 

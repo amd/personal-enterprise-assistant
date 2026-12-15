@@ -5,16 +5,18 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 import threading
 from collections.abc import Iterable, Sequence
+from typing import Literal
 
 import httpx
 
 from .. import config
 from ..auth.secrets import SecretStore
 from ..config import Settings
-from ..deployment import ConnectionSpec, ProfileError, load_deployment
+from ..deployment import ConnectionSpec, DeploymentProfile, ProfileError, load_deployment
 from ..storage.connection_accounts import AccountRepo, ConnectionAccount, binding_for
 from ..storage.db import get_connection, guard
 from .provider import ProviderOutcome, ResolvedKey, _install, clear_cloud_key, resolve_key
@@ -23,9 +25,34 @@ from .provider import ProviderOutcome, ResolvedKey, _install, clear_cloud_key, r
 _reconcile_lock = threading.RLock()
 
 
-def provider_name(account: ConnectionAccount) -> str:
-    suffix = hashlib.sha256(account.binding.encode()).hexdigest()[:20]
+def provider_name(account: ConnectionAccount, route: str | None = None) -> str:
+    binding = account.binding
+    route_endpoint = ""
+    try:
+        fields = json.loads(binding)
+        if isinstance(fields, list) and len(fields) > 4:
+            # Named routes extend the credential binding without renaming the
+            # existing primary provider after the user verifies the account.
+            binding = json.dumps(fields[:4])
+            if route and isinstance(fields[4], dict):
+                route_endpoint = str(fields[4].get(route, ""))
+    except (ValueError, TypeError):
+        pass
+    if route:
+        binding = json.dumps([binding, route, route_endpoint])
+    suffix = hashlib.sha256(binding.encode()).hexdigest()[:20]
     return f"cos-{account.id}-{suffix}"
+
+
+def account_route_endpoints(
+    spec: ConnectionSpec, account: ConnectionAccount,
+) -> dict[str, str]:
+    """Declared endpoints for this account's provider registrations."""
+    endpoints = {provider_name(account): spec.endpoint} if spec.endpoint else {}
+    endpoints.update(
+        (provider_name(account, name), route.endpoint) for name, route in spec.routes.items()
+    )
+    return endpoints
 
 
 def primary_compatible(spec: ConnectionSpec) -> bool:
@@ -38,9 +65,10 @@ def primary_compatible(spec: ConnectionSpec) -> bool:
 
 def verified_accounts(
     conn: sqlite3.Connection,
+    deployment: DeploymentProfile | None = None,
 ) -> list[tuple[ConnectionSpec, ConnectionAccount]]:
     try:
-        profile = load_deployment()
+        profile = deployment or load_deployment()
         gateways = [s for s in profile.connections if s.type == "gateway"]
     except ProfileError:
         return []
@@ -68,7 +96,8 @@ def routes(
     for spec, account in accounts:
         if not account.usable(spec) or spec.type != "gateway" or not spec.endpoint:
             continue
-        yield provider_name(account), spec.endpoint, spec, account
+        for name, endpoint in account_route_endpoints(spec, account).items():
+            yield name, endpoint, spec, account
         # The original provider aliases are attached only to the migrated or
         # first verified account for the stable default connection. A sibling
         # under a different connection must never acquire those names.
@@ -95,6 +124,28 @@ def legacy_owner(
     return str(row[0]) if row else None
 
 
+def provider_locations(
+    conn: sqlite3.Connection,
+    *,
+    accounts: list[tuple[ConnectionSpec, ConnectionAccount]] | None = None,
+) -> dict[str, Literal["cloud", "onprem"]]:
+    """Display locations attached to verified provider identities."""
+    accounts = verified_accounts(conn) if accounts is None else accounts
+    owner = legacy_owner(conn, accounts)
+    locations: dict[str, Literal["cloud", "onprem"]] = {}
+    for name, _endpoint, spec, account in routes(accounts, owner):
+        location = spec.location
+        if name == "amdonprem":
+            location = "onprem"
+        else:
+            for route_id, route in spec.routes.items():
+                if provider_name(account, route_id) == name:
+                    location = route.location
+                    break
+        locations[name] = location
+    return locations
+
+
 def recovery_target(
     db: sqlite3.Connection, required: frozenset[str],
 ) -> tuple[frozenset[str], str | None]:
@@ -117,7 +168,10 @@ def recovery_target(
                 accounts = [a for a in repo.accounts_for(spec.id) if a.kind == "gateway"]
                 binding = binding_for(spec)
                 for account in accounts:
-                    if provider_name(account) not in required or account.binding != binding:
+                    if (
+                        not required.intersection(account_route_endpoints(spec, account))
+                        or account.binding != binding
+                    ):
                         continue
                     if not account.usable(spec) or not account.store().get("gateway.key"):
                         target = target or spec.id
@@ -208,7 +262,9 @@ def _reconcile(
                 lemonade_url,
                 provider=name,
                 base_url=endpoint,
-                verified_account=(spec, account) if name == provider_name(account) else None,
+                verified_account=(
+                    (spec, account) if name in account_route_endpoints(spec, account) else None
+                ),
                 auth_header="Authorization" if bearer else "Ocp-Apim-Subscription-Key",
                 auth_prefix="Bearer " if bearer else "",
                 wire_format="openai",
@@ -232,6 +288,9 @@ def _reconcile(
 def refresh_running(settings: Settings) -> None:
     """Apply a local account change immediately when the managed sidecar is available."""
     from ..sidecar import build_supervisor
+    from .profile_routing import refresh_from_disk
+
+    refresh_from_disk(settings)
 
     try:
         active = build_supervisor(settings).find_existing()

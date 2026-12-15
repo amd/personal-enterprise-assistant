@@ -224,10 +224,16 @@ def never_touch_the_real_installation(tmp_path_factory):
     home = tmp_path_factory.mktemp("cos-test-home")
     previous = os.environ.get("COS_DATA_DIR")
     previous_deployment_file = os.environ.get("COS_DEPLOYMENT_FILE")
+    previous_deployment_json = os.environ.get("COS_DEPLOYMENT_JSON")
     os.environ["COS_DATA_DIR"] = str(home)
     deployment_file = home / "deployment.env"
     deployment_file.touch()
     os.environ["COS_DEPLOYMENT_FILE"] = str(deployment_file)
+    # Routing is now resolved before API/CLI work starts. Keep that read off
+    # the developer's installed profile and its Windows installer marker.
+    deployment_json = home / "deployment.json"
+    deployment_json.write_text('{"schemaVersion":1,"connections":[]}', encoding="utf-8")
+    os.environ["COS_DEPLOYMENT_JSON"] = str(deployment_json)
 
     # An *empty but valid* installation, not merely an empty directory. Routes
     # resolve their connection through `api.deps.db_dep`, which reads global
@@ -254,6 +260,10 @@ def never_touch_the_real_installation(tmp_path_factory):
         os.environ.pop("COS_DEPLOYMENT_FILE", None)
     else:
         os.environ["COS_DEPLOYMENT_FILE"] = previous_deployment_file
+    if previous_deployment_json is None:
+        os.environ.pop("COS_DEPLOYMENT_JSON", None)
+    else:
+        os.environ["COS_DEPLOYMENT_JSON"] = previous_deployment_json
 
 
 @pytest.fixture(autouse=True)

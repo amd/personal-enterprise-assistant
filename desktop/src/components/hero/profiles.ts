@@ -39,10 +39,10 @@ export function isFallbackOnly(
 ): boolean {
   const backendTier = BACKEND_TIER[tier];
   const assigned = assignments.some(
-    (row) => tierOf(row.target, cloudProvider, row.placement) === backendTier,
+    (row) => tierOf(row.target, cloudProvider, row.placement, row.location) === backendTier,
   );
   if (assigned) return false;
   return !available?.some(
-    (row) => tierOf(row.model, cloudProvider, row.placement) === backendTier,
+    (row) => tierOf(row.model, cloudProvider, row.placement, row.location) === backendTier,
   );
 }

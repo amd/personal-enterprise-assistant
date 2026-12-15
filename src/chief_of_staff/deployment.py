@@ -28,6 +28,89 @@ AUTH_METHODS = {
     "hackernews": {"none"},
 }
 
+# The desktop exposes exactly these profiles and jobs. Keep the deployment
+# vocabulary here so a distributor cannot configure a route that no running
+# build knows how to apply. `dictate` remains a legacy runtime tag but does
+# not belong to the user-facing routing profiles after #41.
+ROUTING_PROFILE_NAMES = ("private", "balanced", "turbo")
+ROUTING_TAG_NAMES = (
+    "classify",
+    "extract",
+    "associate",
+    "summarize",
+    "rank",
+    "code_review",
+    "chat",
+)
+ProfileName = Literal["private", "balanced", "turbo"]
+
+
+def _visible_model_name(value: str) -> str:
+    if not value.strip() or not value.isprintable():
+        raise ValueError("model must contain visible text")
+    return value
+
+
+class LocalRouteTarget(BaseModel):
+    """A deployment default that Lemonade serves on this machine."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    kind: Literal["local"]
+    model: str = Field(min_length=1, max_length=256)
+
+    _model_is_visible = field_validator("model")(_visible_model_name)
+
+
+class GatewayRouteTarget(BaseModel):
+    """A deployment default served by one verified account and one route."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    kind: Literal["gateway"]
+    connection_id: str = Field(alias="connectionId", pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    model: str = Field(min_length=1, max_length=256)
+    route: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+
+    _model_is_visible = field_validator("model")(_visible_model_name)
+
+
+RoutingTarget = Annotated[
+    LocalRouteTarget | GatewayRouteTarget,
+    Field(discriminator="kind"),
+]
+
+
+class RoutingProfileDefaults(BaseModel):
+    """Optional per-job deployment defaults for one selectable profile."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    classify: RoutingTarget | None = None
+    extract: RoutingTarget | None = None
+    associate: RoutingTarget | None = None
+    summarize: RoutingTarget | None = None
+    rank: RoutingTarget | None = None
+    code_review: RoutingTarget | None = None
+    chat: RoutingTarget | None = None
+
+    def assignments(self) -> dict[str, RoutingTarget]:
+        return {
+            tag: target
+            for tag in ROUTING_TAG_NAMES
+            if (target := getattr(self, tag)) is not None
+        }
+
+
+class RoutingProfiles(BaseModel):
+    """The three selectable default tables supplied by a distribution."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    private: RoutingProfileDefaults = Field(default_factory=RoutingProfileDefaults)
+    balanced: RoutingProfileDefaults = Field(default_factory=RoutingProfileDefaults)
+    turbo: RoutingProfileDefaults = Field(default_factory=RoutingProfileDefaults)
+
 
 def _connection_schema(schema: dict[str, Any]) -> None:
     # Keep external validators and the app on the same type-specific contract.
@@ -57,6 +140,37 @@ def _connection_schema(schema: dict[str, Any]) -> None:
     schema["allOf"] = rules
 
 
+def _safe_https_url(url: str) -> str:
+    if any(c.isspace() or not c.isprintable() or c in "\\?#" for c in url):
+        raise ValueError("use an HTTPS URL without whitespace, query or fragment")
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        raise ValueError("invalid HTTPS authority or port") from None
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or port == 0
+        or not re.fullmatch(r"[a-zA-Z0-9.:-]+", parsed.hostname)
+    ):
+        raise ValueError("use a credential-free absolute HTTPS URL")
+    return url
+
+
+class GatewayRoute(BaseModel):
+    """One declared surface of a gateway connection using its verified key."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    endpoint: str = Field(pattern=r"^https://")
+    location: Literal["cloud", "onprem"] = "cloud"
+
+    _endpoint_is_safe = field_validator("endpoint")(_safe_https_url)
+
+
 class ConnectionSpec(BaseModel):
     model_config = ConfigDict(
         extra="forbid", frozen=True, strict=True, json_schema_extra=_connection_schema
@@ -78,6 +192,10 @@ class ConnectionSpec(BaseModel):
         "none",
     ] = Field(alias="authMethod")
     endpoint: str | None = None
+    location: Literal["cloud", "onprem"] = "cloud"
+    routes: dict[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")], GatewayRoute] = Field(
+        default_factory=dict, max_length=32
+    )
     key_request_url: str | None = Field(default=None, alias="keyRequestUrl")
     instructions_markdown: str | None = Field(
         default=None, alias="instructionsMarkdown", max_length=4096
@@ -98,25 +216,14 @@ class ConnectionSpec(BaseModel):
     @field_validator("endpoint", "key_request_url")
     @classmethod
     def safe_url(cls, url: str | None) -> str | None:
-        if url is None:
-            return None
-        if any(c.isspace() or not c.isprintable() or c in "\\?#" for c in url):
-            raise ValueError("use an HTTPS URL without whitespace, query or fragment")
-        try:
-            parsed = urlsplit(url)
-            port = parsed.port
-        except ValueError:
-            raise ValueError("invalid HTTPS authority or port") from None
-        if (
-            parsed.scheme != "https"
-            or not parsed.hostname
-            or parsed.username is not None
-            or parsed.password is not None
-            or port == 0
-            or not re.fullmatch(r"[a-zA-Z0-9.:-]+", parsed.hostname)
-        ):
-            raise ValueError("use a credential-free absolute HTTPS URL")
-        return url
+        return _safe_https_url(url) if url is not None else None
+
+    @field_validator("routes")
+    @classmethod
+    def valid_route_names(cls, routes: dict[str, GatewayRoute]) -> dict[str, GatewayRoute]:
+        if any(not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", name) for name in routes):
+            raise ValueError("route names must use lowercase letters, digits, _ or -")
+        return routes
 
     @model_validator(mode="after")
     def supported_settings(self) -> ConnectionSpec:
@@ -128,7 +235,29 @@ class ConnectionSpec(BaseModel):
             raise ValueError("only gateway and Jira MCP methods require a configured endpoint")
         if self.tenant_id and self.type != "microsoft":
             raise ValueError("only Microsoft supports tenantId")
+        if self.location != "cloud" and self.type != "gateway":
+            raise ValueError("only a gateway supports a non-cloud location")
+        if self.routes:
+            if self.type != "gateway" or self.endpoint is None:
+                raise ValueError("only a gateway with an endpoint supports routes")
+            primary = urlsplit(self.endpoint)
+            primary_origin = (primary.scheme, primary.hostname, primary.port or 443)
+            for route in self.routes.values():
+                parsed = urlsplit(route.endpoint)
+                if (parsed.scheme, parsed.hostname, parsed.port or 443) != primary_origin:
+                    raise ValueError("gateway routes must use the same HTTPS origin as endpoint")
         return self
+
+    def route_endpoint(self, route: str | None = None) -> str:
+        """Return a declared route endpoint, or the connection's primary endpoint."""
+        if route is None:
+            if self.endpoint is None:
+                raise ValueError("gateway has no endpoint")
+            return self.endpoint
+        return self.routes[route].endpoint
+
+    def route_location(self, route: str | None = None) -> Literal["cloud", "onprem"]:
+        return self.location if route is None else self.routes[route].location
 
 
 class DeploymentProfile(BaseModel):
@@ -136,6 +265,8 @@ class DeploymentProfile(BaseModel):
 
     schema_version: Literal[1] = Field(alias="schemaVersion")
     connections: Annotated[list[ConnectionSpec], Field(max_length=128)]
+    default_profile: ProfileName = Field(default="balanced", alias="defaultProfile")
+    routing_profiles: RoutingProfiles | None = Field(default=None, alias="routingProfiles")
 
     @field_validator("connections")
     @classmethod
@@ -143,6 +274,33 @@ class DeploymentProfile(BaseModel):
         if len({c.id for c in value}) != len(value):
             raise ValueError("each connection id must be unique")
         return value
+
+    @model_validator(mode="after")
+    def routing_targets_exist(self) -> DeploymentProfile:
+        if self.routing_profiles is None:
+            return self
+        connections = {connection.id: connection for connection in self.connections}
+        for name in ROUTING_PROFILE_NAMES:
+            defaults = getattr(self.routing_profiles, name)
+            for target in defaults.assignments().values():
+                if not isinstance(target, GatewayRouteTarget):
+                    continue
+                connection = connections.get(target.connection_id)
+                if connection is None or connection.type != "gateway":
+                    raise ValueError("gateway target references an unknown gateway connection")
+                if target.route is not None and target.route not in connection.routes:
+                    raise ValueError("gateway target references an unknown gateway route")
+        return self
+
+    @property
+    def routing_enabled(self) -> bool:
+        """Whether this document intentionally selects a routing profile."""
+        return self.routing_profiles is not None or "default_profile" in self.model_fields_set
+
+    @property
+    def effective_routing_profiles(self) -> RoutingProfiles:
+        """Sparse profile selection still inherits every build assignment."""
+        return self.routing_profiles or RoutingProfiles()
 
 
 def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

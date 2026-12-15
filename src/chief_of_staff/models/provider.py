@@ -388,8 +388,8 @@ def _install(
         base_url = validate_cloud_base_url(base_url)
     else:
         spec, account = verified_account
-        from .configured_gateways import provider_name
-        if (provider != provider_name(account) or base_url != spec.endpoint
+        from .configured_gateways import account_route_endpoints
+        if (account_route_endpoints(spec, account).get(provider) != base_url
                 or spec.type != "gateway" or not account.usable(spec)):
             raise ValueError("Provider endpoint differs from the verified connection")
     headers = {"Content-Type": "application/json"}

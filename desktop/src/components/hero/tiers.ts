@@ -6,13 +6,11 @@ import type { StageRow } from "../../lib/types";
 /**
  * Where a job's model actually runs, in the three terms a person uses.
  *
- * The backend's `placement` is strictly binary -- `Literal["local", "cloud"]`
- * (`api/schemas.py:539`) -- and it has to stay that way, because it answers a
- * privacy question ("does this leave the machine") that genuinely has two
- * answers. "On-prem" is a third *location*, not a third privacy class: the
- * Instinct box is somewhere else, but it is on the enterprise network rather than on
- * a vendor's. So the third tier is derived in the UI rather than asked for
- * from the API, and NOTHING here needs a backend change.
+ * The backend's `placement` is strictly binary -- `"local" | "cloud"` --
+ * because it answers a privacy question. `location` adds the user-facing
+ * distinction between an on-prem gateway and a public cloud gateway. Legacy
+ * responses have no location, so the provider-name fallback below remains
+ * only for those responses.
  *
  * The discriminator is the registry-name prefix on `ModelAssignment.target`,
  * which `models/catalogue.py:55-77` builds as `<provider>.<model>` and
@@ -88,7 +86,12 @@ export function tierOf(
    * versus cloud, which the backend's binary field cannot do (`tiers.ts`'s
    * opening note on why the third tier is derived here at all). */
   placement?: string,
+  /** A configured gateway route's declared location. */
+  location?: string | null,
 ): Tier {
+  if (location === "local") return "local";
+  if (location === "onprem") return "onprem";
+  if (location === "cloud") return "cloud";
   if (placement === "local") return "local";
   const dot = target.indexOf(".");
   if (dot < 0) return "local";

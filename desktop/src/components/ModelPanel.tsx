@@ -7,15 +7,18 @@ import activityLabels from "../../../src/chief_of_staff/activity_labels.json";
 import { useModels, useUsage } from "../hooks/useApi";
 import { useProfileApplying } from "../hooks/useProfileApply";
 import { compact } from "./UsageBar";
+import { modelLabel } from "./modelLabel";
 import { Select, type SelectOption } from "./ui/Select";
 import { tierOf, TIER_META } from "./hero/tiers";
+import { needsChange } from "./hero/routingPreferences";
 import { SkeletonLines } from "./ui/Skeleton";
 import type { AvailableModel, ModelAssignment } from "../lib/types";
 
 interface ModelPanelProps {
   onAssign: (tag: string, model: string) => Promise<void>;
   onReset: (tag: string) => Promise<void>;
-  isOverridden: (tag: string) => boolean;
+  /** Browser-only fallback for services that do not yet persist profiles. */
+  isOverridden?: (tag: string) => boolean;
 }
 
 export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps) {
@@ -40,10 +43,15 @@ export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps)
             key={row.tag}
             row={row}
             choices={choices}
-            destination={modelDestination(row.target, row.placement, data.cloud_provider)}
+            destination={modelDestination(
+              row.target,
+              row.placement,
+              data.cloud_provider,
+              row.location,
+            )}
             onAssign={onAssign}
             onReset={onReset}
-            overridden={isOverridden(row.tag)}
+            overridden={isOverridden?.(row.tag) ?? row.overridden}
             switching={switching}
             tokens={tokensByTag ? (tokensByTag.get(row.tag) ?? 0) : undefined}
           />
@@ -82,8 +90,8 @@ export function activityLabel(tag: string): string {
 export { PLACEMENT_TEXT, PLACEMENT_FILL } from "../lib/tone";
 import { PLACEMENT_TEXT } from "../lib/tone";
 
-function modelDestination(target: string, placement: string, cloudProvider?: string) {
-  const tier = tierOf(target, cloudProvider, placement);
+function modelDestination(target: string, placement: string, cloudProvider?: string, location?: string | null) {
+  const tier = tierOf(target, cloudProvider, placement, location);
   if (tier === "onprem") return { label: TIER_META.onprem.name, Icon: HardDrives, color: PLACEMENT_TEXT.cloud };
   if (tier === "cloud") return { label: TIER_META.cloud.name, Icon: Cloud, color: PLACEMENT_TEXT.cloud };
   return { label: "Local", Icon: Desktop, color: PLACEMENT_TEXT.local };
@@ -114,7 +122,7 @@ function modelOptions(
   assignments: ModelAssignment[],
   cloudProvider?: string,
 ): SelectOption[] {
-  const rows: { model: string; placement: string }[] = available?.length
+  const rows: Array<Pick<AvailableModel, "model" | "placement" | "location">> = available?.length
     ? available
     : dedupeAssigned(assignments);
 
@@ -122,9 +130,17 @@ function modelOptions(
   // before cloud, so this is one comparison against the previous row rather
   // than a grouping pass -- the API owns the order, the UI only draws it.
   return rows.map((row, index) => {
-    const { label, Icon, color } = modelDestination(row.model, row.placement, cloudProvider);
+    const { label, Icon, color } = modelDestination(
+      row.model,
+      row.placement,
+      cloudProvider,
+      row.location,
+    );
     return {
       value: row.model,
+      label: modelLabel(row.model, row.placement),
+      ariaLabel: row.model,
+      title: row.model,
       icon: <Icon size={11} className={`${color} shrink-0`} aria-label={label} />,
       hint: label,
       dividedAbove: index > 0 && row.placement !== rows[index - 1].placement,
@@ -137,14 +153,18 @@ function modelOptions(
  * it was first seen with. */
 function dedupeAssigned(
   assignments: ModelAssignment[],
-): { model: string; placement: string }[] {
-  const placements = new Map<string, string>();
+): Array<Pick<AvailableModel, "model" | "placement" | "location">> {
+  const placements = new Map<string, Pick<AvailableModel, "model" | "placement" | "location">>();
   for (const row of assignments) {
-    if (!placements.has(row.target)) placements.set(row.target, row.placement);
+    if (!placements.has(row.target)) {
+      placements.set(row.target, {
+        model: row.target,
+        placement: row.placement,
+        location: row.location,
+      });
+    }
   }
-  return Array.from(placements.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([model, placement]) => ({ model, placement }));
+  return Array.from(placements.values()).sort((a, b) => a.model.localeCompare(b.model));
 }
 
 function AssignmentRow({
@@ -165,6 +185,9 @@ function AssignmentRow({
   const failure = edit.isError
     ? (edit.variables === null ? resetReason : refusalReason)(edit.error, row.tag)
     : null;
+  const persistentError = row.error?.trim() || null;
+  const pendingModel = row.pending_model?.trim() || null;
+  const source = assignmentSource(row.source);
   return (
     <li className="space-y-2 py-3 text-xs">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -177,7 +200,18 @@ function AssignmentRow({
           </span>
         )}
         <span className={destination.color}>{destination.label}</span>
-        {failure && (
+        {source && (
+          <span className="text-zinc-500 dark:text-ink-secondary" title={source.title}>{source.label}</span>
+        )}
+        {pendingModel && (
+          <span
+            className="font-mono text-warn"
+            title={`Saved choice awaiting verification: ${pendingModel}`}
+          >
+            Saved choice: {modelLabel(pendingModel)}
+          </span>
+        )}
+        {(failure || persistentError) && (
           // The span carries the reason, not the glyph: phosphor's `IconProps`
           // has no `title`, and the same wrapper is what `ActivityView` uses
           // for its warn indicator. The gateway's own sentence, not a
@@ -187,8 +221,8 @@ function AssignmentRow({
           <span
             role="img"
             className="shrink-0 text-warn"
-            aria-label={failure}
-            title={failure}
+            aria-label={failure || persistentError || undefined}
+            title={failure || persistentError || undefined}
           >
             <Warning size={12} aria-hidden="true" />
           </span>
@@ -210,19 +244,33 @@ function AssignmentRow({
         <Select
           bordered
           value={row.target}
+          display={pendingModel ? (
+            <span className="truncate font-mono text-warn" title={`Saved choice awaiting verification: ${pendingModel}`}>
+              {modelLabel(pendingModel)}
+            </span>
+          ) : undefined}
           options={choices}
           onChange={(model) => {
-            if (model !== row.target) {
+            if (needsChange(row, model)) {
               edit.mutate(model);
             }
           }}
           disabled={pending}
           ariaLabel={`Model assigned to ${row.tag}`}
+          ariaDescription={`Full model ID: ${row.target}`}
+          title={row.target}
           className="min-w-0 flex-1 font-mono text-xs text-zinc-600 dark:text-ink-secondary"
         />
       </div>
     </li>
   );
+}
+
+export function assignmentSource(source: ModelAssignment["source"] | undefined): { label: string; title: string } | null {
+  if (source === "override") return { label: "Personal choice", title: "Personal choice for this profile" };
+  if (source === "deployment") return { label: "Installation default", title: "Default supplied with this installation" };
+  if (source === "build") return { label: "App default", title: "Default supplied by this app build" };
+  return null;
 }
 
 /** Why an assignment was refused, in one line, for a tooltip.

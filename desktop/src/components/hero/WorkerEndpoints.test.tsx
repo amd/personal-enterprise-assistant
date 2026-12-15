@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithClient } from "../../test/renderWithClient";
 import { RoutingProfiles, WorkerEndpoints } from "./WorkerEndpoints";
+import { modelLabel } from "../modelLabel";
 import { useSyncState } from "../SyncListener";
 import { api } from "../../lib/api";
 
@@ -15,7 +16,15 @@ vi.mock("../../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api")>();
   return {
     ...actual,
-    api: { ...actual.api, models: vi.fn(), usage: vi.fn(), assignModel: vi.fn(), resetModel: vi.fn() },
+    api: {
+      ...actual.api,
+      models: vi.fn(),
+      usage: vi.fn(),
+      assignModel: vi.fn(),
+      resetModel: vi.fn(),
+      selectRoutingProfile: vi.fn(),
+      importRoutingProfiles: vi.fn(),
+    },
   };
 });
 
@@ -27,6 +36,7 @@ vi.mock("../SyncListener", () => ({ useSyncState: vi.fn() }));
 const models = vi.mocked(api.models);
 const usage = vi.mocked(api.usage);
 const assignModel = vi.mocked(api.assignModel);
+const selectRoutingProfile = vi.mocked(api.selectRoutingProfile);
 const syncState = vi.mocked(useSyncState);
 
 const IDLE = { running: false, skipped: false, lastOutcome: "", live: null };
@@ -106,6 +116,124 @@ beforeEach(() => {
 });
 
 describe("WorkerEndpoints", () => {
+  it("activates a server-owned profile with one request", async () => {
+    const managed = {
+      ...STATUS,
+      routing: {
+        selected: "balanced",
+        default_profile: "balanced",
+        browser_imported: true,
+      },
+      assignments: STATUS.assignments
+        .filter((row) => row.tag !== "dictate")
+        .map((row) => ({ ...row, source: "deployment", overridden: false })),
+    };
+    const turbo = {
+      ...managed,
+      routing: { ...managed.routing, selected: "turbo" },
+      assignments: managed.assignments.map((row) => ({
+        ...row,
+        target: "example.chat-model",
+        model: "chat-model",
+        placement: "cloud",
+        source: "deployment",
+      })),
+    };
+    models.mockResolvedValue(managed as never);
+    selectRoutingProfile.mockResolvedValue(turbo as never);
+
+    renderWithClient(<WorkerEndpoints />);
+    fireEvent.click(await screen.findByRole("button", { name: "Turbo" }));
+
+    await waitFor(() => expect(selectRoutingProfile).toHaveBeenCalledWith("turbo"));
+    expect(selectRoutingProfile).toHaveBeenCalledTimes(1);
+    expect(assignModel).not.toHaveBeenCalled();
+    expect(api.resetModel).not.toHaveBeenCalled();
+    expect(await screen.findByText("Balanced is the installation default.")).toBeTruthy();
+  });
+
+  it("shows the server's default source and unavailable assignment reason", async () => {
+    models.mockResolvedValue({
+      ...STATUS,
+      routing: {
+        selected: "balanced",
+        default_profile: "balanced",
+        browser_imported: true,
+      },
+      assignments: STATUS.assignments
+        .filter((row) => row.tag !== "dictate")
+        .map((row) => row.tag === "chat"
+          ? { ...row, source: "override", available: false, error: "Reconnect the original gateway account." }
+          : { ...row, source: "deployment", available: true }),
+    } as never);
+
+    renderWithClient(<WorkerEndpoints />);
+
+    expect((await screen.findAllByText("Installation default")).length).toBeGreaterThan(0);
+    expect(screen.getByText("Personal choice")).toBeTruthy();
+    expect(screen.getByTitle("Reconnect the original gateway account.")).toBeTruthy();
+  });
+
+  it("shows a saved model waiting for validation without moving its live endpoint", async () => {
+    const reason = "Reconnect the original gateway account to verify this saved choice.";
+    models.mockResolvedValue({
+      ...STATUS,
+      routing: {
+        selected: "balanced",
+        default_profile: "balanced",
+        browser_imported: true,
+      },
+      assignments: STATUS.assignments
+        .filter((row) => row.tag !== "dictate")
+        .map((row) => row.tag === "chat"
+          ? {
+            ...row,
+            source: "override",
+            pending_model: "legacy-gateway.model",
+            error: reason,
+          }
+          : { ...row, source: "deployment" }),
+    } as never);
+
+    renderWithClient(<WorkerEndpoints />);
+
+    const picker = await screen.findByRole("button", { name: "Model assigned to chat" });
+    expect(within(picker).getByText(modelLabel("legacy-gateway.model"))).toBeTruthy();
+    expect(screen.getByTitle(reason)).toBeTruthy();
+    expect(screen.getAllByText("Cloud").length).toBeGreaterThan(0);
+  });
+
+  it("reassigns the inherited model when it clears a saved pending choice", async () => {
+    const unresolved = {
+      ...STATUS,
+      routing: {
+        selected: "balanced",
+        default_profile: "balanced",
+        browser_imported: true,
+      },
+      assignments: STATUS.assignments
+        .filter((row) => row.tag !== "dictate")
+        .map((row) => row.tag === "chat"
+          ? { ...row, source: "override", pending_model: "legacy-gateway.model", error: "Reconnect the original gateway account." }
+          : { ...row, source: "deployment" }),
+    };
+    const resolved = {
+      ...unresolved,
+      assignments: unresolved.assignments.map((row) => row.tag === "chat"
+        ? { ...row, source: "deployment", pending_model: null, error: null }
+        : row),
+    };
+    models.mockResolvedValue(unresolved as never);
+    assignModel.mockResolvedValue(resolved as never);
+
+    renderWithClient(<WorkerEndpoints />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Model assigned to chat" }));
+    fireEvent.click(await screen.findByRole("option", { name: /example\.chat-model/ }));
+
+    await waitFor(() => expect(assignModel).toHaveBeenCalledWith("chat", "example.chat-model"));
+  });
+
   it("puts each job under the machine its current model runs on", async () => {
     renderWithClient(<WorkerEndpoints />);
 
@@ -136,11 +264,10 @@ describe("WorkerEndpoints", () => {
     // The two tags with no entry in `ACTIVITY` fall back to sentence case
     // rather than announcing themselves as the unhandled case.
     expect(screen.getByText("Code review")).toBeTruthy();
-    // The exact registry name for a job, shown statically rather than in a
-    // dropdown now that the picker moved out of this list. Four tags share
-    // the cloud model, so this counts occurrences rather than asserting one.
-    expect(screen.getAllByText("example.chat-model").length).toBe(4);
-    expect(screen.getByText(onPremModel)).toBeTruthy();
+    // The visible text puts the model suffix first and retains its provider
+    // account, so duplicate model names from separate accounts stay distinct.
+    expect(screen.getAllByText(modelLabel("example.chat-model", "cloud")).length).toBe(4);
+    expect(screen.getByText(modelLabel(onPremModel, "cloud"))).toBeTruthy();
   });
 
   it("keeps an empty column instead of dropping it, and dims it", async () => {
@@ -452,6 +579,25 @@ describe("WorkerEndpoints", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry Turbo" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Retry Turbo" })).toBeNull());
     expect(assignModel.mock.calls).toEqual([["extract", "example.chat-model"]]);
+  });
+
+  it("keeps a legacy browser override resettable when the service still reports its default", async () => {
+    localStorage.setItem("cos.routingProfiles.v1", JSON.stringify({
+      selected: "balanced",
+      overrides: { balanced: { summarize: onPremModel } },
+    }));
+    models.mockResolvedValue({
+      ...STATUS,
+      assignments: STATUS.assignments.map((row) => row.tag === "summarize"
+        ? { ...row, target: "local-model", model: "local-model", placement: "local", overridden: false }
+        : { ...row, overridden: false }),
+    } as never);
+    renderWithClient(<RoutingProfiles />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reset summarize to profile default" }));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reset summarize to profile default" })).toBeNull());
+    expect(vi.mocked(api.resetModel)).not.toHaveBeenCalled();
   });
 
   describe("the per-job model picker", () => {

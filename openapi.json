@@ -136,6 +136,22 @@
             "title": "Downloaded",
             "type": "boolean"
           },
+          "location": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local",
+                  "cloud",
+                  "onprem"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -330,7 +346,6 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -1120,6 +1135,25 @@
             "title": "Label",
             "type": "string"
           },
+          "location": {
+            "default": "cloud",
+            "enum": [
+              "cloud",
+              "onprem"
+            ],
+            "title": "Location",
+            "type": "string"
+          },
+          "routes": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[a-z][a-z0-9_-]{0,63}$": {
+                "$ref": "#/components/schemas/GatewayRoute"
+              }
+            },
+            "title": "Routes",
+            "type": "object"
+          },
           "tenantId": {
             "anyOf": [
               {
@@ -1577,6 +1611,31 @@
         "title": "GatewayProvider",
         "type": "object"
       },
+      "GatewayRoute": {
+        "additionalProperties": false,
+        "description": "One declared surface of a gateway connection using its verified key.",
+        "properties": {
+          "endpoint": {
+            "pattern": "^https://",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "location": {
+            "default": "cloud",
+            "enum": [
+              "cloud",
+              "onprem"
+            ],
+            "title": "Location",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "title": "GatewayRoute",
+        "type": "object"
+      },
       "GitHubCredential": {
         "description": "A pasted GitHub token.\n\nA bare ``str`` with **no** constraints, and that is load-bearing rather\nthan lazy. Pydantic v2 puts the offending value verbatim into ``input`` on\na validation error, so any ``min_length``, ``pattern`` or\n``strip_whitespace`` here turns a 422 into a response body containing the\nwhole credential. Emptiness is checked in the domain layer instead, where\nthe answer is a fingerprint rather than an echo.",
         "properties": {
@@ -2022,6 +2081,17 @@
       },
       "ModelAssignment": {
         "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "last_used": {
             "anyOf": [
               {
@@ -2032,6 +2102,22 @@
               }
             ]
           },
+          "location": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local",
+                  "cloud",
+                  "onprem"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -2041,12 +2127,33 @@
             "title": "Overridden",
             "type": "boolean"
           },
+          "pending_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Model"
+          },
           "placement": {
             "enum": [
               "local",
               "cloud"
             ],
             "title": "Placement",
+            "type": "string"
+          },
+          "source": {
+            "default": "build",
+            "enum": [
+              "build",
+              "deployment",
+              "override"
+            ],
+            "title": "Source",
             "type": "string"
           },
           "tag": {
@@ -2122,6 +2229,54 @@
         "title": "ModelPrepareResponse",
         "type": "object"
       },
+      "ModelProfileImportRequest": {
+        "description": "One-time transfer of the prior browser-only profile preferences.",
+        "properties": {
+          "overrides": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Overrides",
+            "type": "object"
+          },
+          "selected": {
+            "enum": [
+              "private",
+              "balanced",
+              "turbo"
+            ],
+            "title": "Selected",
+            "type": "string"
+          }
+        },
+        "required": [
+          "selected"
+        ],
+        "title": "ModelProfileImportRequest",
+        "type": "object"
+      },
+      "ModelProfileRequest": {
+        "description": "The server-owned profile that schedules and dispatches work.",
+        "properties": {
+          "profile": {
+            "enum": [
+              "private",
+              "balanced",
+              "turbo"
+            ],
+            "title": "Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "title": "ModelProfileRequest",
+        "type": "object"
+      },
       "ModelStatus": {
         "properties": {
           "assignments": {
@@ -2141,6 +2296,16 @@
           "cloud_provider": {
             "title": "Cloud Provider",
             "type": "string"
+          },
+          "routing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoutingStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2515,6 +2680,39 @@
           "at"
         ],
         "title": "RouteUse",
+        "type": "object"
+      },
+      "RoutingStatus": {
+        "properties": {
+          "browser_imported": {
+            "title": "Browser Imported",
+            "type": "boolean"
+          },
+          "default_profile": {
+            "enum": [
+              "private",
+              "balanced",
+              "turbo"
+            ],
+            "title": "Default Profile",
+            "type": "string"
+          },
+          "selected": {
+            "enum": [
+              "private",
+              "balanced",
+              "turbo"
+            ],
+            "title": "Selected",
+            "type": "string"
+          }
+        },
+        "required": [
+          "selected",
+          "default_profile",
+          "browser_imported"
+        ],
+        "title": "RoutingStatus",
         "type": "object"
       },
       "RunDetail": {
@@ -4224,7 +4422,7 @@
   },
   "info": {
     "title": "Chief of Staff",
-    "version": "0.3.8"
+    "version": "0.3.9"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -5955,7 +6153,6 @@
     },
     "/models/available": {
       "get": {
-        "description": "Just the models a tag could be moved to.\n\nThe same list ``GET /models`` embeds, on its own. The UI reads the\nembedded copy -- it wants assignments and choices together and should not\npay for two round trips -- so this exists for looking at the catalogue\nwithout the assignment table around it, which is awkward to read in a\ndocs page or a terminal when that is the only question being asked.\n\nDeliberately a second view of one computation rather than a second\ncomputation: both call ``_available``, so they cannot disagree.",
         "operationId": "list_available_models_models_available_get",
         "responses": {
           "200": {
@@ -5984,9 +6181,101 @@
         ]
       }
     },
+    "/models/profile": {
+      "put": {
+        "operationId": "select_profile_models_profile_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Select Profile",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/profile/import": {
+      "post": {
+        "operationId": "import_profile_preferences_models_profile_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProfileImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Import Profile Preferences",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/models/{tag}": {
       "delete": {
-        "description": "Hand one task type back to the build's default model.\n\nThe in-app recovery for a stored assignment that no longer dispatches\n(issue #71). Unlike ``PUT`` it does not need Lemonade: the default is the\nmodel the build ships with, and an unreachable sidecar must not be what\nkeeps someone on a broken choice. Idempotent -- resetting a tag that was\nnever overridden re-applies its default and answers 200.",
+        "description": "Remove this profile's personal choice without requiring the model service.",
         "operationId": "reset_model_models__tag__delete",
         "parameters": [
           {
@@ -6032,7 +6321,7 @@
         ]
       },
       "put": {
-        "description": "Point one task type at a different model, effective on the next call.\n\n``models/assignments.reassign`` owns the sequence: it confirms the model\nis one this Lemonade can actually serve a chat tag with, applies the\nchange in place to the running ``Settings``, and persists it -- rolling\nback if persistence fails, so a half-applied change never survives this\nrequest.\n\n**An unreachable Lemonade is a 503, not a partial success.** Every other\nroute here degrades when the sidecar is missing, because they are reads\nand a read can be incomplete. This one cannot: a model nobody confirmed is\nassignable is not a choice, it is a guess the UI would otherwise present\nas a success.\n\nThe response is the same ``ModelStatus`` the panel already renders, so\nthe UI's picture of assigned/available is replaced with one computed after\nthe change rather than inferred from the request.",
+        "description": "Validate and persist one choice before applying it to running assignments.",
         "operationId": "assign_model_models__tag__put",
         "parameters": [
           {

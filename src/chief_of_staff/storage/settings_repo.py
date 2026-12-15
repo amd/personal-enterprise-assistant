@@ -41,6 +41,7 @@ from ..time_utils import isoformat, utc_now
 from .db import guard, transaction
 
 ASSIGNMENTS_KEY = "models.assignments"
+ROUTING_PROFILES_KEY = "models.routing_profiles"
 
 # The embedding call's host override (`ModelSettings.embedding_host`) -- not
 # part of any `ModelSpec`, since embeddings have no `Tag`, so it gets its own
@@ -130,6 +131,21 @@ class SettingsRepo:
         overrides = self.assignment_overrides()
         if overrides.pop(tag, None) is not None:
             self.set(ASSIGNMENTS_KEY, overrides)
+
+    def clear_assignment_overrides(self) -> None:
+        """Remove the pre-routing flat assignment table after it is migrated."""
+        if self.assignment_overrides():
+            self.set(ASSIGNMENTS_KEY, {})
+
+    # -- routing profiles -------------------------------------------------
+
+    def routing_profiles(self) -> dict[str, Any]:
+        """The selected profile and its private per-profile model state."""
+        stored = self.get(ROUTING_PROFILES_KEY)
+        return dict(stored) if isinstance(stored, dict) else {}
+
+    def set_routing_profiles(self, state: dict[str, Any]) -> None:
+        self.set(ROUTING_PROFILES_KEY, state)
 
     # -- embedding host override -------------------------------------------
 

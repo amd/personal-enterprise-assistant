@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from "vitest";
 import { isFallbackOnly, JOB_ORDER, PROFILE_ORDER } from "./profiles";
-import { profileChanges, readPreferences } from "./routingPreferences";
+import { needsChange, profileChanges, readPreferences } from "./routingPreferences";
 import type { AvailableModel, ModelAssignment, ModelStatus } from "../../lib/types";
 
 function assignment(tag: string, target: string): ModelAssignment {
@@ -14,6 +14,7 @@ function assignment(tag: string, target: string): ModelAssignment {
     placement: target.includes(".") ? "cloud" : "local",
     last_used: null,
     overridden: false,
+    source: "build",
   };
 }
 
@@ -46,6 +47,16 @@ describe("local profile defaults", () => {
         JOB_ORDER.map((tag) => ({ tag, target: null })),
       );
     }
+  });
+
+  it("reapplies an inherited target to clear an unresolved saved choice", () => {
+    const row = {
+      ...assignment("chat", "example.inherited-model"),
+      pending_model: "legacy-gateway.model",
+      error: "Reconnect the original gateway account.",
+    };
+
+    expect(needsChange(row, "example.inherited-model")).toBe(true);
   });
 });
 

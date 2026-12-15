@@ -8,6 +8,7 @@ import App from "./App";
 import { SyncListener } from "./components/SyncListener";
 import { VoiceHotkeyBinder } from "./components/VoiceHotkeyBinder";
 import { ModelActivityListener } from "./components/ModelActivityListener";
+import { RoutingProfileMigration } from "./components/RoutingProfileMigration";
 import { Toasts } from "./components/chrome/Toasts";
 import { AlertProvider } from "./hooks/useAlerts";
 import { UpdateNotice, UpdateProvider } from "./components/updates/Updates";
@@ -41,6 +42,7 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement, {
     <QueryClientProvider client={queryClient}>
       <AlertProvider>
         <SyncListener>
+          <RoutingProfileMigration />
           <VoiceHotkeyBinder />
           <ModelActivityListener />
           <UpdateProvider>
