@@ -21,6 +21,8 @@ uv pip install --python .venv/Scripts/python.exe -e ".[dev]"
 .\.venv\Scripts\python.exe -m pytest tests/test_design_tokens.py
 ```
 
+If `uv` reports an unknown certificate issuer on a network that uses a trusted Windows certificate, set `$env:UV_SYSTEM_CERTS = 'true'` in PowerShell and retry.
+
 For a small fix, continue with the [checks before a commit](#checks-before-a-commit). To run the app, follow the setup below.
 
 ## Prerequisites
