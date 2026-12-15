@@ -11,6 +11,18 @@ cloud model assignments contact their configured services.
 
 The development instance reads its connector endpoints from its [deployment profile](../deployment_profiles.md). See [Architecture](architecture.md#where-the-data-lives) for how it handles mail and other source data.
 
+## Run your first test
+
+On Windows with Python 3.12 and `uv`, run these commands from the repository root. This test checks the desktop design tokens without signing in, configuring a model gateway or starting Lemonade.
+
+```powershell
+uv venv --seed --python 3.12 .venv
+uv pip install --python .venv/Scripts/python.exe -e ".[dev]"
+.\.venv\Scripts\python.exe -m pytest tests/test_design_tokens.py
+```
+
+For a small fix, continue with the [checks before a commit](#checks-before-a-commit). To run the app, follow the setup below.
+
 ## Prerequisites
 
 Windows, plus:
@@ -21,15 +33,13 @@ Windows, plus:
 | Node 20.19+ on the 20.x line, or 22.12+ | the desktop front end |
 | [Rust toolchain](https://rustup.rs) | Tauri builds a native shell; `npm run tauri dev` needs `cargo` |
 | An authorized work or school Microsoft account | Optional for testing Graph sign-in |
-| A key for a configured model gateway | cloud-routed models; see [Connect the LLM Gateway](../LLM_gateway_setup.md) |
+| A key for a configured model gateway | Optional for local development. See [Connect the LLM Gateway](../LLM_gateway_setup.md) for cloud models. |
 
 ## Set up the Python side
 
-```powershell
-uv venv --seed --python 3.12 .venv
-uv pip install --python .venv/Scripts/python.exe -e ".[dev]"
-# without uv: python -m venv .venv; ./.venv/Scripts/python.exe -m pip install -e ".[dev]"
+Use the environment from [your first test](#run-your-first-test). Without `uv`, run `python -m venv .venv` and `.\.venv\Scripts\python.exe -m pip install -e ".[dev]"` first.
 
+```powershell
 .\.venv\Scripts\Activate.ps1
 cos setup      # migrates, checks everything, and names what is still missing
 ```
@@ -81,9 +91,7 @@ want the 7am briefing without leaving a terminal open.
 cd desktop; npm test; npx tsc --noEmit
 ```
 
-Nothing in the test suite reads a real credential, so a fresh clone can run it
-before any of the setup above. `cos doctor --offline` is the quickest environment
-check that does not wait on Lemonade or the sources.
+Run `cos doctor --offline` to check the environment without waiting on Lemonade or connected services.
 
 ## Test a packaged upgrade
 

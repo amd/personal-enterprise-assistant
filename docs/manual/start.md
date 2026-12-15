@@ -2,7 +2,7 @@
 
 Open Chief of Staff and follow the connection wizard. You can revisit any connection in **Settings → Onboarding**.
 
-The screens follow your deployment’s connection list. A standard install shows Microsoft, personal Gmail, GitHub and Hacker News. Your organization can include its own gateways or Jira services and change the order.
+The standard connection list starts with Outlook.com, followed by Gmail, GitHub, Jira Cloud and Hacker News. Skip Outlook.com for now because personal sign-in is unavailable. Your organization can add Microsoft work or school accounts, gateways or Jira services and change the order.
 
 1. On a connection you want to use, choose **Add account**. For Microsoft, follow the device sign-in instructions in your browser, then return to the app. For Gmail, enter your personal address and app password. A gateway or Jira screen shows the endpoint and instructions supplied by your organization.
 2. Complete verification and check that the account reads **Connected**. Use **Add another account** for a second identity or **Reconnect** to reauthenticate the selected account. You can skip unused connections and return to them in Settings.

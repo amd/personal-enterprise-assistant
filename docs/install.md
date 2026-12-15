@@ -71,7 +71,8 @@ of them and come back later from **Settings → Onboarding**.
 | Screen | What you need | Guide |
 |---|---|---|
 | **LLM gateway** | A key issued by the configured service | [Connect the LLM Gateway](https://github.com/amd/chief-of-staff/blob/main/docs/LLM_gateway_setup.md) |
-| **Microsoft** | Your authorized work or school account | [Connect Microsoft and Teams](https://github.com/amd/chief-of-staff/blob/main/docs/teams_setup.md) |
+| **Outlook.com** | Skip this screen. Personal sign-in is unavailable. | — |
+| **Microsoft** | A work or school account if your deployment enables this connection | [Connect Microsoft and Teams](https://github.com/amd/chief-of-staff/blob/main/docs/teams_setup.md) |
 | **Personal Gmail** | A personal Gmail address and a 16-character app password | — |
 | **GitHub** | A GitHub personal access token. Public repositories need no permissions; for private repositories, follow the permissions shown on the screen | — |
 | **Jira** | For Jira Cloud, your site URL, account email and classic API token. For an organization-managed connection, follow the displayed instructions | — |
