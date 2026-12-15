@@ -19,6 +19,7 @@ from ...auth.gmail_auth import GmailAuth
 from ...auth.graph_auth import GraphAuth, poll_interval
 from ...connectors.jira import PROBE_JQL
 from ...deployment import ConnectionSpec, DeploymentProfile, ProfileError, load_deployment
+from ...diagnostics import failure, record
 from ...errors import AuthError, ConfigError, CosError
 from ...integrations.graph.client import GraphClient
 from ...integrations.jira import cloud
@@ -237,6 +238,7 @@ def verify(
 ) -> AccountView:
     spec, account = _get(conn, connection_id, account_id)
     _target(spec, body)
+    record("connection.attempt", provider=spec.type, mode="verify")
     key = body.credential.get_secret_value()
     if not key.strip() or any(not c.isprintable() for c in key):
         raise HTTPException(422, "Enter a valid credential.")
@@ -301,10 +303,12 @@ def verify(
                 400, "Use the authentication method configured for this connection."
             )
         _activate(conn, account, stage, identity, principal)
-    except HTTPException:
+    except HTTPException as exc:
+        failure("connection.verify_failed", exc, provider=spec.type)
         stage.clear()
         raise
-    except (AuthError, CosError, ValueError, httpx.HTTPError, RuntimeError):
+    except (AuthError, CosError, ValueError, httpx.HTTPError, RuntimeError) as exc:
+        failure("connection.verify_failed", exc, provider=spec.type)
         stage.clear()
         raise HTTPException(
             400, "Could not verify the credential with the configured service."
@@ -316,6 +320,7 @@ def verify(
         from ...models.configured_gateways import refresh_running
 
         refresh_running(get_settings())
+    record("connection.connected", provider=spec.type)
     return _view(_get(conn, connection_id, account_id)[1], spec)
 
 
@@ -327,6 +332,7 @@ def verify(
 def start(connection_id: str, account_id: str, body: Target, conn: Db) -> dict[str, Any]:
     spec, account = _get(conn, connection_id, account_id)
     _target(spec, body)
+    record("connection.attempt", provider=spec.type, mode="device")
     if spec.type != "microsoft":
         raise HTTPException(400, "Device sign-in is available for Microsoft connections.")
     stage = account.staging(spec, device_flow=True)
@@ -346,7 +352,8 @@ def start(connection_id: str, account_id: str, body: Target, conn: Db) -> dict[s
         account.remember_device(stage)
         try:
             code = auth.start()
-        except (CosError, httpx.HTTPError):
+        except (CosError, httpx.HTTPError) as exc:
+            failure("connection.start_failed", exc, provider=spec.type)
             account.forget_device()
             raise HTTPException(400, "Microsoft could not start sign-in.") from None
     return {
@@ -394,14 +401,17 @@ def finish(connection_id: str, account_id: str, conn: Db, request: Request) -> G
             assert fresh is not None
             fresh.forget_device()
         except HTTPException as exc:
+            failure("connection.finish_failed", exc, provider=spec.type)
             if exc.status_code != 409 or not auth.pending_code():
                 stage.clear()
             raise
-        except (CosError, httpx.HTTPError, ValueError):
+        except (CosError, httpx.HTTPError, ValueError) as exc:
+            failure("connection.finish_failed", exc, provider=spec.type)
             stage.clear()
             raise HTTPException(400, "Microsoft could not verify this sign-in.") from None
     if account.legacy:
         invalidate_connection_health(request, account.kind)
+    record("connection.connected", provider=spec.type)
     return GraphFinish(upn=identity, scopes=len(who.scopes))
 
 

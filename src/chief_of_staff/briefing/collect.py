@@ -808,6 +808,8 @@ def collect(
     # here would turn the no-source fast path back into a full sync.
     if connectors is None:
         connectors = for_collection(items_repo.connection, account_target)
+    if not connectors:
+        emit("fetch.no_sources", run_id=run_id, sources=0)
     if account_target and not connectors:
         raise ValueError("Account has no connected sync sources.")
 
@@ -1109,6 +1111,7 @@ def collect(
     emit(
         "collect.done",
         run_id=run_id,
+        sources=len(results),
         items=len(items),
         inserted=write.inserted,
         updated=write.updated,

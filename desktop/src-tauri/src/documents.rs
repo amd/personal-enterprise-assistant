@@ -186,6 +186,37 @@ pub async fn reveal_document(
     reveal(&canonical)
 }
 
+/// Launch the editor directly. Explorer can hang even opening the folder.
+#[tauri::command]
+pub async fn open_service_log() -> Result<bool, String> {
+    let Some(path) = service_log_path() else {
+        return Ok(false);
+    };
+    #[cfg(windows)]
+    {
+        let windows = std::env::var_os("SystemRoot").ok_or("Missing SystemRoot")?;
+        Command::new(Path::new(&windows).join("System32").join("notepad.exe"))
+            .arg(path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(windows))]
+    tauri_plugin_opener::open_path(path, None::<&str>).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn service_log_path() -> Option<String> {
+    let path = crate::diagnostics::data_dir().and_then(|root| live_log(&root))?;
+    Some(display_path(&path))
+}
+
+fn live_log(root: &Path) -> Option<PathBuf> {
+    let folder = root.join("logs");
+    let path = folder.join("cos.log");
+    (!folder.is_symlink() && !path.is_symlink() && path.is_file()).then_some(path)
+}
+
 /// Drop the `\\?\` that `canonicalize` adds on Windows.
 ///
 /// Kept until the last possible moment: the extended-length form is what
@@ -249,6 +280,23 @@ fn reveal(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selects_only_the_live_service_log_even_with_diagnostics_enabled() {
+        let root = std::env::temp_dir().join(format!("live-log-{}", std::process::id()));
+        let dir = root.join("logs");
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("cos.log");
+        let trace = dir.join("diagnostics-123.log");
+        std::fs::write(&trace, "").unwrap();
+        assert_eq!(live_log(&root), None);
+        std::fs::write(&log, "").unwrap();
+        assert_eq!(live_log(&root).as_ref(), Some(&log));
+        std::fs::remove_file(log).unwrap();
+        std::fs::remove_file(trace).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
 
     #[test]
     fn it_parses_a_windows_file_url() {

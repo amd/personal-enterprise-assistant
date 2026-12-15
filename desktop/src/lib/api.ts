@@ -354,10 +354,28 @@ function stubActivityEntries(): ActivityEntry[] {
 // End of the activity-log stub's private parts.
 // --------------------------------------------------------------------------
 
+type SettingsAction = "onboarding" | "settings_open" | "settings_section" | "theme_changed" | "zoom_changed";
+
+// Only fixed events cross this boundary, never user input or account details.
+export async function reportSettingsAction(
+  action: SettingsAction, outcome: "ok" | "empty" | "failed" = "ok", section?: string,
+) {
+  try {
+    await api.desktopAction(action, crypto.randomUUID().replaceAll("-", ""), outcome, 0, section);
+  } catch {
+    // Settings must also work when the local service is unavailable.
+  }
+}
+
 export const api = {
   manual: () => request<Manual>("/manual"),
   health: () => request<{ status: string; version: string }>("/health"),
   status: () => request<ServiceStatus>("/status"),
+  desktopAction: (action: "open_log" | SettingsAction, request_id: string,
+    outcome: "started" | "launched" | "missing" | "timeout" | "failed" | "ok" | "empty", duration_ms: number, section?: string) =>
+    request<void>("/internal/desktop-action", {
+      method: "POST", body: JSON.stringify({ action, request_id, outcome, duration_ms, section }),
+    }, 3000, false),
   // A dropped response may still have created a file in Downloads.
   exportSupportLogs: () =>
     request<SupportLogExport>("/support/logs/export", { method: "POST" }, 30_000, false),
@@ -464,7 +482,6 @@ export const api = {
   resetModel: (tag: string) =>
     request<ModelStatus>(`/models/${tag}`, { method: "DELETE" }),
   usage: (days = 7) => request<UsageReport>(`/usage?days=${days}`, undefined, USAGE_TIMEOUT_MS),
-
   // Sync runs and chat turns in one list, newest first, each with its stage
   // breakdown. One endpoint rather than two because "what has this been doing"
   // does not split along that line.

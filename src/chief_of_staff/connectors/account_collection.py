@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from functools import partial
 
+from ..diagnostics import record
 from ..integrations.graph.client import GraphClient
 from .base import AuthState, AuthStatus, Connector, FetchContext, FetchResult, Item, Outcome
 from .registry import safe_auth
@@ -132,15 +133,24 @@ def for_collection(
         managed.add("hackernews")
     # Local file sources and other independent connectors retain their legacy behavior.
     configured = build_configured(exclude=managed) if target is None else []
+    # Count the decisions already made here. Do not probe credentials again
+    # or log connection names, account IDs, identities or endpoints.
+    connections = accounts = pending = reauth = unconfigured = 0
     for spec in profile.connections:
         if target and spec.id != target[0]:
             continue
+        if spec.type not in ACCOUNT_SOURCES:
+            continue
+        connections += 1
         for account in repo.accounts_for(spec.id):
-            if (
-                not account.usable(spec)
-                or not account.identity
-                or (target and account.id != target[1])
-            ):
+            if target and account.id != target[1]:
+                continue
+            accounts += 1
+            if not account.usable(spec) or not account.identity:
+                if account.status_for(spec) == "reauth_required":
+                    reauth += 1
+                else:
+                    pending += 1
                 continue
             graph = account_graph(account, spec) if spec.type == "microsoft" else None
             for source in ACCOUNT_SOURCES.get(spec.type, ()):
@@ -158,4 +168,11 @@ def for_collection(
                             graph=graph,
                         )
                     )
+                else:
+                    unconfigured += 1
+    record(
+        "fetch.selection", mode="targeted" if target else "full",
+        connections=connections, accounts=accounts, pending=pending,
+        reauth_required=reauth, unconfigured=unconfigured, sources=len(configured),
+    )
     return configured

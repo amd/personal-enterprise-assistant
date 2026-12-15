@@ -65,6 +65,7 @@ vi.mock("./lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./lib/api")>();
   return {
     ...actual,
+    reportSettingsAction: vi.fn(),
     api: { ...actual.api, manual: vi.fn(), tasks: vi.fn(), task: vi.fn(), chatSessions: vi.fn(), proposals: vi.fn(), status: vi.fn() },
   };
 });

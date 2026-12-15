@@ -1,8 +1,9 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { GithubLogo, GoogleLogo, Kanban, Key, Newspaper, WindowsLogo } from "@phosphor-icons/react";
+import { reportSettingsAction } from "../../lib/api";
 import { useGraphHealth } from "../../hooks/useApi";
 import { canReadLegacyHealth, microsoftPromptConnection, useConnections, type DeploymentConnection } from "../../lib/connections";
 import { StartFirstSync, useFirstSyncPending } from "../StartFirstSync";
@@ -34,6 +35,13 @@ export function ConnectWizard({ onClose, initialConnectionId, inline = false }: 
   const index = Math.max(0, connections.findIndex((connection) => connection.id === selected));
   const step = connections[index];
   const legacyStatus = useLegacyStatus(connections, step);
+  const reported = useRef("");
+  const outcome = profile.isError ? "failed" : step ? "ok" : profile.isLoading ? null : "empty";
+  useEffect(() => {
+    if (!outcome || reported.current === outcome) return;
+    reported.current = outcome;
+    void reportSettingsAction("onboarding", outcome);
+  }, [outcome]);
   const last = index === connections.length - 1;
   const advance = () => setSelected(connections[index + 1].id);
 

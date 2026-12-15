@@ -37,6 +37,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from ..config import Settings, get_settings
+from ..diagnostics import current_run_id, failure
 from ..errors import CosError
 from ..events import emit
 from ..storage.db import get_connection
@@ -87,6 +88,8 @@ class SyncOutcome:
     # case on a 30-minute cadence. The `review.*` events carry the split.
     failed_sources: tuple[str, ...] = ()
     reviews_written: int = 0
+    sources: int = 0
+    skipped_sources: int = 0
 
     @property
     def skipped(self) -> bool:
@@ -207,15 +210,18 @@ def run_sync(
     account_target: tuple[str, str] | None = None,
 ) -> SyncOutcome:
     """One full pass, or a refusal if one is already under way."""
+    from ..briefing.collect import new_run_id
+    from ..progress_feed import attached
+
     config = settings or get_settings()
     if not _running.acquire(blocking=False):
         emit("sync.skipped", trigger=trigger, reason="already_running")
         return SyncOutcome(
             ran=False, trigger=trigger, reason="A sync is already running."
         )
+    started = time.monotonic()
+    token = current_run_id.set(new_run_id())
     try:
-        from ..progress_feed import attached
-
         with attached():
             outcome = _collect(
                 config,
@@ -230,7 +236,12 @@ def run_sync(
                 config.code_review_on_sync if review is None else review,
                 **({"account_target": account_target} if account_target else {}),
             )
+    except Exception as exc:
+        elapsed = round((time.monotonic() - started) * 1000)
+        failure("sync.failed", exc, trigger=trigger, duration_ms=elapsed)
+        raise
     finally:
+        current_run_id.reset(token)
         clear_progress()
         _running.release()
     # Outside the `try`, so the lock is already free when the event goes out.
@@ -258,11 +269,24 @@ def run_sync(
     # up-to-60s trailing edge the old placement produced. Strictly better in
     # both directions. `TestSyncFinishedOrdering` is what makes moving it back
     # fail loudly instead of silently.
+    failed_sources = len(outcome.failed_sources) - outcome.skipped_sources
+    summary = {}
+    if outcome.outcome == "failed":
+        if not outcome.sources:
+            summary["reason"] = "no_eligible_sources"
+        elif failed_sources == outcome.sources - outcome.skipped_sources and failed_sources:
+            summary["reason"] = "all_attempted_sources_failed"
     emit(
         "sync.finished",
         trigger=trigger,
         run_id=outcome.run_id,
         outcome=outcome.outcome,
+        duration_ms=round((time.monotonic() - started) * 1000),
+        items=outcome.items,
+        sources=outcome.sources,
+        failed_sources=failed_sources,
+        skipped_sources=outcome.skipped_sources,
+        **summary,
         tasks_new=outcome.tasks_new,
         embedded=outcome.embedded,
         reviews=outcome.reviews_written,
@@ -309,7 +333,7 @@ def _collect(
     # it: a Completion knows its tag but not which pass it belonged to, and the
     # router is built before the run starts. This is what makes the PRD's
     # "token usage per briefing" attributable at all.
-    run_id = new_run_id()
+    run_id = current_run_id.get() or new_run_id()
 
     # Announced, and the live snapshot opened, *before* the model server is
     # probed: that probe and the router are the first seconds of every sync,
@@ -408,6 +432,8 @@ def _collect(
         reviews_written=result.reviews.reviewed,
         failed_sources=result.failed,
         reason=NO_SOURCES_MESSAGE if not selected_connectors else "",
+        sources=len(result.results),
+        skipped_sources=sum(r.outcome == "skipped" for r in result.results),
     )
 
 

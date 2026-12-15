@@ -577,3 +577,61 @@ def test_reporting_chain_follows_each_work_account_in_full_and_targeted_sync(fix
     assert chain_repo.all(first_scope) == first_chain
     assert chain_repo.all(namespaces[accounts["second"]]) == second_chain
     assert ItemsRepo(db).count() == 4
+
+
+def test_connection_failure_is_actionable_without_credentials(fixture, monkeypatch, tmp_path):
+    import logging
+
+    from chief_of_staff import logs
+    from chief_of_staff.integrations import gmail_imap
+
+    client, _, path = fixture
+    profile(path, spec("gmail", "app-password"))
+    url = new(client, "gmail") + "/verify"
+
+    def reject(email, key):
+        raise httpx.HTTPStatusError(
+            f"private {email} {key}", request=httpx.Request("GET", "https://example.org"),
+            response=httpx.Response(503),
+        )
+
+    monkeypatch.setattr(gmail_imap, "verify_mailbox", reject)
+    root = logging.getLogger()
+    old_level = root.level
+    logs.setup_file_logging(tmp_path)
+    handler = next(h for h in root.handlers if isinstance(h, logs._QueuedLog))
+    try:
+        root.setLevel(logging.INFO)
+        response = client.post(url, json={"email": "user@gmail.com", "credential": "a" * 16})
+        assert response.status_code == 400
+        text = logs.snapshot_logs(tmp_path).decode()
+        assert "connection.verify_failed" in text and "provider=gmail" in text
+        assert "HTTPStatusError" in text and "status_code=503" in text
+        assert "user@gmail.com" not in text and "a" * 16 not in text and "private" not in text
+    finally:
+        root.setLevel(old_level)
+        root.removeHandler(handler)
+        handler.close()
+
+
+def test_selection_logs_pending_and_expired_accounts_without_ids(fixture, monkeypatch):
+    from chief_of_staff.connectors import account_collection, registry
+
+    client, db, path = fixture
+    profile(path, spec("gmail", "app-password", name="private"))
+    monkeypatch.setattr(registry, "build_configured", lambda **kwargs: [])
+    events = []
+    monkeypatch.setattr(
+        account_collection, "record", lambda event, **data: events.append((event, data)),
+    )
+    assert account_collection.for_collection(db) == []
+    assert events[-1][1]["accounts"] == 0
+    new(client, "private")
+    new(client, "private")
+    repo = AccountRepo(db)
+    repo.mark_expired(repo.accounts_for("private")[0])
+    assert account_collection.for_collection(db) == []
+    assert events[-1] == ("fetch.selection", {
+        "mode": "full", "connections": 1, "accounts": 2, "pending": 1,
+        "reauth_required": 1, "unconfigured": 0, "sources": 0,
+    })

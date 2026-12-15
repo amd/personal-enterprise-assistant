@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 
 from ...auth.graph_auth import GraphAuth
+from ...diagnostics import endpoint_label, failure, record
 from ...errors import AuthError, RateLimited, UpstreamError
 from ...events import emit
 from ...net.tls import ssl_context
@@ -87,6 +88,12 @@ class GraphClient:
                 "Accept": "application/json",
                 **(extra_headers or {}),
             }
+            started = time.monotonic()
+            metadata: dict[str, Any] = {
+                "method": method if method in {"GET", "POST", "PATCH", "PUT", "DELETE"} else "?",
+                "endpoint": endpoint_label(url),
+                "attempt": attempt + 1,
+            }
             try:
                 response = httpx.request(
                     method,
@@ -98,13 +105,24 @@ class GraphClient:
                     timeout=60,
                 )
             except httpx.HTTPError as exc:
+                metadata["duration_ms"] = round((time.monotonic() - started) * 1000)
                 last = UpstreamError("graph", 0, str(exc))
                 if attempt == MAX_ATTEMPTS - 1:
+                    failure("graph.failed", exc, **metadata)
                     raise last from exc
-                time.sleep(self._sleep_for(attempt, None))
+                delay = self._sleep_for(attempt, None)
+                record(
+                    "graph.request", **metadata, outcome="retry", delay_s=delay,
+                    exception_type=type(exc).__name__,
+                )
+                time.sleep(delay)
                 continue
 
+            metadata["duration_ms"] = round((time.monotonic() - started) * 1000)
+            metadata["status"] = response.status_code
             if response.status_code < 400:
+                if attempt:
+                    record("graph.request", **metadata, outcome="recovered")
                 if not response.content:
                     return {}
                 try:
@@ -112,6 +130,8 @@ class GraphClient:
                 except ValueError:
                     return {"raw": response.text}
 
+            if response.status_code not in RETRY_STATUS or attempt == MAX_ATTEMPTS - 1:
+                record("graph.request", **metadata, outcome="failed")
             if response.status_code in (401, 403):
                 # Not retryable: the token is bad or the scope is denied, and
                 # both need a human.
@@ -123,6 +143,7 @@ class GraphClient:
 
             if response.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS - 1:
                 delay = self._sleep_for(attempt, response.headers.get("Retry-After"))
+                record("graph.request", **metadata, outcome="retry", delay_s=delay)
                 emit(
                     "graph.throttled",
                     status=response.status_code,

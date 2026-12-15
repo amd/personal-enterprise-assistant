@@ -42,6 +42,7 @@ back carries no exception text: it can hold SQL, filesystem paths and, on
 from __future__ import annotations
 
 import logging
+import time
 
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -83,18 +84,36 @@ class UnhandledErrorMiddleware:
             return
 
         started = False
+        start_time = time.monotonic()
 
         async def _send(message: Message) -> None:
             nonlocal started
             if message["type"] == "http.response.start":
                 started = True
+                status = message["status"]
+                method = scope["method"]
+                route = getattr(scope.get("route"), "path", "unmatched")
+                if status >= 400 or (
+                    method in {"POST", "PUT", "PATCH", "DELETE"}
+                    and route != "/internal/desktop-action"
+                ):
+                    # Route templates omit account IDs, task keys and query strings.
+                    severity = logging.WARNING if status >= 400 else logging.INFO
+                    logger.log(
+                        logging.ERROR if status >= 500 else severity,
+                        "%s %s status=%d duration_ms=%d",
+                        method, route, status,
+                        round((time.monotonic() - start_time) * 1000),
+                    )
             await send(message)
 
         try:
             await self.app(scope, receive, _send)
         except Exception as exc:
             failure("api.unhandled", exc)
-            logger.exception("unhandled error serving %s", scope.get("path", "?"))
+            logger.exception(
+                "unhandled error serving %s", getattr(scope.get("route"), "path", "unmatched")
+            )
             # Once `http.response.start` has gone out there is no second
             # response to send -- a mid-stream failure on the SSE endpoint
             # reaches here with headers already on the wire. Re-raise and let
