@@ -259,6 +259,25 @@
           "default": null,
           "title": "Endpoint"
         },
+        "location": {
+          "default": "cloud",
+          "enum": [
+            "cloud",
+            "onprem"
+          ],
+          "title": "Location",
+          "type": "string"
+        },
+        "routes": {
+          "maxProperties": 32,
+          "patternProperties": {
+            "^[a-z][a-z0-9_-]{0,63}$": {
+              "$ref": "#/$defs/GatewayRoute"
+            }
+          },
+          "title": "Routes",
+          "type": "object"
+        },
         "keyRequestUrl": {
           "anyOf": [
             {
@@ -306,6 +325,303 @@
       ],
       "title": "ConnectionSpec",
       "type": "object"
+    },
+    "GatewayRoute": {
+      "additionalProperties": false,
+      "description": "One declared surface of a gateway connection using its verified key.",
+      "properties": {
+        "endpoint": {
+          "pattern": "^https://",
+          "title": "Endpoint",
+          "type": "string"
+        },
+        "location": {
+          "default": "cloud",
+          "enum": [
+            "cloud",
+            "onprem"
+          ],
+          "title": "Location",
+          "type": "string"
+        }
+      },
+      "required": [
+        "endpoint"
+      ],
+      "title": "GatewayRoute",
+      "type": "object"
+    },
+    "GatewayRouteTarget": {
+      "additionalProperties": false,
+      "description": "A deployment default served by one verified account and one route.",
+      "properties": {
+        "kind": {
+          "const": "gateway",
+          "title": "Kind",
+          "type": "string"
+        },
+        "connectionId": {
+          "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+          "title": "Connectionid",
+          "type": "string"
+        },
+        "model": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        },
+        "route": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Route"
+        }
+      },
+      "required": [
+        "kind",
+        "connectionId",
+        "model"
+      ],
+      "title": "GatewayRouteTarget",
+      "type": "object"
+    },
+    "LocalRouteTarget": {
+      "additionalProperties": false,
+      "description": "A deployment default that Lemonade serves on this machine.",
+      "properties": {
+        "kind": {
+          "const": "local",
+          "title": "Kind",
+          "type": "string"
+        },
+        "model": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Model",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "model"
+      ],
+      "title": "LocalRouteTarget",
+      "type": "object"
+    },
+    "RoutingProfileDefaults": {
+      "additionalProperties": false,
+      "description": "Optional per-job deployment defaults for one selectable profile.",
+      "properties": {
+        "classify": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "gateway": "#/$defs/GatewayRouteTarget",
+                  "local": "#/$defs/LocalRouteTarget"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LocalRouteTarget"
+                },
+                {
+                  "$ref": "#/$defs/GatewayRouteTarget"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Classify"
+        },
+        "extract": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "gateway": "#/$defs/GatewayRouteTarget",
+                  "local": "#/$defs/LocalRouteTarget"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LocalRouteTarget"
+                },
+                {
+                  "$ref": "#/$defs/GatewayRouteTarget"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extract"
+        },
+        "associate": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "gateway": "#/$defs/GatewayRouteTarget",
+                  "local": "#/$defs/LocalRouteTarget"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LocalRouteTarget"
+                },
+                {
+                  "$ref": "#/$defs/GatewayRouteTarget"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Associate"
+        },
+        "summarize": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "gateway": "#/$defs/GatewayRouteTarget",
+                  "local": "#/$defs/LocalRouteTarget"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LocalRouteTarget"
+                },
+                {
+                  "$ref": "#/$defs/GatewayRouteTarget"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Summarize"
+        },
+        "rank": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "gateway": "#/$defs/GatewayRouteTarget",
+                  "local": "#/$defs/LocalRouteTarget"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LocalRouteTarget"
+                },
+                {
+                  "$ref": "#/$defs/GatewayRouteTarget"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rank"
+        },
+        "code_review": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "gateway": "#/$defs/GatewayRouteTarget",
+                  "local": "#/$defs/LocalRouteTarget"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LocalRouteTarget"
+                },
+                {
+                  "$ref": "#/$defs/GatewayRouteTarget"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Code Review"
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "discriminator": {
+                "mapping": {
+                  "gateway": "#/$defs/GatewayRouteTarget",
+                  "local": "#/$defs/LocalRouteTarget"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/$defs/LocalRouteTarget"
+                },
+                {
+                  "$ref": "#/$defs/GatewayRouteTarget"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Chat"
+        }
+      },
+      "title": "RoutingProfileDefaults",
+      "type": "object"
+    },
+    "RoutingProfiles": {
+      "additionalProperties": false,
+      "description": "The three selectable default tables supplied by a distribution.",
+      "properties": {
+        "private": {
+          "$ref": "#/$defs/RoutingProfileDefaults"
+        },
+        "balanced": {
+          "$ref": "#/$defs/RoutingProfileDefaults"
+        },
+        "turbo": {
+          "$ref": "#/$defs/RoutingProfileDefaults"
+        }
+      },
+      "title": "RoutingProfiles",
+      "type": "object"
     }
   },
   "additionalProperties": false,
@@ -322,6 +638,27 @@
       "maxItems": 128,
       "title": "Connections",
       "type": "array"
+    },
+    "defaultProfile": {
+      "default": "balanced",
+      "enum": [
+        "private",
+        "balanced",
+        "turbo"
+      ],
+      "title": "Defaultprofile",
+      "type": "string"
+    },
+    "routingProfiles": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RoutingProfiles"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     }
   },
   "required": [

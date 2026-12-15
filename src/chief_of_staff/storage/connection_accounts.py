@@ -21,9 +21,15 @@ from .db import transaction
 
 
 def binding_for(spec: ConnectionSpec) -> str:
-    return json.dumps(
-        [spec.type, spec.auth_method, str(spec.endpoint or ""), str(spec.tenant_id or "")]
-    )
+    fields: list[object] = [
+        spec.type, spec.auth_method, str(spec.endpoint or ""), str(spec.tenant_id or "")
+    ]
+    if spec.routes:
+        # Preserve the original binding byte-for-byte for connections without
+        # routes. New endpoints require verification before an existing key
+        # can be sent to them. Display location does not affect credentials.
+        fields.append({name: route.endpoint for name, route in sorted(spec.routes.items())})
+    return json.dumps(fields)
 
 
 class ScopedStore(SecretStore):
@@ -244,12 +250,18 @@ class AccountRepo:
 
     @staticmethod
     def _legacy_identity(spec: ConnectionSpec, store: SecretStore) -> str | None:
-        if spec.type == "gateway" and spec.endpoint and spec.auth_method == "api-key":
+        if (
+            spec.type == "gateway"
+            and spec.endpoint
+            and spec.auth_method == "api-key"
+            and not spec.routes
+        ):
             # The old key had a fixed server, stored separately from its value.
             # A modified deployment must never inherit that credential.
             original_key = AccountRepo._legacy_principal(spec, store)
             if (
-                hashlib.sha256(spec.endpoint.encode()).hexdigest() == config.LEGACY_GATEWAY_URL_SHA256
+                hashlib.sha256(spec.endpoint.encode()).hexdigest()
+                == config.LEGACY_GATEWAY_URL_SHA256
                 and original_key
                 and store.has(original_key)
             ):

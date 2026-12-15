@@ -1,6 +1,6 @@
 # Deployment profiles
 
-Use `deployment.json` to choose which connections people see on first run and in **Settings → Onboarding**. The file contains public configuration. Users supply their own credentials.
+Use `deployment.json` to choose which connections people see on first run and in **Settings → Onboarding**, and to supply starting models for each routing profile. The file contains public configuration. Users supply their own credentials. The application only reads this file. Personal model choices are stored separately.
 
 ## Choose a distribution route
 
@@ -9,7 +9,7 @@ Start with a [verified Windows release](releasing.md#verify-a-published-generic-
 | If you need | Deliver | Update source |
 | --- | --- | --- |
 | Built-in connections | Generic MSI unchanged | Built-in feed |
-| Different connections only | Generic MSI plus a separate `deployment.json` | Built-in feed |
+| Different connections or routing defaults | Generic MSI plus a separate `deployment.json` | Built-in feed |
 | Your own update channel | A marked MSI with the profile and a signed repository policy | Your signed distribution feed |
 
 Changing the JSON alone cannot redirect updates. A distributor that changes the MSI must sign the new bytes with the trusted updater identity and publish a matching manifest and installer.
@@ -48,6 +48,52 @@ Each entry needs a unique, stable `id`, a visible `label`, a `type` and its matc
 - **`instructionsMarkdown`** optionally supplies up to 4,096 characters of display text, emphasis, lists and HTTPS links. Keep secrets out of all fields.
 
 An ID identifies a configuration. Multiple accounts can share it where supported. Keep the ID when renaming or reordering a screen. Changing provider, endpoint, authentication or tenant requires account verification before credential reuse. Each verified gateway account has its own Lemonade provider. Removing the account clears its runtime key immediately or at the next start if Lemonade is offline.
+
+## Supply routing defaults
+
+Set `defaultProfile` to `private`, `balanced` or `turbo` to choose the initial routing profile. It defaults to `balanced`. Under `routingProfiles`, each profile maps job names to targets. Omitted profiles and jobs use the existing build defaults. A connections-only file keeps the existing behavior.
+
+Use a release whose loader supports these fields. Older installers reject routing fields even when the file still uses `schemaVersion: 1`.
+
+The supported jobs are `classify`, `extract`, `associate`, `summarize`, `rank`, `code_review` and `chat`. Voice dictation has no routing entry. Unknown profiles, jobs, target fields and connection references are rejected during validation.
+
+```json
+{
+  "defaultProfile": "balanced",
+  "routingProfiles": {
+    "private": {
+      "chat": {"kind": "local", "model": "Qwen3-8B-GGUF"}
+    },
+    "balanced": {
+      "summarize": {"kind": "gateway", "connectionId": "models", "route": "internal", "model": "document-reader"},
+      "chat": {"kind": "gateway", "connectionId": "models", "model": "assistant"}
+    },
+    "turbo": {
+      "classify": {"kind": "gateway", "connectionId": "models", "model": "fast-text"},
+      "chat": {"kind": "gateway", "connectionId": "models", "model": "assistant"}
+    }
+  }
+}
+```
+
+Add these fields beside `schemaVersion` and `connections`. The example gateway model names are illustrative. Replace them with model names available through your connection. A local target names its Lemonade registry model. A gateway target names a stable gateway `connectionId` and the model within that gateway. The app resolves the account-specific provider prefix on each installation. Keep account IDs, credentials and machine-specific provider prefixes out of the file.
+
+A gateway target without `route` uses the connection's `endpoint`. For a second API surface under the same service, declare an object with `endpoint` in the connection's optional `routes` map and reference its key from the target. Named endpoints use the connection's authentication method and verified account. Each endpoint must be an HTTPS URL on the same origin as the main endpoint. Set `location` to `onprem` on a gateway connection or named route to identify an internal server in Demo mode. It defaults to `cloud` and does not change request routing.
+
+```json
+{
+  "id": "models",
+  "type": "gateway",
+  "label": "Model service",
+  "authMethod": "api-key",
+  "endpoint": "https://models.example.test/v1",
+  "routes": {"internal": {"endpoint": "https://models.example.test/internal/v1", "location": "onprem"}}
+}
+```
+
+Changing the endpoint or named routes requires account verification before credentials can be reused. With multiple verified accounts for one connection, the app must have an unambiguous account binding. An unavailable account or model leaves the affected job unavailable and visible in Models. Verify the intended account or choose an available model, then retry. Cloud Chat models must also pass the application's tool-support check. The app does not preload models when it reads these defaults.
+
+Each job uses its personal override for the selected profile, then the supplied profile default, then the build default. Users can customize every job in every profile, including the startup profile. Switching profiles restores that profile's personal choices. Reset removes the personal override and follows the current supplied default. A deployment update changes inherited values while preserving saved choices and the user's selected profile. Save, Reset, switching profiles and restarting never write to `deployment.json`.
 
 ## Deliver the profile
 
