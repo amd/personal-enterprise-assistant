@@ -899,6 +899,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/models/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Select Profile
+         * @description Persist and apply the profile that the user confirmed.
+         */
+        put: operations["select_profile_models_profile_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/models/profile/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Profile Preferences
+         * @description Atomically bridge the retired browser picker exactly once.
+         */
+        post: operations["import_profile_preferences_models_profile_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/models/{tag}": {
         parameters: {
             query?: never;
@@ -931,13 +971,13 @@ export interface paths {
         post?: never;
         /**
          * Reset Model
-         * @description Hand one task type back to the build's default model.
+         * @description Hand one task type back to its selected profile's supplied default.
          *
          *     The in-app recovery for a stored assignment that no longer dispatches
          *     (issue #71). Unlike ``PUT`` it does not need Lemonade: the default is the
-         *     model the build ships with, and an unreachable sidecar must not be what
-         *     keeps someone on a broken choice. Idempotent -- resetting a tag that was
-         *     never overridden re-applies its default and answers 200.
+         *     model the deployment/build supplies, and an unreachable sidecar must not
+         *     be what keeps someone on a broken choice. Idempotent -- resetting a tag
+         *     that was never overridden re-applies its default and answers 200.
          */
         delete: operations["reset_model_models__tag__delete"];
         options?: never;
@@ -1602,6 +1642,8 @@ export interface components {
         AvailableModel: {
             /** Downloaded */
             downloaded: boolean;
+            /** Location */
+            location?: ("local" | "cloud" | "onprem") | null;
             /** Model */
             model: string;
             /**
@@ -1694,10 +1736,7 @@ export interface components {
         };
         /** Body_transcribe_voice_transcribe_post */
         Body_transcribe_voice_transcribe_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_unlock_task_tasks__task_key__unlock_post */
@@ -1937,6 +1976,16 @@ export interface components {
             keyRequestUrl?: string | null;
             /** Label */
             label: string;
+            /**
+             * Location
+             * @default cloud
+             * @enum {string}
+             */
+            location: "cloud" | "onprem";
+            /** Routes */
+            routes?: {
+                [key: string]: components["schemas"]["GatewayRoute"];
+            };
             /** Tenantid */
             tenantId?: string | null;
             /**
@@ -2206,6 +2255,20 @@ export interface components {
             source: "env" | "stored" | "none";
         };
         /**
+         * GatewayRoute
+         * @description One declared surface of a gateway connection using its verified key.
+         */
+        GatewayRoute: {
+            /** Endpoint */
+            endpoint: string;
+            /**
+             * Location
+             * @default cloud
+             * @enum {string}
+             */
+            location: "cloud" | "onprem";
+        };
+        /**
          * GitHubCredential
          * @description A pasted GitHub token.
          *
@@ -2450,7 +2513,11 @@ export interface components {
         };
         /** ModelAssignment */
         ModelAssignment: {
+            /** Error */
+            error?: string | null;
             last_used: components["schemas"]["RouteUse"] | null;
+            /** Location */
+            location?: ("local" | "cloud" | "onprem") | null;
             /** Model */
             model: string;
             /**
@@ -2458,11 +2525,19 @@ export interface components {
              * @default false
              */
             overridden: boolean;
+            /** Pending Model */
+            pending_model?: string | null;
             /**
              * Placement
              * @enum {string}
              */
             placement: "local" | "cloud";
+            /**
+             * Source
+             * @default build
+             * @enum {string}
+             */
+            source: "build" | "deployment" | "override";
             /** Tag */
             tag: string;
             /** Target */
@@ -2499,6 +2574,34 @@ export interface components {
             /** Ready */
             ready: boolean;
         };
+        /**
+         * ModelProfileImportRequest
+         * @description One-time transfer of the prior browser-only profile preferences.
+         */
+        ModelProfileImportRequest: {
+            /** Overrides */
+            overrides?: {
+                [key: string]: {
+                    [key: string]: string;
+                };
+            };
+            /**
+             * Selected
+             * @enum {string}
+             */
+            selected: "private" | "balanced" | "turbo";
+        };
+        /**
+         * ModelProfileRequest
+         * @description The server-owned profile that schedules and dispatches work.
+         */
+        ModelProfileRequest: {
+            /**
+             * Profile
+             * @enum {string}
+             */
+            profile: "private" | "balanced" | "turbo";
+        };
         /** ModelStatus */
         ModelStatus: {
             /** Assignments */
@@ -2507,6 +2610,7 @@ export interface components {
             available: components["schemas"]["AvailableModel"][];
             /** Cloud Provider */
             cloud_provider: string;
+            routing?: components["schemas"]["RoutingStatus"] | null;
         };
         /** ProjectCreate */
         ProjectCreate: {
@@ -2653,6 +2757,32 @@ export interface components {
             route_to: string;
             /** Routed Correctly */
             routed_correctly: boolean;
+        };
+        /** RoutingProfileStatus */
+        RoutingProfileStatus: {
+            /** Assignments */
+            assignments: components["schemas"]["ModelAssignment"][];
+        };
+        /** RoutingStatus */
+        RoutingStatus: {
+            /** Browser Imported */
+            browser_imported: boolean;
+            /**
+             * Default Profile
+             * @enum {string}
+             */
+            default_profile: "private" | "balanced" | "turbo";
+            /** Enabled */
+            enabled: boolean;
+            /** Profiles */
+            profiles: {
+                [key: string]: components["schemas"]["RoutingProfileStatus"];
+            };
+            /**
+             * Selected
+             * @enum {string}
+             */
+            selected: "private" | "balanced" | "turbo";
         };
         /**
          * RunDetail
@@ -4564,6 +4694,72 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AvailableModel"][];
+                };
+            };
+        };
+    };
+    select_profile_models_profile_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelProfileRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_profile_preferences_models_profile_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelProfileImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

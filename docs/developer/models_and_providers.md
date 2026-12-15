@@ -26,6 +26,8 @@ the catalogue. Reset removes the selected profile's personal override and resolv
 
 Each CLI process restores the saved routing choices when it starts. If a separate CLI process changes them while the desktop service is running, restart that service to apply the changes there too.
 
+On upgrade, older active model choices seed the initial profile while untouched jobs use the supplied defaults. The desktop imports its older browser profile preferences once at startup. That import preserves any newer explicit profile selection or personal edit made through the service or CLI.
+
 ### Which cloud models can be called
 
 Cloud models used by this route must expose the OpenAI-compatible chat completions

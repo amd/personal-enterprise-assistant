@@ -155,7 +155,7 @@ describe("SettingsView", () => {
     const statusFor = (model: string): ModelStatus => ({
       cloud_provider: "example",
       assignments: [{ tag: "classify", target: model, model, placement: model === local ? "local" : "cloud",
-        last_used: null, overridden: model !== local }],
+        last_used: null, overridden: model !== local, source: model === local ? "build" : "override" }],
       available: [local, cloud].map((name) => ({
         model: name, placement: name === local ? "local" : "cloud",
         downloaded: true, recipe: name === local ? "llamacpp" : "cloud",

@@ -10,7 +10,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException
 
 from ...auth.secrets import SecretStore
-from ...config import Settings, Tag
+from ...config import ModelSpec, Settings, Tag
 from ...errors import AssignmentRejected, CosError
 from ...models.activities import ModelActivities, ModelRequirement, activities_for, job_requirement
 from ...models.catalogue import target_of
@@ -29,14 +29,18 @@ def _purpose_tags(purpose: str) -> list[Tag]:
     return []
 
 
-def ensure_purpose_ready(settings: Settings, purpose: str, base_url: str) -> None:
+def ensure_purpose_ready(
+    settings: Settings, purpose: str, base_url: str,
+) -> dict[Tag, ModelSpec]:
     """Check selected routes before an explicit request starts model preparation."""
     from ...models.profile_routing import ensure_ready
 
     key = SecretStore().get("lemonade.api_key")
     try:
-        for tag in _purpose_tags(purpose):
-            ensure_ready(settings.models, tag, base_url, api_key=key)
+        return {
+            tag: ensure_ready(settings.models, tag, base_url, api_key=key)
+            for tag in _purpose_tags(purpose)
+        }
     except AssignmentRejected as exc:
         raise HTTPException(422, str(exc)) from exc
     except CosError as exc:
@@ -67,15 +71,18 @@ def coordinator(base_url: str) -> ModelActivities:
 
 
 def grouped_requirements(
-    settings: Settings, purpose: str, base_url: str
+    settings: Settings, purpose: str, base_url: str,
+    *, specs: dict[Tag, ModelSpec] | None = None,
 ) -> dict[str, list[ModelRequirement]]:
     result: dict[str, list[ModelRequirement]] = {}
     if purpose == "voice":
         return {base_url: requirements(settings, purpose)}
+    assignments = specs if specs is not None else settings.models.assignments
     for tag in _purpose_tags(purpose):
-        spec = settings.models.assignments[tag]
+        spec = assignments[tag]
         result.setdefault(spec.host or base_url, []).append(job_requirement(
-            target_of(settings.models, spec), spec, settings.models.assignments[Tag.CHAT],
+            target_of(settings.models, spec), spec,
+            assignments.get(Tag.CHAT, settings.models.assignments[Tag.CHAT]),
             tag, settings.lemonade.chat_context_size,
         ))
     if purpose in {"embedding", "pipeline"}:
@@ -116,9 +123,11 @@ def prepare(
     body: ModelPrepareRequest, settings: Config,
     base_url: Annotated[str, Depends(lemonade_base_url)],
 ) -> dict[str, Any]:
-    ensure_purpose_ready(settings, body.purpose, base_url)
+    specs = ensure_purpose_ready(settings, body.purpose, base_url)
     rows = []
-    for host, required in grouped_requirements(settings, body.purpose, base_url).items():
+    for host, required in grouped_requirements(
+        settings, body.purpose, base_url, specs=specs,
+    ).items():
         rows.extend(coordinator(host).prepare(required))
     return response(rows)
 
@@ -133,7 +142,11 @@ def retry(
             manager = coordinator(host)
             for requirement in required:
                 if manager.activity_id(requirement.model) == activity_id:
-                    ensure_purpose_ready(settings, purpose, base_url)
-                    manager.prepare([requirement])
-                    return response(manager.retry(requirement.model))
+                    specs = ensure_purpose_ready(settings, purpose, base_url)
+                    verified = grouped_requirements(settings, purpose, base_url, specs=specs)
+                    for current in verified.get(host, []):
+                        if manager.activity_id(current.model) == activity_id:
+                            manager.prepare([current])
+                            return response(manager.retry(current.model))
+                    raise HTTPException(409, "The routing selection changed. Retry preparation.")
     raise HTTPException(404, "No configured model activity has that id.")

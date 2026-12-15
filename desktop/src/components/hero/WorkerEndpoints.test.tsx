@@ -274,8 +274,8 @@ describe("WorkerEndpoints", () => {
     expect(screen.getByText("Code review")).toBeTruthy();
     // The visible text puts the model suffix first and retains its provider
     // account, so duplicate model names from separate accounts stay distinct.
-    expect(screen.getAllByText(modelLabel("example.chat-model")).length).toBe(4);
-    expect(screen.getByText(modelLabel(onPremModel))).toBeTruthy();
+    expect(screen.getAllByText(modelLabel("example.chat-model", "cloud")).length).toBe(4);
+    expect(screen.getByText(modelLabel(onPremModel, "cloud"))).toBeTruthy();
   });
 
   it("keeps an empty column instead of dropping it, and dims it", async () => {

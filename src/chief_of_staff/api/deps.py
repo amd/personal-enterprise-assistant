@@ -113,9 +113,11 @@ def conversation_dep(
 
     from .routes.model_activities import coordinator, ensure_purpose_ready, grouped_requirements
 
-    ensure_purpose_ready(settings, "chat", base_url)
+    specs = ensure_purpose_ready(settings, "chat", base_url)
     pending = [
-        row for host, required in grouped_requirements(settings, "chat", base_url).items()
+        row for host, required in grouped_requirements(
+            settings, "chat", base_url, specs=specs,
+        ).items()
         for row in coordinator(host).prepare(required)
     ]
     if any(row["status"] != "ready" for row in pending):

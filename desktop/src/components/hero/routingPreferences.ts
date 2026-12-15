@@ -6,10 +6,6 @@ import { JOB_ORDER, PROFILE_ORDER, type ProfileId } from "./profiles";
 
 const STORAGE_KEY = "cos.routingProfiles.v1";
 type Overrides = Partial<Record<ProfileId, Record<string, string>>>;
-type AssignmentWithUnresolvedChoice = ModelAssignment & {
-  error?: string | null;
-  pending_model?: string | null;
-};
 
 export interface RoutingPreferences {
   selected: ProfileId;
@@ -48,11 +44,10 @@ export function clearStoredPreferences(): void {
 
 /** A null target restores the build-specific local default for this job. */
 export function needsChange(row: ModelAssignment, target: string | null): boolean {
-  const unresolved = row as AssignmentWithUnresolvedChoice;
   // A persisted browser choice can wait for a gateway catalogue to return.
   // Choosing the inherited live target is still an intentional correction:
   // send it so the service can clear the saved pending choice and its error.
-  const needsResolution = !!(unresolved.pending_model?.trim() || unresolved.error?.trim());
+  const needsResolution = !!(row.pending_model?.trim() || row.error?.trim());
   if (target === null) return !!row.overridden || needsResolution;
   return row.target !== target || needsResolution;
 }

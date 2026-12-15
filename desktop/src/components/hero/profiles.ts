@@ -4,8 +4,6 @@
 import type { AvailableModel, ModelAssignment } from "../../lib/types";
 import { tierOf, type Tier } from "./tiers";
 
-type Located = { location?: "local" | "onprem" | "cloud" };
-
 export type ProfileId = "private" | "balanced" | "turbo";
 
 export const PROFILE_ORDER: readonly ProfileId[] = ["private", "balanced", "turbo"];
@@ -41,10 +39,10 @@ export function isFallbackOnly(
 ): boolean {
   const backendTier = BACKEND_TIER[tier];
   const assigned = assignments.some(
-    (row) => tierOf(row.target, cloudProvider, row.placement, (row as Located).location) === backendTier,
+    (row) => tierOf(row.target, cloudProvider, row.placement, row.location) === backendTier,
   );
   if (assigned) return false;
   return !available?.some(
-    (row) => tierOf(row.model, cloudProvider, row.placement, (row as Located).location) === backendTier,
+    (row) => tierOf(row.model, cloudProvider, row.placement, row.location) === backendTier,
   );
 }

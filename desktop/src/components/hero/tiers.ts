@@ -87,7 +87,7 @@ export function tierOf(
    * opening note on why the third tier is derived here at all). */
   placement?: string,
   /** A configured gateway route's declared location. */
-  location?: string,
+  location?: string | null,
 ): Tier {
   if (location === "local") return "local";
   if (location === "onprem") return "onprem";

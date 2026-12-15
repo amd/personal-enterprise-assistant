@@ -14,6 +14,7 @@ function assignment(tag: string, target: string): ModelAssignment {
     placement: target.includes(".") ? "cloud" : "local",
     last_used: null,
     overridden: false,
+    source: "build",
   };
 }
 

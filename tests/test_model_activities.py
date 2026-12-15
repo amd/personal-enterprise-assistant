@@ -631,7 +631,7 @@ def test_retry_reconstructs_configured_activity_after_backend_restart(
     monkeypatch.setattr(model_activities, "coordinator", lambda _: restarted)
     monkeypatch.setattr(
         model_activities, "grouped_requirements",
-        lambda settings, purpose, base_url: {base_url: [requirement]},
+        lambda settings, purpose, base_url, **kwargs: {base_url: [requirement]},
     )
     try:
         class SyncStatusBudget:

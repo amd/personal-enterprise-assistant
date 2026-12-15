@@ -65,29 +65,8 @@ const PROFILE_ICON: Record<ProfileId, typeof Lock> = {
   turbo: Lightning,
 };
 
-/** The optional extension served by a backend that owns routing profiles. */
-interface BackendRouting {
-  enabled: boolean;
-  selected: ProfileId;
-  default_profile: ProfileId;
-  /** True after the service has considered the browser-only preferences once. */
-  browser_imported?: boolean;
-}
-
-type RoutedAssignment = ModelAssignment & {
-  source?: "override" | "deployment" | "build";
-  available?: boolean;
-  error?: string | null;
-  location?: "local" | "onprem" | "cloud";
-  pending_model?: string | null;
-};
-
-type RoutedAvailableModel = AvailableModel & {
-  location?: "local" | "onprem" | "cloud";
-};
-
-function backendRouting(status: ModelStatus): BackendRouting | null {
-  const routing = (status as ModelStatus & { routing?: BackendRouting }).routing;
+function backendRouting(status: ModelStatus): NonNullable<ModelStatus["routing"]> | null {
+  const routing = status.routing;
   return routing?.enabled ? routing : null;
 }
 
@@ -98,12 +77,11 @@ function profileOverrides(assignments: readonly ModelAssignment[]): Record<strin
 }
 
 function tierForAssignment(row: ModelAssignment, cloudProvider?: string): Tier {
-  const routed = row as RoutedAssignment;
-  return tierOf(row.target, cloudProvider, row.placement, routed.location);
+  return tierOf(row.target, cloudProvider, row.placement, row.location);
 }
 
 function assignmentSource(row: ModelAssignment | undefined): string | null {
-  const source = (row as RoutedAssignment | undefined)?.source;
+  const source = row?.source;
   if (source === "override") return "Personal choice";
   if (source === "deployment") return "Installation default";
   if (source === "build") return "App default";
@@ -111,11 +89,11 @@ function assignmentSource(row: ModelAssignment | undefined): string | null {
 }
 
 function assignmentError(row: ModelAssignment | undefined): string | null {
-  return (row as RoutedAssignment | undefined)?.error?.trim() || null;
+  return row?.error?.trim() || null;
 }
 
 function pendingModel(row: ModelAssignment | undefined): string | null {
-  return (row as RoutedAssignment | undefined)?.pending_model?.trim() || null;
+  return row?.pending_model?.trim() || null;
 }
 
 /** Keep empty endpoints visible while grouping jobs by their serving machine. */
@@ -917,15 +895,16 @@ function modelOptions(
   // An assignment can outlive its catalogue entry. Keep its registry name selectable.
   const placements = new Map(assignments.map((row) => [row.target, {
     placement: row.placement,
-    location: (row as RoutedAssignment).location,
+    location: row.location,
   }]));
   for (const row of available ?? []) placements.set(row.model, {
     placement: row.placement,
-    location: (row as RoutedAvailableModel).location,
+    location: row.location,
   });
 
   const rows = Array.from(placements, ([model, details]) => ({
     model,
+    placement: details.placement,
     tier: tierOf(model, cloudProvider, details.placement, details.location),
   }))
     .sort((a, b) => {
@@ -934,7 +913,7 @@ function modelOptions(
     });
   return rows.map((row, index) => ({
     value: row.model,
-    label: modelLabel(row.model),
+    label: modelLabel(row.model, row.placement),
     ariaLabel: row.model,
     title: row.model,
     hint: TIER_META[row.tier].name,

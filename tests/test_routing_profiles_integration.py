@@ -52,6 +52,7 @@ def runtime(respx_mock, monkeypatch):
     monkeypatch.setattr(SecretStore, "get", lambda self, key: None)
     monkeypatch.setattr("chief_of_staff.api.security.current_token", lambda: TOKEN)
     monkeypatch.setattr("chief_of_staff.api.deps.lemonade_base_url", lambda: BASE)
+    monkeypatch.setattr("chief_of_staff.api.deps._lemonade_base_url", lambda **kwargs: BASE)
     names = {
         "Qwen3-8B-GGUF", "private-1", "private-2", "rank-1", "rank-2",
         "balanced-model", "turbo-model", "personal-model",

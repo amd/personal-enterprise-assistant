@@ -44,6 +44,29 @@ def deployment_file(tmp_path):
     return path
 
 
+def deployment_with_rank_defaults(tmp_path):
+    path = deployment_file(tmp_path)
+    document = json.loads(path.read_text(encoding="utf-8"))
+    for profile in ("private", "balanced", "turbo"):
+        document["routingProfiles"][profile]["rank"] = {
+            "kind": "local",
+            "model": f"{profile}-rank",
+        }
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def store_legacy_classify_override(db):
+    SettingsRepo(db).set_assignment_override(
+        Tag.CLASSIFY.value,
+        ModelSpec(
+            provider=Provider.LEMONADE,
+            model="legacy-classify",
+            max_tokens=1024,
+        ).model_dump(mode="json"),
+    )
+
+
 def test_fresh_startup_uses_the_deployment_default_and_switches_in_place(tmp_path, monkeypatch):
     monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(deployment_file(tmp_path)))
     settings = Settings(data_dir=tmp_path)
@@ -70,6 +93,75 @@ def test_profile_defaults_start_before_a_database_exists(tmp_path, monkeypatch):
 
     assert settings.models.assignments[Tag.CLASSIFY].model == "balanced-model"
     assert settings.db_path.is_file()
+
+
+def test_headless_upgrade_keeps_flat_classify_on_provisional_balanced_profile(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(deployment_with_rank_defaults(tmp_path)))
+    settings = Settings(data_dir=tmp_path)
+    db = connect(settings.db_path)
+    migrate(db)
+    store_legacy_classify_override(db)
+
+    hydrate_from_disk(settings)
+
+    assert settings.models.assignments[Tag.CLASSIFY].model == "legacy-classify"
+    assert settings.models.assignments[Tag.RANK].model == "balanced-rank"
+
+    activate_profile(settings, db, "private")
+    assert settings.models.assignments[Tag.CLASSIFY].model == "private-model"
+    assert settings.models.assignments[Tag.RANK].model == "private-rank"
+    activate_profile(settings, db, "balanced")
+
+    assert settings.models.assignments[Tag.CLASSIFY].model == "legacy-classify"
+    assert settings.models.assignments[Tag.RANK].model == "balanced-rank"
+
+
+def test_late_import_moves_an_automatic_seed_from_balanced_to_selected_profile(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(deployment_with_rank_defaults(tmp_path)))
+    settings = Settings(data_dir=tmp_path)
+    db = connect(settings.db_path)
+    migrate(db)
+    store_legacy_classify_override(db)
+    hydrate_from_disk(settings)
+
+    import_browser_preferences(settings, db, "turbo", {})
+
+    state = routing_state(db)
+    assert state.selected == "turbo"
+    assert state.overrides["turbo"][Tag.CLASSIFY.value]["model"] == "legacy-classify"
+    assert Tag.CLASSIFY.value not in state.overrides.get("balanced", {})
+    assert settings.models.assignments[Tag.CLASSIFY].model == "legacy-classify"
+    assert settings.models.assignments[Tag.RANK].model == "turbo-rank"
+
+    activate_profile(settings, db, "balanced")
+
+    assert settings.models.assignments[Tag.CLASSIFY].model == "balanced-model"
+    assert settings.models.assignments[Tag.RANK].model == "balanced-rank"
+
+
+def test_late_import_after_manual_switch_keeps_automatic_seed_on_balanced(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(deployment_with_rank_defaults(tmp_path)))
+    settings = Settings(data_dir=tmp_path)
+    db = connect(settings.db_path)
+    migrate(db)
+    store_legacy_classify_override(db)
+    hydrate_from_disk(settings)
+    activate_profile(settings, db, "private")
+
+    import_browser_preferences(settings, db, "turbo", {})
+
+    state = routing_state(db)
+    assert state.selected == "private"
+    assert state.overrides["balanced"][Tag.CLASSIFY.value]["model"] == "legacy-classify"
+    assert Tag.CLASSIFY.value not in state.overrides.get("private", {})
+    assert settings.models.assignments[Tag.CLASSIFY].model == "private-model"
+    assert settings.models.assignments[Tag.RANK].model == "private-rank"
 
 
 def test_a_late_browser_import_keeps_a_newer_server_selection(tmp_path, monkeypatch):

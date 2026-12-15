@@ -6,10 +6,14 @@ import { modelLabel } from "./modelLabel";
 
 describe("modelLabel", () => {
   it("puts a namespaced model before its provider", () => {
-    expect(modelLabel("gateway-a.gpt-6.1-sol")).toBe("gpt-6.1-sol · gateway-a");
+    expect(modelLabel("gateway-a.gpt-6.1-sol", "cloud")).toBe("gpt-6.1-sol · gateway-a");
   });
 
-  it("keeps a local model name unchanged", () => {
-    expect(modelLabel("Qwen3-8B-GGUF")).toBe("Qwen3-8B-GGUF");
+  it("keeps a dotted local model name unchanged", () => {
+    expect(modelLabel("Qwen3.5-8B-GGUF", "local")).toBe("Qwen3.5-8B-GGUF");
+  });
+
+  it("keeps an unverified pending model name unchanged", () => {
+    expect(modelLabel("gateway-a.gpt-6.1-sol")).toBe("gateway-a.gpt-6.1-sol");
   });
 });

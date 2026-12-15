@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from chief_of_staff.config import Settings, Tag, WireFormat
+from chief_of_staff.config import ModelSpec, Provider, Settings, Tag, WireFormat
 from chief_of_staff.deployment import ConnectionSpec
 from chief_of_staff.errors import AssignmentRejected
 from chief_of_staff.models import assignments
@@ -215,3 +215,24 @@ def test_tool_refusal_blocks_completion_before_any_dispatch(tmp_path, monkeypatc
         router.complete(Tag.CHAT, "synthetic request")
 
     assert posts == []
+
+
+def test_omitted_job_inherits_the_existing_global_cloud_provider(tmp_path, monkeypatch):
+    from chief_of_staff import config
+
+    _deployment(tmp_path, monkeypatch, {})
+    settings, _db = _runtime(tmp_path)
+    configured = Settings(data_dir=tmp_path / "configured")
+    configured.models.cloud_provider_name = "synthetic"
+    configured.models.assignments[Tag.CLASSIFY] = ModelSpec(
+        provider=Provider.CLOUD, model="inherited-model", budget_param="max_completion_tokens",
+    )
+    monkeypatch.setattr(config, "load_settings", lambda: configured)
+    assignments.hydrate_from_disk(settings)
+    entry = _cloud_entry("synthetic", "inherited-model")
+    monkeypatch.setattr(assignments, "choices", lambda *_args, **_kwargs: {entry.name: entry})
+
+    inherited = ensure_ready(settings.models, Tag.CLASSIFY, "http://synthetic.invalid")
+
+    assert inherited.provider_name == "synthetic"
+    assert inherited.model == "inherited-model"

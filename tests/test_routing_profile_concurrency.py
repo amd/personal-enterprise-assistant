@@ -97,3 +97,31 @@ def test_late_reassignment_cannot_overwrite_a_switched_profile(profile_settings,
     state = routing_state(db)
     assert state.selected == "private"
     assert state.overrides == {}
+
+
+def test_preparation_uses_the_verified_assignment_snapshot(profile_settings, monkeypatch):
+    from chief_of_staff.api.routes import model_activities
+    from chief_of_staff.api.schemas import ModelPrepareRequest
+    from chief_of_staff.models import profile_routing
+
+    settings, _db = profile_settings
+    verified = settings.models.assignments[Tag.CHAT]
+
+    def verify(models, tag, base_url, **kwargs):
+        models.assignments[tag] = verified.model_copy(update={"model": "not-verified"})
+        return verified
+
+    prepared = []
+
+    class Manager:
+        def prepare(self, required):
+            prepared.extend(row.model for row in required)
+            return []
+
+    monkeypatch.setattr(profile_routing, "ensure_ready", verify)
+    monkeypatch.setattr(model_activities, "coordinator", lambda _url: Manager())
+    model_activities.prepare(
+        ModelPrepareRequest(purpose="chat"), settings, "http://routing.invalid",
+    )
+    assert prepared == [verified.model]
+    assert settings.models.assignments[Tag.CHAT].model == "not-verified"

@@ -13,13 +13,8 @@ import {
 import { PROFILE_ORDER } from "./hero/profiles";
 import type { ModelStatus } from "../lib/types";
 
-interface RoutingState {
-  enabled: boolean;
-  browser_imported?: boolean;
-}
-
-function routingState(status: ModelStatus): RoutingState | null {
-  const routing = (status as ModelStatus & { routing?: RoutingState }).routing;
+function routingState(status: ModelStatus): NonNullable<ModelStatus["routing"]> | null {
+  const routing = status.routing;
   return routing?.enabled ? routing : null;
 }
 

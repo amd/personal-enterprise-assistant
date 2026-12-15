@@ -122,8 +122,8 @@ describe("ModelPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Model assigned to chat" }));
 
     const menu = within(screen.getByRole("listbox", { name: "Model assigned to chat" }));
-    expect(menu.getByText(modelLabel(first))).toBeTruthy();
-    expect(menu.getByText(modelLabel(second))).toBeTruthy();
+    expect(menu.getByText(modelLabel(first, "cloud"))).toBeTruthy();
+    expect(menu.getByText(modelLabel(second, "cloud"))).toBeTruthy();
     expect(menu.getByRole("option", { name: first })).toBeTruthy();
     expect(menu.getByRole("option", { name: second })).toBeTruthy();
   });

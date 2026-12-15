@@ -20,18 +20,6 @@ interface ModelPanelProps {
   isOverridden: (tag: string) => boolean;
 }
 
-type RoutedAssignment = ModelAssignment & {
-  source?: "override" | "deployment" | "build";
-  location?: "local" | "onprem" | "cloud";
-  available?: boolean;
-  error?: string | null;
-  pending_model?: string | null;
-};
-
-type RoutedAvailableModel = AvailableModel & {
-  location?: "local" | "onprem" | "cloud";
-};
-
 export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps) {
   const { data, isLoading, error } = useModels();
   const usage = useUsage();
@@ -58,7 +46,7 @@ export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps)
               row.target,
               row.placement,
               data.cloud_provider,
-              (row as RoutedAssignment).location,
+              row.location,
             )}
             onAssign={onAssign}
             onReset={onReset}
@@ -101,7 +89,7 @@ export function activityLabel(tag: string): string {
 export { PLACEMENT_TEXT, PLACEMENT_FILL } from "../lib/tone";
 import { PLACEMENT_TEXT } from "../lib/tone";
 
-function modelDestination(target: string, placement: string, cloudProvider?: string, location?: string) {
+function modelDestination(target: string, placement: string, cloudProvider?: string, location?: string | null) {
   const tier = tierOf(target, cloudProvider, placement, location);
   if (tier === "onprem") return { label: TIER_META.onprem.name, Icon: HardDrives, color: PLACEMENT_TEXT.cloud };
   if (tier === "cloud") return { label: TIER_META.cloud.name, Icon: Cloud, color: PLACEMENT_TEXT.cloud };
@@ -133,7 +121,7 @@ function modelOptions(
   assignments: ModelAssignment[],
   cloudProvider?: string,
 ): SelectOption[] {
-  const rows: { model: string; placement: string }[] = available?.length
+  const rows: Array<Pick<AvailableModel, "model" | "placement" | "location">> = available?.length
     ? available
     : dedupeAssigned(assignments);
 
@@ -145,11 +133,11 @@ function modelOptions(
       row.model,
       row.placement,
       cloudProvider,
-      (row as RoutedAvailableModel).location,
+      row.location,
     );
     return {
       value: row.model,
-      label: modelLabel(row.model),
+      label: modelLabel(row.model, row.placement),
       ariaLabel: row.model,
       title: row.model,
       icon: <Icon size={11} className={`${color} shrink-0`} aria-label={label} />,
@@ -164,14 +152,18 @@ function modelOptions(
  * it was first seen with. */
 function dedupeAssigned(
   assignments: ModelAssignment[],
-): { model: string; placement: string }[] {
-  const placements = new Map<string, string>();
+): Array<Pick<AvailableModel, "model" | "placement" | "location">> {
+  const placements = new Map<string, Pick<AvailableModel, "model" | "placement" | "location">>();
   for (const row of assignments) {
-    if (!placements.has(row.target)) placements.set(row.target, row.placement);
+    if (!placements.has(row.target)) {
+      placements.set(row.target, {
+        model: row.target,
+        placement: row.placement,
+        location: row.location,
+      });
+    }
   }
-  return Array.from(placements.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([model, placement]) => ({ model, placement }));
+  return Array.from(placements.values()).sort((a, b) => a.model.localeCompare(b.model));
 }
 
 function AssignmentRow({
@@ -184,7 +176,6 @@ function AssignmentRow({
   overridden: boolean;
   switching: boolean;
 }) {
-  const routed = row as RoutedAssignment;
   const edit = useMutation({
     mutationFn: (model: string | null) =>
       model === null ? onReset(row.tag) : onAssign(row.tag, model),
@@ -193,9 +184,9 @@ function AssignmentRow({
   const failure = edit.isError
     ? (edit.variables === null ? resetReason : refusalReason)(edit.error, row.tag)
     : null;
-  const persistentError = routed.error?.trim() || null;
-  const pendingModel = routed.pending_model?.trim() || null;
-  const source = assignmentSource(routed.source);
+  const persistentError = row.error?.trim() || null;
+  const pendingModel = row.pending_model?.trim() || null;
+  const source = assignmentSource(row.source);
   return (
     <li className="space-y-2 py-3 text-xs">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -274,7 +265,7 @@ function AssignmentRow({
   );
 }
 
-function assignmentSource(source: RoutedAssignment["source"]): { label: string; title: string } | null {
+function assignmentSource(source: ModelAssignment["source"]): { label: string; title: string } | null {
   if (source === "override") return { label: "Personal choice", title: "Personal choice for this profile" };
   if (source === "deployment") return { label: "Installation default", title: "Default supplied with this installation" };
   if (source === "build") return { label: "App default", title: "Default supplied by this app build" };

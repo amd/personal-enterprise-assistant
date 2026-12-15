@@ -299,7 +299,7 @@ def _routing_status(
                 assignment.spec,
                 last_used=(
                     recorded.get(assignment.tag.value)
-                    if profile == state.selected and not state.legacy_pending
+                    if profile == state.selected
                     else None
                 ),
                 overridden=assignment.overridden,
@@ -321,7 +321,7 @@ def _routing_status(
             for assignment in plan
         ]
         profiles[profile] = {"assignments": rows}
-        if profile == state.selected and not state.legacy_pending:
+        if profile == state.selected:
             active_rows = rows
     return (
         {

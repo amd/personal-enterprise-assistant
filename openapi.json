@@ -136,6 +136,22 @@
             "title": "Downloaded",
             "type": "boolean"
           },
+          "location": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local",
+                  "cloud",
+                  "onprem"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -330,7 +346,6 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -1120,6 +1135,25 @@
             "title": "Label",
             "type": "string"
           },
+          "location": {
+            "default": "cloud",
+            "enum": [
+              "cloud",
+              "onprem"
+            ],
+            "title": "Location",
+            "type": "string"
+          },
+          "routes": {
+            "maxProperties": 32,
+            "patternProperties": {
+              "^[a-z][a-z0-9_-]{0,63}$": {
+                "$ref": "#/components/schemas/GatewayRoute"
+              }
+            },
+            "title": "Routes",
+            "type": "object"
+          },
           "tenantId": {
             "anyOf": [
               {
@@ -1577,6 +1611,31 @@
         "title": "GatewayProvider",
         "type": "object"
       },
+      "GatewayRoute": {
+        "additionalProperties": false,
+        "description": "One declared surface of a gateway connection using its verified key.",
+        "properties": {
+          "endpoint": {
+            "pattern": "^https://",
+            "title": "Endpoint",
+            "type": "string"
+          },
+          "location": {
+            "default": "cloud",
+            "enum": [
+              "cloud",
+              "onprem"
+            ],
+            "title": "Location",
+            "type": "string"
+          }
+        },
+        "required": [
+          "endpoint"
+        ],
+        "title": "GatewayRoute",
+        "type": "object"
+      },
       "GitHubCredential": {
         "description": "A pasted GitHub token.\n\nA bare ``str`` with **no** constraints, and that is load-bearing rather\nthan lazy. Pydantic v2 puts the offending value verbatim into ``input`` on\na validation error, so any ``min_length``, ``pattern`` or\n``strip_whitespace`` here turns a 422 into a response body containing the\nwhole credential. Emptiness is checked in the domain layer instead, where\nthe answer is a fingerprint rather than an echo.",
         "properties": {
@@ -2022,6 +2081,17 @@
       },
       "ModelAssignment": {
         "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
           "last_used": {
             "anyOf": [
               {
@@ -2032,6 +2102,22 @@
               }
             ]
           },
+          "location": {
+            "anyOf": [
+              {
+                "enum": [
+                  "local",
+                  "cloud",
+                  "onprem"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
           "model": {
             "title": "Model",
             "type": "string"
@@ -2041,12 +2127,33 @@
             "title": "Overridden",
             "type": "boolean"
           },
+          "pending_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Model"
+          },
           "placement": {
             "enum": [
               "local",
               "cloud"
             ],
             "title": "Placement",
+            "type": "string"
+          },
+          "source": {
+            "default": "build",
+            "enum": [
+              "build",
+              "deployment",
+              "override"
+            ],
+            "title": "Source",
             "type": "string"
           },
           "tag": {
@@ -2122,6 +2229,54 @@
         "title": "ModelPrepareResponse",
         "type": "object"
       },
+      "ModelProfileImportRequest": {
+        "description": "One-time transfer of the prior browser-only profile preferences.",
+        "properties": {
+          "overrides": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Overrides",
+            "type": "object"
+          },
+          "selected": {
+            "enum": [
+              "private",
+              "balanced",
+              "turbo"
+            ],
+            "title": "Selected",
+            "type": "string"
+          }
+        },
+        "required": [
+          "selected"
+        ],
+        "title": "ModelProfileImportRequest",
+        "type": "object"
+      },
+      "ModelProfileRequest": {
+        "description": "The server-owned profile that schedules and dispatches work.",
+        "properties": {
+          "profile": {
+            "enum": [
+              "private",
+              "balanced",
+              "turbo"
+            ],
+            "title": "Profile",
+            "type": "string"
+          }
+        },
+        "required": [
+          "profile"
+        ],
+        "title": "ModelProfileRequest",
+        "type": "object"
+      },
       "ModelStatus": {
         "properties": {
           "assignments": {
@@ -2141,6 +2296,16 @@
           "cloud_provider": {
             "title": "Cloud Provider",
             "type": "string"
+          },
+          "routing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoutingStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2515,6 +2680,68 @@
           "at"
         ],
         "title": "RouteUse",
+        "type": "object"
+      },
+      "RoutingProfileStatus": {
+        "properties": {
+          "assignments": {
+            "items": {
+              "$ref": "#/components/schemas/ModelAssignment"
+            },
+            "title": "Assignments",
+            "type": "array"
+          }
+        },
+        "required": [
+          "assignments"
+        ],
+        "title": "RoutingProfileStatus",
+        "type": "object"
+      },
+      "RoutingStatus": {
+        "properties": {
+          "browser_imported": {
+            "title": "Browser Imported",
+            "type": "boolean"
+          },
+          "default_profile": {
+            "enum": [
+              "private",
+              "balanced",
+              "turbo"
+            ],
+            "title": "Default Profile",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "profiles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RoutingProfileStatus"
+            },
+            "title": "Profiles",
+            "type": "object"
+          },
+          "selected": {
+            "enum": [
+              "private",
+              "balanced",
+              "turbo"
+            ],
+            "title": "Selected",
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "selected",
+          "default_profile",
+          "browser_imported",
+          "profiles"
+        ],
+        "title": "RoutingStatus",
         "type": "object"
       },
       "RunDetail": {
@@ -5984,9 +6211,103 @@
         ]
       }
     },
+    "/models/profile": {
+      "put": {
+        "description": "Persist and apply the profile that the user confirmed.",
+        "operationId": "select_profile_models_profile_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProfileRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Select Profile",
+        "tags": [
+          "models"
+        ]
+      }
+    },
+    "/models/profile/import": {
+      "post": {
+        "description": "Atomically bridge the retired browser picker exactly once.",
+        "operationId": "import_profile_preferences_models_profile_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelProfileImportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Import Profile Preferences",
+        "tags": [
+          "models"
+        ]
+      }
+    },
     "/models/{tag}": {
       "delete": {
-        "description": "Hand one task type back to the build's default model.\n\nThe in-app recovery for a stored assignment that no longer dispatches\n(issue #71). Unlike ``PUT`` it does not need Lemonade: the default is the\nmodel the build ships with, and an unreachable sidecar must not be what\nkeeps someone on a broken choice. Idempotent -- resetting a tag that was\nnever overridden re-applies its default and answers 200.",
+        "description": "Hand one task type back to its selected profile's supplied default.\n\nThe in-app recovery for a stored assignment that no longer dispatches\n(issue #71). Unlike ``PUT`` it does not need Lemonade: the default is the\nmodel the deployment/build supplies, and an unreachable sidecar must not\nbe what keeps someone on a broken choice. Idempotent -- resetting a tag\nthat was never overridden re-applies its default and answers 200.",
         "operationId": "reset_model_models__tag__delete",
         "parameters": [
           {

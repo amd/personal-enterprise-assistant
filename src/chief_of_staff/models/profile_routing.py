@@ -315,10 +315,12 @@ def _plan(
     pin_owners: bool,
 ) -> list[ProfileAssignment]:
     from ..config import load_settings
+    from .assignments import pinned
     from .configured_gateways import verified_accounts
 
     defaults = getattr(deployment.effective_routing_profiles, profile)
-    build_defaults = load_settings().models.assignments
+    build_models = load_settings().models
+    build_defaults = build_models.assignments
     accounts = verified_accounts(conn)
     assignments: list[ProfileAssignment] = []
     for name in ROUTING_TAG_NAMES:
@@ -337,13 +339,14 @@ def _plan(
             continue
         target = defaults.assignments().get(name)
         if target is None:
+            inherited = pinned(build_models, build_defaults[tag])
             assignments.append(
                 ProfileAssignment(
                     tag,
-                    build_defaults[tag],
+                    inherited,
                     "override" if pending else "build",
                     saved is not None or pending is not None,
-                    "local",
+                    "local" if inherited.provider is Provider.LEMONADE else "cloud",
                     pending_error
                     or ("Saved browser choice awaits validation." if pending else None),
                     pending,
@@ -422,6 +425,11 @@ def activate_profile(
             state, _ = _state_from(repo, deployment.default_profile)
             state.selected = profile
             state.selection_explicit = state.selection_explicit or explicit
+            if explicit and state.legacy_pending:
+                # Headless upgrades already seeded their flat choices into
+                # the initial profile. A manual switch confirms that owner.
+                state.legacy_pending = False
+                repo.clear_assignment_overrides()
             plan = _plan(settings, conn, deployment, state, profile, pin_owners=True)
             repo.set_routing_profiles(state.dump())
         for assignment in plan:
@@ -457,16 +465,14 @@ def hydrate_if_configured(settings: Settings, conn: sqlite3.Connection) -> tuple
         legacy = repo.assignment_overrides()
         if not exists:
             state.legacy_pending = bool(legacy)
+            for name, value in legacy.items():
+                if name in _PROFILE_TAGS:
+                    state.overrides.setdefault(state.selected, {})[name] = (
+                        _normalise_legacy_override(settings, name, value)
+                    )
             repo.set_routing_profiles(state.dump())
-        if state.legacy_pending and not state.browser_imported:
-            # An upgrade can still receive a browser import that identifies which
-            # old browser profile owned these flat overrides. Preserve its active
-            # working choices until that one-time bridge arrives.
-            from .assignments import hydrate
-
-            moved = hydrate(settings, conn)
-            _attach_runtime(settings, state, [])
-            return True, moved
+        # Supplied defaults apply to untouched jobs even when this user has
+        # never opened the desktop and has no browser preferences to import.
         plan = activate_profile(settings, conn, state.selected, explicit=False)
         from .assignments import hydrate_embedding_host
 
@@ -650,7 +656,15 @@ def import_browser_preferences(
             if state.browser_imported:
                 return plan_profile(settings, conn, state.selected, pin_owners=False)
             legacy = repo.assignment_overrides()
-            stale = state.selection_explicit or any(state.overrides.values())
+            stale = state.selection_explicit or (
+                not state.legacy_pending and any(state.overrides.values())
+            )
+            if state.legacy_pending and not stale:
+                # The browser can identify which old profile owned the flat
+                # active choices. Move only automatic upgrade seeds; explicit
+                # edits/switches have already confirmed their profile owner.
+                for tag in legacy:
+                    state.overrides.get(state.selected, {}).pop(tag, None)
             for profile, rows in imported.items():
                 pending = state.pending.setdefault(profile, {})
                 saved = state.overrides.get(profile, {})
@@ -773,6 +787,10 @@ def store_profile_override(
         raise ValueError("Unknown routing profile.")
     repo = SettingsRepo(conn)
     state, _ = _state_from(repo, deployment.default_profile)
+    state.selection_explicit = True
+    if state.legacy_pending:
+        state.legacy_pending = False
+        repo.clear_assignment_overrides()
     state.overrides.setdefault(profile, {})[tag] = spec
     state.pending.get(profile, {}).pop(tag, None)
     state.pending_errors.get(profile, {}).pop(tag, None)
@@ -787,6 +805,10 @@ def clear_profile_override(conn: sqlite3.Connection, profile: str, tag: str) -> 
         raise ValueError("Unknown routing profile.")
     repo = SettingsRepo(conn)
     state, _ = _state_from(repo, deployment.default_profile)
+    state.selection_explicit = True
+    if state.legacy_pending:
+        state.legacy_pending = False
+        repo.clear_assignment_overrides()
     state.overrides.get(profile, {}).pop(tag, None)
     state.pending.get(profile, {}).pop(tag, None)
     state.pending_errors.get(profile, {}).pop(tag, None)
