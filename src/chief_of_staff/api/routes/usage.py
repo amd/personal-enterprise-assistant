@@ -297,7 +297,7 @@ def _cross_check(log: LogReport, ledger_cloud_input: int) -> dict[str, Any]:
 
 @router.post("/usage/export", response_model=UsageExport)
 def export_weekly_usage(conn: Db, settings: Config) -> UsageExport:
-    """Save the seven local calendar days shown in Tokens, including today."""
+    """Save By task and Timed calls in one Excel workbook for the displayed week."""
     try:
         now = utc_now()
         since = usage_window(now, settings.timezone).start_at
@@ -309,7 +309,6 @@ def export_weekly_usage(conn: Db, settings: Config) -> UsageExport:
         raise HTTPException(500, "Could not save usage export to Downloads.") from exc
     return UsageExport(
         path=str(exported.path),
-        timing_path=str(exported.timing_path) if exported.timing_path else None,
         week_start=exported.week_start,
         week_end=exported.week_end,
         report_id=exported.report_id,

@@ -45,7 +45,7 @@ const REPORT = {
 };
 
 const EXPORT = {
-  path: "C:\\Users\\Example\\Downloads\\chief-of-staff-usage-2026-10-05.csv",
+  path: "C:\\Users\\Example\\Downloads\\chief-of-staff-usage-2026-10-05.xlsx",
   week_start: "2026-10-05",
   week_end: "2026-10-12",
   report_id: "report-2026-10-05",
@@ -68,21 +68,21 @@ describe("UsageBar weekly export", () => {
   it("opens from the keyboard and moves focus to the export control", async () => {
     renderWithClient(<UsageBar />);
     const trigger = await screen.findByRole("button", {
-      name: "Token usage for Oct 5 - Oct 12. Open details and weekly CSV export.",
+      name: "Token usage for Oct 5 - Oct 12. Open details and weekly Excel export.",
     });
 
     fireEvent.focus(trigger);
     const dialog = await screen.findByRole("dialog", { name: /Token usage/ });
     fireEvent.keyDown(trigger, { key: "Tab" });
 
-    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Export CSV" }));
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Export to Excel" }));
   });
 
   it("keeps focus while saving and refuses duplicate exports across close and reopen", async () => {
     let complete: ((value: typeof EXPORT) => void) | undefined;
     vi.mocked(api.exportUsage).mockReturnValue(new Promise((resolve) => { complete = resolve; }) as never);
     const dialog = await openUsage();
-    const control = within(dialog).getByRole("button", { name: "Export CSV" });
+    const control = within(dialog).getByRole("button", { name: "Export to Excel" });
 
     control.focus();
     fireEvent.click(control);
@@ -105,11 +105,11 @@ describe("UsageBar weekly export", () => {
     expect(revealItemInDir).toHaveBeenCalledTimes(1);
   });
 
-  it("reveals the saved CSV from an icon in the title and omits the footer", async () => {
+  it("reveals the saved workbook from an icon in the title and omits the footer", async () => {
     vi.mocked(api.exportUsage).mockResolvedValue(EXPORT as never);
     const dialog = await openUsage();
-    const button = within(dialog).getByRole("button", { name: "Export CSV" });
-    expect(button.title).toBe("Export CSV");
+    const button = within(dialog).getByRole("button", { name: "Export to Excel" });
+    expect(button.title).toBe("Export to Excel");
     expect(button.textContent).toBe("");
     expect(button.closest("header")?.textContent).toContain("Token usage");
     expect(within(dialog).queryByText("Weekly CSV")).toBeNull();
@@ -120,19 +120,11 @@ describe("UsageBar weekly export", () => {
     expect(within(dialog).queryByText(EXPORT.path)).toBeNull();
   });
 
-  it("selects both files when the export includes timed calls", async () => {
-    const timing_path = EXPORT.path.replace(".csv", ".timed-calls.csv");
-    vi.mocked(api.exportUsage).mockResolvedValue({ ...EXPORT, timing_path });
-    const dialog = await openUsage();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Export CSV" }));
-    await waitFor(() => expect(revealItemInDir).toHaveBeenCalledWith([EXPORT.path, timing_path]));
-  });
-
   it("keeps the saved path available if Explorer fails", async () => {
     vi.mocked(api.exportUsage).mockResolvedValue(EXPORT as never);
     vi.mocked(revealItemInDir).mockRejectedValueOnce(new Error("Explorer unavailable"));
     const dialog = await openUsage();
-    fireEvent.click(within(dialog).getByRole("button", { name: "Export CSV" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Export to Excel" }));
     expect((await within(dialog).findByRole("alert")).textContent).toContain(EXPORT.path);
     expect(api.exportUsage).toHaveBeenCalledTimes(1);
   });
@@ -141,10 +133,10 @@ describe("UsageBar weekly export", () => {
     vi.mocked(api.exportUsage).mockRejectedValue(new Error("disk full"));
     const dialog = await openUsage();
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "Export CSV" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Export to Excel" }));
 
     expect((await within(dialog).findByRole("alert")).textContent).toBe(
-      "Could not export the weekly CSV. Check Downloads before trying again.",
+      "Could not export the weekly workbook. Check Downloads before trying again.",
     );
     expect(revealItemInDir).not.toHaveBeenCalled();
   });

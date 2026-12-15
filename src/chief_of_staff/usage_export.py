@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import csv
 import json
 import sqlite3
 from contextlib import suppress
@@ -23,6 +22,8 @@ from .storage.settings_repo import SettingsRepo
 from .time_utils import isoformat, utc_now
 
 if TYPE_CHECKING:
+    from openpyxl.worksheet.worksheet import Worksheet
+
     from .api.schemas import CallMetrics
 
 ACTIVITY_LABELS: dict[str, str] = json.loads(
@@ -44,7 +45,7 @@ TIMING_FIELDS = ("Kind", "Count", "Total time (ms)", "Failed calls", *DATES)
 
 
 class UsageExportWriteError(OSError):
-    """The CSV could not be saved for the person who requested it."""
+    """The workbook could not be saved for the person who requested it."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,13 +71,12 @@ class Week:
 
 @dataclass(frozen=True, slots=True)
 class UsageExport:
-    """The saved CSV and the reporting range it represents."""
+    """The saved workbook and the reporting range it represents."""
 
     path: Path
     week_start: date
     week_end: date
     report_id: str
-    timing_path: Path | None
 
 
 def usage_window(now: datetime, timezone: str, days: int = 7) -> Week:
@@ -97,61 +97,78 @@ def export_usage(
     metrics: CallMetrics | None = None,
 ) -> UsageExport:
     """Write the current seven-day ledger snapshot into ``downloads``."""
+    from openpyxl import Workbook
+
     exported_at = now or utc_now()
     week = usage_window(exported_at, timezone)
     source_id = SettingsRepo(conn).usage_export_source_id()
     report_id = str(uuid5(UUID(source_id), f"usage-export:{week.start}:{week.end}:{timezone}"))
-    metadata = {
-        "Start date": week.start.isoformat(),
-        "End date": (week.end - timedelta(days=1)).isoformat(),
-        "Exported at (UTC)": isoformat(exported_at),
-    }
+    # Excel dates have no time zone. Convert the instant to UTC before dropping the offset.
+    dates = (
+        week.start,
+        week.end - timedelta(days=1),
+        exported_at.astimezone(UTC).replace(tzinfo=None),
+    )
     rows = _aggregate(conn, week)
+    book = Workbook()
+    tasks = book.active
+    tasks.title = "By task"
+    tasks.append(FIELDNAMES)
+    for row in rows:
+        tasks.append([row[key] for key in FIELDNAMES[: -len(DATES)]] + list(dates))
+    # Timers cover whole stages and cannot be attributed to one task or location.
+    timed = book.create_sheet("Timed calls")
+    timed.append(TIMING_FIELDS)
+    if metrics is not None:
+        for kind, metric in (("Inference", metrics.inference_calls), ("Tools", metrics.tool_calls)):
+            timed.append((kind, metric.count, metric.duration_ms, metric.failed, *dates))
+    _add_table(tasks, "ByTask")
+    _add_table(timed, "TimedCalls")
+
     path: Path | None = None
-    timing_path: Path | None = None
     try:
         with NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8-sig",
-            newline="",
+            mode="w+b",
             dir=downloads,
             prefix=f"Chief-of-Staff-usage-{week.start}-{report_id[:12]}-",
-            suffix=".csv",
+            suffix=".xlsx",
             delete=False,
         ) as exported:
             path = Path(exported.name)
-            writer = csv.DictWriter(exported, fieldnames=FIELDNAMES)
-            writer.writeheader()
-            for row in rows:
-                writer.writerow({**metadata, **row})
-        # Timers cover whole stages, so never attribute them to a task or location.
-        if metrics is not None:
-            with path.with_suffix(".timed-calls.csv").open(
-                "x", encoding="utf-8-sig", newline=""
-            ) as timed:
-                timing_path = Path(timed.name)
-                writer = csv.DictWriter(timed, fieldnames=TIMING_FIELDS)
-                writer.writeheader()
-                for kind, metric in (
-                    ("Inference", metrics.inference_calls),
-                    ("Tools", metrics.tool_calls),
-                ):
-                    writer.writerow(
-                        {
-                            **metadata,
-                            "Kind": kind,
-                            "Count": metric.count,
-                            "Total time (ms)": metric.duration_ms,
-                            "Failed calls": metric.failed,
-                        }
-                    )
+            book.save(exported)
     except OSError as exc:
-        for created in (path, timing_path):
-            if created is not None:
-                with suppress(OSError):
-                    created.unlink(missing_ok=True)
+        if path is not None:
+            with suppress(OSError):
+                path.unlink(missing_ok=True)
         raise UsageExportWriteError("Could not write usage export.") from exc
-    return UsageExport(path, week.start, week.end, report_id, timing_path)
+    return UsageExport(path, week.start, week.end, report_id)
+
+
+def _add_table(sheet: Worksheet, name: str) -> None:
+    from openpyxl.worksheet.table import Table, TableStyleInfo
+
+    # An empty Excel table has one blank data row, not a zero measurement.
+    last = sheet.cell(max(sheet.max_row, 2), sheet.max_column)
+    table = Table(displayName=name, ref=f"A1:{last.coordinate}")
+    table.tableStyleInfo = TableStyleInfo(name="TableStyleMedium2", showRowStripes=True)
+    sheet.add_table(table)
+    sheet.freeze_panes = "A2"
+    for header, *cells in sheet.columns:
+        width = max(15, len(header.value) + 6)
+        for cell in cells:
+            if isinstance(cell.value, str):
+                # Treat task labels as literal text even if they start with '='.
+                cell.data_type = "s"
+                width = max(width, len(cell.value) + 3)
+            elif isinstance(cell.value, datetime):
+                cell.number_format = "yyyy-mm-dd hh:mm:ss.000"
+                width = 29
+            elif isinstance(cell.value, date):
+                cell.number_format = "yyyy-mm-dd"
+            elif isinstance(cell.value, int):
+                cell.number_format = "#,##0"
+                width = max(width, len(f"{cell.value:,}") + 3)
+        sheet.column_dimensions[header.column_letter].width = min(width, 60)
 
 
 def _aggregate(conn: sqlite3.Connection, week: Week) -> list[dict[str, str | int]]:
@@ -193,8 +210,8 @@ def _aggregate(conn: sqlite3.Connection, week: Week) -> list[dict[str, str | int
         output_tokens = int(record["output_tokens"])
         rows.append(
             {
-                "Task": _safe_cell(label),
-                "Location": _safe_cell(str(record["placement"]).capitalize()),
+                "Task": label,
+                "Location": str(record["placement"]).capitalize(),
                 "Model calls": int(record["calls"]),
                 "Input": input_tokens,
                 "Cached input": int(record["cached_input_tokens"]),
@@ -203,10 +220,3 @@ def _aggregate(conn: sqlite3.Connection, week: Week) -> list[dict[str, str | int
             }
         )
     return rows
-
-
-def _safe_cell(value: str) -> str:
-    """Keep a value from becoming an Excel formula when the CSV opens."""
-    if value.lstrip().startswith(("=", "+", "-", "@")):
-        return f"'{value}"
-    return value

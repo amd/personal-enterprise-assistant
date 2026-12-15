@@ -1,11 +1,10 @@
 # Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
 
-"""A seven-day CSV is a portable usage report."""
+"""A seven-day workbook is a portable usage report."""
 
 from __future__ import annotations
 
-import csv
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -14,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
+from openpyxl import Workbook, load_workbook
 
 import chief_of_staff.usage_export as usage_export
 from chief_of_staff.api.app import create_app
@@ -63,13 +63,28 @@ def client(settings, db):
         yield test_client
 
 
-def csv_rows(path: Path) -> list[dict[str, str]]:
-    with path.open(encoding="utf-8-sig", newline="") as exported:
-        return list(csv.DictReader(exported))
+def sheet_rows(path: Path, sheet="By task"):
+    book = load_workbook(path)
+    assert book.sheetnames == ["By task", "Timed calls"]
+    ws = book[sheet]
+    assert ws.freeze_panes == "A2"
+    [table] = ws.tables.values()
+    assert table.displayName == {"By task": "ByTask", "Timed calls": "TimedCalls"}[sheet]
+    assert table.ref == f"A1:{ws.cell(max(2, ws.max_row), ws.max_column).coordinate}"
+    assert table.autoFilter.ref == table.ref
+    assert table.tableStyleInfo.name.startswith("TableStyle")
+    assert ws.auto_filter.ref is None
+    assert all(cell.data_type != "f" for row in ws for cell in row)
+    headers, *rows = ws.values
+    return [
+        dict(zip(headers, row, strict=True))
+        for row in rows
+        if any(value is not None for value in row)
+    ]
 
 
-def rows_by_task_and_location(path: Path) -> dict[tuple[str, str], dict[str, str]]:
-    return {(row["Task"], row["Location"]): row for row in csv_rows(path)}
+def rows_by_task_and_location(path: Path):
+    return {(row["Task"], row["Location"]): row for row in sheet_rows(path)}
 
 
 def test_window_includes_today_and_six_previous_local_days():
@@ -120,11 +135,11 @@ def test_export_uses_the_half_open_local_week_and_exact_additive_totals(db, down
     }
     cloud = rows_by_task_and_location(exported.path)[("Ranking sources", "Cloud")]
     assert "Units" not in cloud
-    assert cloud["Model calls"] == "5"
-    assert cloud["Input"] == "30"
-    assert cloud["Cached input"] == "5"
-    assert cloud["Output"] == "3"
-    assert cloud["Tokens"] == "33"
+    assert cloud["Model calls"] == 5
+    assert cloud["Input"] == 30
+    assert cloud["Cached input"] == 5
+    assert cloud["Output"] == 3
+    assert cloud["Tokens"] == 33
 
 
 def test_reexports_share_one_report_identity_and_keep_the_latest_snapshot(db, downloads):
@@ -141,8 +156,8 @@ def test_reexports_share_one_report_identity_and_keep_the_latest_snapshot(db, do
     second_row = rows_by_task_and_location(second.path)[("Ranking sources", "Cloud")]
     assert "Source ID" not in first_row and "Report ID" not in first_row
     assert first.report_id[:12] in first.path.name and first.report_id[:12] in second.path.name
-    assert first_row["Input"] == "5"
-    assert second_row["Input"] == "12"
+    assert first_row["Input"] == 5
+    assert second_row["Input"] == 12
 
 
 def test_export_aggregates_every_ledger_row_beyond_the_usage_view_limit(db, downloads):
@@ -162,11 +177,11 @@ def test_export_aggregates_every_ledger_row_beyond_the_usage_view_limit(db, down
         ("Ranking sources", "Cloud")
     ]
 
-    assert row["Model calls"] == str(count)
-    assert row["Input"] == str(count * 2)
-    assert row["Cached input"] == str(count)
-    assert row["Output"] == str(count * 3)
-    assert row["Tokens"] == str(count * 5)
+    assert row["Model calls"] == count
+    assert row["Input"] == count * 2
+    assert row["Cached input"] == count
+    assert row["Output"] == count * 3
+    assert row["Tokens"] == count * 5
 
 
 def test_source_identity_is_stable_across_connections_and_distinct_per_database(
@@ -196,11 +211,11 @@ def test_source_identity_is_stable_across_connections_and_distinct_per_database(
 
 def test_empty_week_is_one_zero_row_and_tags_cannot_be_excel_formulas(db, downloads):
     empty = export_usage(db, downloads, now=NOW)
-    assert list(csv_rows(empty.path)[0]) == list(FIELDNAMES)
-    [empty_row] = csv_rows(empty.path)
+    assert list(sheet_rows(empty.path)[0]) == list(FIELDNAMES)
+    [empty_row] = sheet_rows(empty.path)
     assert empty_row["Task"] == "No token records"
-    assert empty.timing_path is None
-    assert empty_row["Location"] == ""
+    assert sheet_rows(empty.path, "Timed calls") == []
+    assert empty_row["Location"] is None
     measures = (
         "Model calls",
         "Input",
@@ -208,27 +223,22 @@ def test_empty_week_is_one_zero_row_and_tags_cannot_be_excel_formulas(db, downlo
         "Output",
         "Tokens",
     )
-    assert all(empty_row[name] == "0" for name in measures)
+    assert all(empty_row[name] == 0 for name in measures)
 
     TokenUsageRepo(db).record("=SUM(1,1)", "local", at=usage_window(NOW, "UTC").start_at)
-    [row] = csv_rows(export_usage(db, downloads, now=NOW).path)
-    assert row["Task"] == "'=SUM(1,1)"
+    [row] = sheet_rows(export_usage(db, downloads, now=NOW).path)
+    assert row["Task"] == "=SUM(1,1)"
 
 
-def test_failed_csv_write_removes_only_its_partial_file(db, downloads, monkeypatch):
+def test_failed_workbook_write_removes_only_its_partial_file(db, downloads, monkeypatch):
     created: list[Path] = []
 
-    class FailingWriter:
-        def __init__(self, exported, **_kwargs):
-            created.append(Path(exported.name))
+    def fail_save(_book, exported):
+        created.append(Path(exported.name))
+        exported.write(b"partial")
+        raise OSError("disk full")
 
-        def writeheader(self):
-            return None
-
-        def writerow(self, _row):
-            raise OSError("disk full")
-
-    monkeypatch.setattr(usage_export.csv, "DictWriter", FailingWriter)
+    monkeypatch.setattr(Workbook, "save", fail_save)
 
     with pytest.raises(usage_export.UsageExportWriteError):
         export_usage(db, downloads, now=NOW)
@@ -237,7 +247,7 @@ def test_failed_csv_write_removes_only_its_partial_file(db, downloads, monkeypat
     assert not created[0].exists()
 
 
-def test_query_failure_does_not_create_a_header_only_csv(db, downloads, monkeypatch):
+def test_query_failure_does_not_create_a_partial_workbook(db, downloads, monkeypatch):
     def fail_aggregation(*_args, **_kwargs):
         raise sqlite3.OperationalError("database is locked")
 
@@ -249,7 +259,7 @@ def test_query_failure_does_not_create_a_header_only_csv(db, downloads, monkeypa
     assert list(downloads.iterdir()) == []
 
 
-def test_usage_export_route_requires_authentication_and_writes_utf8_csv(
+def test_usage_export_route_requires_authentication_and_writes_one_workbook(
     client, downloads, monkeypatch
 ):
     assert client.post("/usage/export").status_code == 401
@@ -261,7 +271,11 @@ def test_usage_export_route_requires_authentication_and_writes_utf8_csv(
     body = response.json()
     assert body["week_start"] < body["week_end"]
     assert Path(body["path"]).parent == downloads
-    assert Path(body["path"]).read_bytes().startswith(b"\xef\xbb\xbf")
+    path = Path(body["path"])
+    assert list(downloads.iterdir()) == [path]
+    assert path.suffix == ".xlsx"
+    assert "timing_path" not in body
+    sheet_rows(path)
 
 
 def test_usage_export_route_sanitizes_download_failures(client, tmp_path, monkeypatch):
@@ -302,7 +316,7 @@ def test_export_matches_panel_including_today_and_separates_timing(
     )
     panel = client.get("/usage", headers=AUTH).json()
     result = client.post("/usage/export", headers=AUTH).json()
-    rows = csv_rows(Path(result["path"]))
+    rows = sheet_rows(Path(result["path"]))
     assert list(rows[0]) == [
         "Task",
         "Location",
@@ -319,19 +333,24 @@ def test_export_matches_panel_including_today_and_separates_timing(
         ("Chat", r["placement"].capitalize(), r["calls"]) for r in panel["by_tag"]
     ]
     assert sum(int(r["Tokens"]) for r in rows) == 81
-    timing = Path(result["timing_path"])
-    assert timing == Path(result["path"]).with_suffix(".timed-calls.csv")
-    assert [
-        (r["Kind"], r["Count"], r["Failed calls"], r["Total time (ms)"]) for r in csv_rows(timing)
-    ] == [("Inference", "3", "1", "1200"), ("Tools", "2", "0", "400")]
-    assert all(r["Exported at (UTC)"].endswith("Z") for r in rows)
+    assert list(downloads.iterdir()) == [Path(result["path"])]
+    timed = sheet_rows(Path(result["path"]), "Timed calls")
+    assert [(r["Kind"], r["Count"], r["Failed calls"], r["Total time (ms)"]) for r in timed] == [
+        ("Inference", 3, 1, 1200),
+        ("Tools", 2, 0, 400),
+    ]
+    for row in rows + timed:
+        assert row["Start date"].date().isoformat() == result["week_start"]
+        assert (row["End date"].date() + timedelta(days=1)).isoformat() == result["week_end"]
+        assert isinstance(row["Exported at (UTC)"], datetime)
+        assert row["Exported at (UTC)"] == rows[0]["Exported at (UTC)"]
 
 
 def test_task_labels_and_order_match_the_panel(db, downloads):
     repo = TokenUsageRepo(db)
     for tag in ("associate", "dictate", "classify", "extract", "code_review", "summarize"):
         repo.record(tag, "local", at=NOW)
-    rows = csv_rows(export_usage(db, downloads, now=NOW).path)
+    rows = sheet_rows(export_usage(db, downloads, now=NOW).path)
     assert [r["Task"] for r in rows] == [
         "Data ingestion",
         "Searching",

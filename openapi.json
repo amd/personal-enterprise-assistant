@@ -3597,17 +3597,6 @@
             "title": "Report Id",
             "type": "string"
           },
-          "timing_path": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Timing Path"
-          },
           "week_end": {
             "description": "Exclusive end of the displayed date range.",
             "format": "date",
@@ -7137,7 +7126,7 @@
     },
     "/usage/export": {
       "post": {
-        "description": "Save the seven local calendar days shown in Tokens, including today.",
+        "description": "Save By task and Timed calls in one Excel workbook for the displayed week.",
         "operationId": "export_weekly_usage_usage_export_post",
         "responses": {
           "200": {

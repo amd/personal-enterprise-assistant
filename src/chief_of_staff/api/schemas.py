@@ -1197,7 +1197,6 @@ class UsageExport(BaseModel):
     path: str
     week_start: date
     week_end: date = Field(description="Exclusive end of the displayed date range.")
-    timing_path: str | None = None
     report_id: str
 
 

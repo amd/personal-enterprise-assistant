@@ -48,13 +48,13 @@ export function UsageBar() {
   const { data, isLoading, isError, refetch, isFetching } = useUsage();
   const [saving, setSaving] = useState(false);
   const [exportError, setExportError] = useState("");
-  const exportLabel = saving ? "Exporting…" : "Export CSV";
+  const exportLabel = saving ? "Exporting…" : "Export to Excel";
   // `aria-disabled` keeps the focused button in the card. A ref closes the
   // small gap before React renders its pending state, when a second click can
   // otherwise start a second file export.
   const exportInFlight = useRef(false);
 
-  async function exportCsv(): Promise<void> {
+  async function exportWorkbook(): Promise<void> {
     if (exportInFlight.current) return;
     exportInFlight.current = true;
     setSaving(true);
@@ -63,11 +63,11 @@ export function UsageBar() {
     try {
       const result = await api.exportUsage();
       path = result.path;
-      await revealItemInDir(result.timing_path ? [path, result.timing_path] : path);
+      await revealItemInDir(path);
     } catch {
       setExportError(path
-        ? `Could not open File Explorer. CSV saved to ${path}`
-        : "Could not export the weekly CSV. Check Downloads before trying again.");
+        ? `Could not open File Explorer. Workbook saved to ${path}`
+        : "Could not export the weekly workbook. Check Downloads before trying again.");
     } finally {
       exportInFlight.current = false;
       setSaving(false);
@@ -127,7 +127,7 @@ export function UsageBar() {
           title={exportLabel}
           aria-label={exportLabel}
           aria-disabled={saving}
-          onClick={() => void exportCsv()}
+          onClick={() => void exportWorkbook()}
           className="-my-1.5 -mr-1.5 grid size-7 shrink-0 place-items-center rounded-md text-zinc-600 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-zinc-700 dark:text-ink-primary dark:hover:bg-surface-recessed dark:focus-visible:outline-control"
         >
           {saving
@@ -142,7 +142,7 @@ export function UsageBar() {
         <button
           type="button"
           {...disclosure}
-          aria-label={`Token usage for ${label}. Open details and weekly CSV export.`}
+          aria-label={`Token usage for ${label}. Open details and weekly Excel export.`}
           className="block w-full rounded-md border-0 bg-transparent p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-700 dark:focus-visible:outline-control"
         >
           <Frame>

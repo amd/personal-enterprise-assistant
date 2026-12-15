@@ -1354,7 +1354,7 @@ export interface paths {
         put?: never;
         /**
          * Export Weekly Usage
-         * @description Save the seven local calendar days shown in Tokens, including today.
+         * @description Save By task and Timed calls in one Excel workbook for the displayed week.
          */
         post: operations["export_weekly_usage_usage_export_post"];
         delete?: never;
@@ -3128,8 +3128,6 @@ export interface components {
             path: string;
             /** Report Id */
             report_id: string;
-            /** Timing Path */
-            timing_path?: string | null;
             /**
              * Week End
              * Format: date
