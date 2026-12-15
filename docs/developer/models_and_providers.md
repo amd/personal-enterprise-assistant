@@ -16,7 +16,7 @@ installation and use the model picker to select a model available to that instal
 Search embeddings are not a tag; they use `ModelSettings.embedding_model`
 (`nomic-embed-text-v1-GGUF` by default) on `/api/v1/embeddings`.
 
-All eight jobs start with the local `Qwen3-8B-GGUF` model. Private, Balanced and
+All seven jobs start with the local `Qwen3-8B-GGUF` model. Private, Balanced and
 Turbo each remember their own per-job choices on this device.
 
 Assignments can be changed in **Settings → Models**, in Demo mode, or via

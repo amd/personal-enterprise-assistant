@@ -356,6 +356,6 @@ def test_task_labels_and_order_match_the_panel(db, downloads):
         "Searching",
         "Summarizing",
         "Code review",
-        "Voice",
         "Assigning projects",
+        "Dictate",
     ]

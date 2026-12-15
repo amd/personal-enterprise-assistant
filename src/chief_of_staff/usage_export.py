@@ -29,7 +29,8 @@ if TYPE_CHECKING:
 ACTIVITY_LABELS: dict[str, str] = json.loads(
     Path(__file__).with_name("activity_labels.json").read_text(encoding="utf-8")
 )
-TASK_ORDER = {tag.value: index for index, tag in enumerate(Tag)}
+# Match useModels: historical dictation appears after the active assignments.
+TASK_ORDER = {tag.value: index for index, tag in enumerate(Tag) if tag != Tag.DICTATE}
 DATES = ("Start date", "End date", "Exported at (UTC)")
 FIELDNAMES = (
     "Task",

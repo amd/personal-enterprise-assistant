@@ -78,7 +78,7 @@ of them and come back later from **Settings → Onboarding**.
 | **Jira** | For Jira Cloud, your site URL, account email and classic API token. For an organization-managed connection, follow the displayed instructions | — |
 | **Hacker News** | Nothing. Choose topics to follow | — |
 
-All eight jobs start with the local `Qwen3-8B-GGUF` model. Connect a gateway if
+All seven jobs start with the local `Qwen3-8B-GGUF` model. Connect a gateway if
 you want to assign one of its models to a job.
 
 ## 3. Choose what to watch, then sync
@@ -164,7 +164,7 @@ It also installs and runs on other PCs, with two limits:
 - **Local models run more slowly** without the Ryzen AI NPU.
 
 On a slower machine, open **Settings → Models**, choose a profile, and assign
-cloud models to the jobs you want to run remotely. Dictation cleanup runs locally.
+cloud models to the jobs you want to run remotely. Dictation uses local speech recognition.
 
 ## Where your data goes
 

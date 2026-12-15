@@ -524,10 +524,8 @@ function Figure({
  *
  * - An assigned tag with no row in `by_tag` has no token records in this window.
  *   Each missing value gets a dash to distinguish it from a measured zero.
- * - A row whose tag matches no assignment is kept and marked. `dictate` is
- *   live here today and exists in no `Tag` enum in this repo; it arrives from
- *   concurrent voice work. Dropping it would under-report real spend to make
- *   the table tidy.
+ * - Keep historical records such as dictation after their assignment is retired.
+ *   Dropping them would under-report usage.
  *
  * Matching is on the raw wire string. There is no enum to narrow it to that
  * would survive the backend growing a tag before the UI is regenerated.

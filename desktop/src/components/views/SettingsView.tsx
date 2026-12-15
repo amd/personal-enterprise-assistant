@@ -321,13 +321,11 @@ function VoiceSection() {
       </div>
       <div className="mt-4 space-y-1.5 text-xs text-zinc-500 dark:text-ink-secondary">
         <p>
-          Cleanup uses the <code className="font-mono">dictate</code> task type with a
-          supported local, non-thinking model at temperature zero. Speech recognition
-          and transcript cleanup are separate model operations.
+          Recording starts as soon as the microphone opens. The speech model loads
+          while you speak. Stop recording to insert the transcript directly into your draft.
         </p>
         <p>
-          Model preparation appears in the global activity control at the top right.
-          Dictation waits without recording until its models are usable. The selected
+          Check model preparation at the top right. The selected
           speech backend is explicit so it does not silently take over another
           feature's NPU slot.
         </p>

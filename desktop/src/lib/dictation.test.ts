@@ -5,16 +5,23 @@ import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { Recorder } from "./dictation";
 
 beforeEach(() => {
-  vi.stubGlobal("AudioContext", vi.fn());
+  vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:worklet"), revokeObjectURL: vi.fn() });
 });
 afterEach(() => vi.unstubAllGlobals());
 
 describe("WAV recorder lifecycle", () => {
   it("stops every track when permission arrives after discard", async () => {
+    const addModule = vi.fn(async () => {});
+    const close = vi.fn(async () => {});
+    vi.stubGlobal("AudioContext", class {
+      audioWorklet = { addModule };
+      close = close;
+    });
     let grant!: (stream: MediaStream) => void;
     vi.stubGlobal("navigator", { mediaDevices: { getUserMedia: vi.fn(() => new Promise<MediaStream>((resolve) => { grant = resolve; })) } });
     const recorder = new Recorder();
     const pending = recorder.start(vi.fn());
+    expect(addModule).toHaveBeenCalledOnce();
     recorder.discard();
     const first = { stop: vi.fn() };
     const second = { stop: vi.fn() };
@@ -22,7 +29,7 @@ describe("WAV recorder lifecycle", () => {
     await pending;
     expect(first.stop).toHaveBeenCalledOnce();
     expect(second.stop).toHaveBeenCalledOnce();
-    expect(AudioContext).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledOnce();
     expect(recorder.take().size).toBe(44);
   });
 
@@ -34,7 +41,6 @@ describe("WAV recorder lifecycle", () => {
       audioWorklet = { addModule: vi.fn(async () => { throw new Error("Worklet unavailable"); }) };
       close = close;
     });
-    vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:worklet"), revokeObjectURL: vi.fn() });
     const recorder = new Recorder();
     await expect(recorder.start(vi.fn())).rejects.toThrow("Worklet unavailable");
     expect(track.stop).toHaveBeenCalledOnce();

@@ -799,7 +799,7 @@ function modelOptions(
   }));
 }
 
-/** The full-width JOBS list: all eight tags, always in `JOB_ORDER`, each
+/** The full-width JOBS list: all active tags, always in `JOB_ORDER`, each
  * naming the machine it runs on and carrying the picker for its model. */
 function JobsSection({
   onAssign,
@@ -872,13 +872,12 @@ function JobsSection({
 
           The cost is the one the split was protecting against, and it is
           worth stating: a long job name now widens column 1 for BOTH halves.
-          With a closed eight-item vocabulary (`JOB_ORDER`) that is a fixed,
+          With a fixed vocabulary (`JOB_ORDER`) that is a fixed,
           inspectable layout rather than a risk.
 
           `JOB_ORDER` fills it row-major with no interleaving arithmetic --
           each row is `contents`, so three cells land per job and the pairs
-          fall out of document order. Eight jobs fill four rows exactly; an odd
-          count would leave the last row's right half empty, which is correct.
+          fall out of document order. Seven jobs leave the last row's right half empty, which is correct.
 
           No `divide-y` in this section -- rows separate by row-gap alone now
           that the per-row border felt overbearing. The rule between the

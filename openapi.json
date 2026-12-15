@@ -4190,7 +4190,7 @@
         "type": "object"
       },
       "VoiceTranscript": {
-        "description": "One dictation, both before and after the cleanup pass.\n\nOnly ``text`` is typed into the target window. ``transcript`` is carried\nanyway because a user told the wrong words were heard cannot otherwise\ntell a mis-hearing from a cleanup that rewrote a correct transcript, and\nthose have different remedies -- speak more clearly, or change the model\n``dictate`` is assigned to.",
+        "description": "Both fields contain the same speech transcript for client compatibility.",
         "properties": {
           "ms": {
             "title": "Ms",
@@ -7304,7 +7304,7 @@
     },
     "/voice/transcribe": {
       "post": {
-        "description": "A WAV in; the raw transcript and the cleaned text out.\n\n**Two failures here look identical and must not be reported alike**, which\nis the same reasoning hard constraint #13 records for GitHub's ambiguous\n403. \"Lemonade is not running\" and \"the ASR model was never pulled\" both\nproduce no transcript, and their remedies are opposite -- start a service,\nor download a model. An unreachable sidecar is the 503 raised by\n``lemonade_base_url`` before this body runs. An absent model is a 409: the\nserver answered 200 and is plainly up, so 503 would be a lie and retrying\nwould never help. The model's name is in the message because the overlay\nshows it verbatim and pulling it is the actual remedy.\n\nThe catalogue is checked *first*, before the audio is read. Uploading a\ncouple of megabytes of someone's speech to a server that cannot transcribe\nit spends their time and spools their voice through ``%TEMP%`` for\nnothing.",
+        "description": "Return the recognized speech directly in both text fields.\n\n**Two failures here look identical and must not be reported alike**, which\nis the same reasoning hard constraint #13 records for GitHub's ambiguous\n403. \"Lemonade is not running\" and \"the ASR model was never pulled\" both\nproduce no transcript, and their remedies are opposite -- start a service,\nor download a model. An unreachable sidecar is the 503 raised by\n``lemonade_base_url`` before this body runs. An absent model is a 409: the\nserver answered 200 and is plainly up, so 503 would be a lie and retrying\nwould never help. The model's name is in the message because the overlay\nshows it verbatim and pulling it is the actual remedy.\n\nThe catalogue is checked *first*, before the audio is read. Uploading a\ncouple of megabytes of someone's speech to a server that cannot transcribe\nit spends their time and spools their voice through ``%TEMP%`` for\nnothing.",
         "operationId": "transcribe_voice_transcribe_post",
         "requestBody": {
           "content": {

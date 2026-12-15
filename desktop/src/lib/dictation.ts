@@ -119,10 +119,7 @@ export class Recorder {
    * listening. */
   private abandoned = false;
 
-  /** Open the microphone and start buffering. `onLevel` is called for every
-   * block, which at 128 frames and 16 kHz is about every 8 ms. */
-  async start(onLevel: (level: number) => void): Promise<void> {
-    this.abandoned = false;
+  private async openStream(): Promise<MediaStream | undefined> {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
     });
@@ -132,20 +129,30 @@ export class Recorder {
     }
     this.stream = stream;
 
-    try {
-      const context = new AudioContext({ sampleRate: SAMPLE_RATE });
-      this.context = context;
+    return stream;
+  }
 
-      const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: "text/javascript" }));
-      try {
-        await context.audioWorklet.addModule(url);
-      } finally {
-        URL.revokeObjectURL(url);
-      }
-      if (this.abandoned) {
-        this.stop();
-        return;
-      }
+  private async prepareAudio(): Promise<AudioContext> {
+    const context = new AudioContext({ sampleRate: SAMPLE_RATE });
+    this.context = context;
+    const url = URL.createObjectURL(new Blob([PROCESSOR_SOURCE], { type: "text/javascript" }));
+    try {
+      await context.audioWorklet.addModule(url);
+      return context;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  /** Open the microphone and start buffering. `onLevel` is called for every
+   * block, which at 128 frames and 16 kHz is about every 8 ms. */
+  async start(onLevel: (level: number) => void): Promise<void> {
+    this.abandoned = false;
+    try {
+      // Compile the processor while Windows opens the device. Either can
+      // finish after cancellation, so each resource is owned as soon as it exists.
+      const [stream, context] = await Promise.all([this.openStream(), this.prepareAudio()]);
+      if (!stream || this.abandoned) return;
 
       const node = new AudioWorkletNode(context, "dictation");
       node.port.onmessage = (event: MessageEvent<Float32Array>) => {

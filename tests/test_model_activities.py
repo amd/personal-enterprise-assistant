@@ -71,14 +71,16 @@ def settle(manager: ModelActivities, status: str) -> dict[str, Any]:
     pytest.fail(f"Expected {status}, got {manager.snapshot()}")
 
 
-def test_fresh_jobs_share_one_local_model_with_chat_context_and_voice_cleanup():
-    from chief_of_staff.api.routes.model_activities import grouped_requirements
+def test_fresh_jobs_share_one_local_model_with_chat_context_without_voice_cleanup():
+    from chief_of_staff.api.routes.model_activities import grouped_requirements, requirements
     from chief_of_staff.config import DEFAULT_LOCAL_MODEL, Settings, Tag
-    from chief_of_staff.models.dictation import cleanup_parameters
 
     settings = Settings()
     assert set(settings.models.assignments) == set(Tag)
-    for purpose in ("voice", "chat", "pipeline"):
+    voice = requirements(settings, "voice")
+    assert [item.model for item in voice] == [settings.voice.asr_model]
+    assert grouped_requirements(settings, "voice", "http://fixture") == {"http://fixture": voice}
+    for purpose in ("chat", "pipeline"):
         group = grouped_requirements(settings, purpose, "http://fixture")["http://fixture"]
         jobs = [item for item in group if item.label == "chat"]
         assert len(jobs) == 1
@@ -86,11 +88,6 @@ def test_fresh_jobs_share_one_local_model_with_chat_context_and_voice_cleanup():
         assert job.model == DEFAULT_LOCAL_MODEL
         assert not job.cloud
         assert job.load_options == {"ctx_size": settings.lemonade.chat_context_size}
-        if purpose == "voice":
-            assert job.non_thinking
-            assert cleanup_parameters(job.model, local=True) == {
-                "chat_template_kwargs": {"enable_thinking": False}
-            }
 
 
 def test_concurrent_consumers_share_pull_and_unknown_progress(backend):

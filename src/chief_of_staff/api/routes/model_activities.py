@@ -23,12 +23,11 @@ router = APIRouter(prefix="/model-activities", tags=["model-activities"])
 def requirements(settings: Settings, purpose: str) -> list[ModelRequirement]:
     result: list[ModelRequirement] = []
     if purpose == "voice":
-        result.append(ModelRequirement(
+        return [ModelRequirement(
             settings.voice.asr_model, "transcription",
             load_options={"whispercpp_backend": settings.voice.whispercpp_backend,
                           "save_options": True},
-        ))
-        tags = [Tag.DICTATE]
+        )]
     elif purpose == "chat":
         tags = [Tag.CHAT]
     elif purpose == "pipeline":
@@ -55,8 +54,7 @@ def grouped_requirements(
 ) -> dict[str, list[ModelRequirement]]:
     result: dict[str, list[ModelRequirement]] = {}
     if purpose == "voice":
-        result.setdefault(base_url, []).append(requirements(settings, "voice")[0])
-        tags = [Tag.DICTATE]
+        return {base_url: requirements(settings, purpose)}
     elif purpose == "chat":
         tags = [Tag.CHAT]
     elif purpose == "pipeline":

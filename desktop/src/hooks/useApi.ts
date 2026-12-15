@@ -208,7 +208,13 @@ export function useSources() {
 }
 
 export function useModels() {
-  return useQuery({ queryKey: keys.models, queryFn: api.models, refetchInterval: 60_000 });
+  return useQuery({
+    queryKey: keys.models, queryFn: api.models, refetchInterval: 60_000,
+    // Older settings can still include the retired transcript cleanup job.
+    select: (status) => ({
+      ...status, assignments: status.assignments.filter((row) => row.tag !== "dictate"),
+    }),
+  });
 }
 
 /** Move a task type onto another model.

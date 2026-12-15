@@ -19,7 +19,7 @@ Open **Settings** at the bottom left. Select a section to change what the app wa
 
 Open **Settings → Models** and select a profile. All three profiles start with the local `Qwen3-8B-GGUF` model for every job. To customize a profile, choose a model beside the job you want to change. For example, changing **Ranking sources** in **Balanced** saves that choice on this device for the next time you select Balanced. The other profiles keep their own choices.
 
-Use the reset control beside a customized job to restore that profile’s default for that job. Dictation cleanup requires a supported local model in every profile.
+Use the reset control beside a customized job to restore that profile’s default for that job. Dictation uses the speech model selected in **Settings → Voice**.
 
 ## Connect mail accounts
 

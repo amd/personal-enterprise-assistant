@@ -24,7 +24,12 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
   vi.spyOn(document, "hasFocus").mockReturnValue(true);
-  vi.stubGlobal("AudioContext", vi.fn());
+  vi.stubGlobal("URL", { createObjectURL: vi.fn(() => "blob:worklet"), revokeObjectURL: vi.fn() });
+  vi.stubGlobal("AudioContext", class {
+    audioWorklet = { addModule: async () => {} };
+    close = vi.fn();
+  });
+  vi.stubGlobal("AudioWorkletNode", vi.fn());
 });
 afterEach(() => {
   cleanup();
@@ -54,7 +59,7 @@ async function pendingPermission() {
   const lateGrant = async () => {
     await act(async () => { grant({ getTracks: () => [track] } as unknown as MediaStream); });
     expect(track.stop).toHaveBeenCalledOnce();
-    expect(AudioContext).not.toHaveBeenCalled();
+    expect(AudioWorkletNode).not.toHaveBeenCalled();
     expect(api.transcribe).not.toHaveBeenCalled();
   };
   return { ...rendered, input, lateGrant };

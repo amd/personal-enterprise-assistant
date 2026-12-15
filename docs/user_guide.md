@@ -35,14 +35,12 @@ Use **Done** and **Project** in the task card. A manually chosen project stays c
 ## Dictate a message
 
 1. Click the microphone in the chat box, or press **Ctrl+Shift+Space**.
-2. Speak, then click the microphone again to stop. Your words appear as a draft.
-3. Check or edit the draft, then send it as usual.
+2. When you see **Recording**, speak and click the microphone again to stop. The speech model loads in the background while you speak.
+3. Review the transcript in your draft and send it when ready.
 
-Dictation never sends a message by itself and never types into other apps. The first
-time, the speech model may need to download; the activity indicator at the top right
-shows progress, and the microphone starts once it's ready. Click the microphone again
-to cancel while it waits. Change the shortcut or turn dictation off in
-**Settings → Voice**.
+If the speech model is still loading when you stop, the microphone closes and the recording waits for the model. Check progress at the top right. If preparation or transcription fails, retry without repeating yourself or discard the recording. Press **Esc** to cancel.
+
+Dictation inserts the speech model’s words directly into the draft. It never sends a message or types into another app. Change the shortcut or turn dictation off in **Settings → Voice**.
 
 ## Choose what each source watches
 
