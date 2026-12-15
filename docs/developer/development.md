@@ -93,6 +93,8 @@ want the 7am briefing without leaving a terminal open.
 cd desktop; npm test; npx tsc --noEmit
 ```
 
+Tests block mutating calls to a running local Lemonade. Mark a deliberate live test with `@pytest.mark.live_lemonade`; its permission applies only to the test's initiating thread. Unit tests should use a fake or an HTTP transport stub.
+
 Run `cos doctor --offline` to check the environment without waiting on Lemonade or connected services.
 
 ## Call measurements

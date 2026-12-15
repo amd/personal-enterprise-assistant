@@ -3014,6 +3014,23 @@ class TestClearCloudKeyUnit:
 
 
 class TestGatewayRoutes:
+    @pytest.fixture
+    def cleared_gateway_runtime(self, monkeypatch):
+        from chief_of_staff.models.provider import Cleared
+
+        cleared = []
+
+        def clear(_base_url, provider, **_kwargs):
+            cleared.append(provider)
+            return Cleared(provider, True)
+
+        monkeypatch.setattr(
+            "chief_of_staff.sidecar.build_supervisor",
+            lambda _settings: _FakeSupervisor("http://lemonade.test"),
+        )
+        monkeypatch.setattr("chief_of_staff.models.provider.clear_cloud_key", clear)
+        return cleared
+
     def test_post_happy_path_returns_the_stored_shape(self, client, monkeypatch):
         from chief_of_staff.auth.connect import Verdict, VerifyResult
 
@@ -3075,7 +3092,7 @@ class TestGatewayRoutes:
         assert body["message"] == "That key resolved no models."
         assert body["remedy"] == "Check the key."
 
-    def test_forget_happy_path(self, client, fake_credential_backend):
+    def test_forget_happy_path(self, client, fake_credential_backend, cleared_gateway_runtime):
         fake_credential_backend[("ChiefOfStaff", _KEY_ENTRY)] = "a-key"
         response = client.post("/auth/gateway/forget", json={"name": _KEY_NAME}, headers=AUTH)
         assert response.status_code == 200
@@ -3083,15 +3100,19 @@ class TestGatewayRoutes:
         assert body["credential"] == "gateway"
         assert body["stored"] is True  # VERIFIED, not REJECTED -- see forget_gateway_key
         assert ("ChiefOfStaff", _KEY_ENTRY) not in fake_credential_backend
+        assert set(cleared_gateway_runtime) == {_DEFAULT_PROVIDER, _SECOND_PROVIDER}
 
-    def test_forget_defaults_to_this_installs_first_key(self, client, fake_credential_backend):
+    def test_forget_defaults_to_this_installs_first_key(
+        self, client, fake_credential_backend, cleared_gateway_runtime
+    ):
         fake_credential_backend[("ChiefOfStaff", _KEY_ENTRY)] = "a-key"
         response = client.post("/auth/gateway/forget", json={}, headers=AUTH)
         assert response.status_code == 200
         assert ("ChiefOfStaff", _KEY_ENTRY) not in fake_credential_backend
+        assert set(cleared_gateway_runtime) == {_DEFAULT_PROVIDER, _SECOND_PROVIDER}
 
     def test_forget_also_removes_a_key_still_under_its_old_per_provider_name(
-        self, client, fake_credential_backend
+        self, client, fake_credential_backend, cleared_gateway_runtime
     ):
         """An install that has not been migrated yet must still be able to
         remove its key. Without the migration on this path, Remove would
@@ -3102,6 +3123,7 @@ class TestGatewayRoutes:
         assert response.status_code == 200
         assert ("ChiefOfStaff", f"cloud.{_DEFAULT_PROVIDER}.key") not in fake_credential_backend
         assert ("ChiefOfStaff", _KEY_ENTRY) not in fake_credential_backend
+        assert set(cleared_gateway_runtime) == {_DEFAULT_PROVIDER, _SECOND_PROVIDER}
 
     def test_gateway_prompt_tracks_cloud_assignments_without_waiting_for_cache_expiry(
         self, client, settings, monkeypatch

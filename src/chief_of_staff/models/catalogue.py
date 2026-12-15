@@ -156,6 +156,76 @@ class CatalogueEntry:
 COLLECTION_RECIPE = "collection.router"
 
 
+@dataclass(frozen=True, slots=True)
+class CloudProviderStatus:
+    """The state Lemonade reports for one registered cloud provider."""
+
+    models_discovered: int | None
+    runtime_key_set: bool | None
+    env_var_set: bool | None
+
+
+def _cloud_provider_rows(
+    base_url: str, *, api_key: str | None = None, timeout: float = 30.0
+) -> list[object] | None:
+    """Read Lemonade's provider metadata, or return ``None`` when unreadable."""
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    try:
+        response = httpx.get(
+            f"{base_url}/api/v1/system-info", headers=headers, timeout=timeout
+        )
+    except httpx.HTTPError:
+        return None
+    if response.status_code >= 400:
+        return None
+    try:
+        payload = response.json() or {}
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    cloud = payload.get("cloud")
+    if not isinstance(cloud, dict) or "providers" not in cloud:
+        return None
+    providers = cloud["providers"]
+    if not isinstance(providers, list):
+        return None
+    return providers
+
+
+def cloud_provider_statuses(
+    base_url: str, *, api_key: str | None = None, timeout: float = 30.0
+) -> dict[str, CloudProviderStatus] | None:
+    """Every provider state reported by Lemonade, or ``None`` when unknown.
+
+    A missing discovery or key field stays unknown instead of becoming false.
+    """
+    rows = _cloud_provider_rows(base_url, api_key=api_key, timeout=timeout)
+    if rows is None:
+        return None
+    found: dict[str, CloudProviderStatus] = {}
+    for provider in rows:
+        if not isinstance(provider, dict):
+            return None
+        name = str(provider.get("name") or "")
+        if not name:
+            return None
+        discovered = provider.get("models_discovered")
+        models_discovered = (
+            discovered if type(discovered) is int and discovered >= 0 else None
+        )
+        auth = provider.get("auth_state")
+        auth_state = auth if isinstance(auth, dict) else {}
+        runtime = auth_state.get("runtime_key_set", provider.get("runtime_key_set"))
+        env_var = auth_state.get("env_var_set", provider.get("env_var_set"))
+        found[name] = CloudProviderStatus(
+            models_discovered=models_discovered,
+            runtime_key_set=runtime if type(runtime) is bool else None,
+            env_var_set=env_var if type(env_var) is bool else None,
+        )
+    return found
+
+
 def cloud_providers(
     base_url: str, *, api_key: str | None = None, timeout: float = 30.0
 ) -> dict[str, WireFormat]:
@@ -173,19 +243,13 @@ def cloud_providers(
     Unrecognised wire formats are dropped rather than guessed at, which makes
     an unknown provider unassignable instead of assignable-and-broken.
     """
-    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    try:
-        response = httpx.get(
-            f"{base_url}/api/v1/system-info", headers=headers, timeout=timeout
-        )
-    except httpx.HTTPError:
+    rows = _cloud_provider_rows(base_url, api_key=api_key, timeout=timeout)
+    if rows is None:
         return {}
-    if response.status_code >= 400:
-        return {}
-
-    providers = ((response.json() or {}).get("cloud") or {}).get("providers") or []
     found: dict[str, WireFormat] = {}
-    for provider in providers:
+    for provider in rows:
+        if not isinstance(provider, dict):
+            continue
         name = str(provider.get("name") or "")
         try:
             wire = WireFormat(str(provider.get("wire_format") or ""))

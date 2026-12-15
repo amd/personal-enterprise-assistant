@@ -18,9 +18,13 @@ started themselves.
 
 from __future__ import annotations
 
+import os
+import sys
 import threading
 import time
+from pathlib import Path
 
+import httpx
 import pytest
 
 from chief_of_staff.config import ModelSettings, Settings
@@ -36,14 +40,17 @@ from chief_of_staff.sidecar import build_supervisor, start_in_background
 class FakeSupervisor:
     """Enough of `LemonadeSupervisor` for the thread wrapper."""
 
-    def __init__(self, *, delay: float = 0.0, raises: Exception | None = None,
-                 mode: Mode = Mode.SPAWNED) -> None:
-        self.delay, self.raises, self.mode = delay, raises, mode
+    def __init__(self, *, delay: float = 0.0, release: threading.Event | None = None,
+                 raises: Exception | None = None, mode: Mode = Mode.SPAWNED) -> None:
+        self.delay, self.release, self.raises, self.mode = delay, release, raises, mode
         self.started = threading.Event()
         self.stopped = False
 
     def start(self) -> LemonadeStatus:
-        time.sleep(self.delay)
+        if self.release is not None:
+            self.release.wait(timeout=5)
+        else:
+            time.sleep(self.delay)
         self.started.set()
         if self.raises is not None:
             raise self.raises
@@ -101,8 +108,30 @@ def no_real_credential_store(monkeypatch):
         "chief_of_staff.auth.secrets.SecretStore.set", lambda self, key, value: None
     )
     monkeypatch.setattr("chief_of_staff.auth.secrets.SecretStore.delete", lambda self, key: None)
+    # The startup loop hands a shared gateway key to both providers. Tests
+    # that exercise one path still need the other to remain inert.
+    def fake_set_cloud_key(base_url, provider, api_key, **_):
+        from chief_of_staff.models.provider import Registration
+
+        return Registration(provider=provider, base_url=base_url, models_discovered=1)
+
+    monkeypatch.setattr("chief_of_staff.models.provider.set_cloud_key", fake_set_cloud_key)
     for provider in onboarding_providers(_gateway_settings()):
         monkeypatch.delenv(env_var_name(provider), raising=False)
+
+    original_start = start_in_background
+    workers: list[threading.Thread] = []
+
+    def tracked_start(*args, **kwargs):
+        worker = original_start(*args, **kwargs)
+        workers.append(worker)
+        return worker
+
+    monkeypatch.setattr(sys.modules[__name__], "start_in_background", tracked_start)
+    yield
+    for worker in workers:
+        worker.join(timeout=5)
+        assert not worker.is_alive(), "a test-owned worker must finish before fixture teardown"
 
 
 class TestItDoesNotMakeAnythingWait:
@@ -111,19 +140,77 @@ class TestItDoesNotMakeAnythingWait:
         would hold the API's bind open for the whole window -- which is exactly
         the cold-start race the desktop client was just taught to survive, so
         a synchronous spawn would turn a fixed bug back into a worse one."""
-        slow = FakeSupervisor(delay=5.0)
+        release = threading.Event()
+        slow = FakeSupervisor(release=release)
         began = time.monotonic()
         thread = start_in_background(slow, _gateway_settings())  # type: ignore[arg-type]
         elapsed = time.monotonic() - began
 
-        assert elapsed < 0.5, f"start_in_background blocked for {elapsed:.2f}s"
-        assert thread.is_alive()
-        assert thread.daemon, "a shutdown must not wait on a sidecar still negotiating"
+        try:
+            assert elapsed < 0.5, f"start_in_background blocked for {elapsed:.2f}s"
+            assert thread.is_alive()
+            assert thread.daemon, "a shutdown must not wait on a sidecar still negotiating"
+        finally:
+            release.set()
+            thread.join(timeout=5)
+        assert not thread.is_alive(), "a test-owned worker must finish before fixture teardown"
 
     def test_it_does_run(self):
         fake = FakeSupervisor()
         start_in_background(fake, _gateway_settings()).join(timeout=5)  # type: ignore[arg-type]
         assert fake.started.is_set()
+
+
+class TestTestIsolation:
+    def test_the_suite_uses_an_empty_isolated_deployment_file(
+        self, never_touch_the_real_installation, tmp_path, monkeypatch
+    ):
+        from chief_of_staff.config import Settings, load_settings
+
+        deployment_file = Path(os.environ["COS_DEPLOYMENT_FILE"])
+        assert deployment_file == never_touch_the_real_installation / "deployment.env"
+        assert deployment_file.read_text(encoding="utf-8") == ""
+
+        installed = tmp_path / "ChiefOfStaff" / "deployment.env"
+        installed.parent.mkdir()
+        installed.write_text("COS_MODELS__EMBEDDING_DIM=123\n", encoding="utf-8")
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+        monkeypatch.delenv("COS_MODELS__EMBEDDING_DIM", raising=False)
+
+        assert load_settings().models.embedding_dim == Settings().models.embedding_dim
+
+    @pytest.mark.expects_lemonade_write_block
+    def test_a_unit_test_cannot_mutate_a_running_lemonade(self, blocked_local_lemonade_writes):
+        with pytest.raises(AssertionError, match="tried to modify local Lemonade"):
+            httpx.post("http://127.0.0.1:13305/api/v1/install", json={}, timeout=0.1)
+
+        assert [(method, path) for _, method, path in blocked_local_lemonade_writes()] == [
+            ("POST", "/api/v1/install")
+        ]
+
+    @pytest.mark.expects_lemonade_write_block
+    @pytest.mark.live_lemonade
+    def test_live_permission_does_not_escape_to_a_background_worker(
+        self, blocked_local_lemonade_writes
+    ):
+        errors: list[Exception] = []
+
+        def attempt_write() -> None:
+            try:
+                httpx.post("http://127.0.0.1:13305/api/v1/install", json={}, timeout=0.1)
+            except Exception as exc:
+                errors.append(exc)
+
+        worker = threading.Thread(target=attempt_write)
+        worker.start()
+        worker.join(timeout=5)
+
+        assert not worker.is_alive()
+        assert len(errors) == 1
+        assert isinstance(errors[0], AssertionError)
+        assert [(method, path) for _, method, path in blocked_local_lemonade_writes()] == [
+            ("POST", "/api/v1/install")
+        ]
 
 
 class TestItCannotFailTheService:
