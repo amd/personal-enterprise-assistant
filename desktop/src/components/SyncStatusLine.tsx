@@ -3,6 +3,7 @@
 
 import { useServiceStatus, useSources } from "../hooks/useApi";
 import { setupProgress } from "../lib/setupProgress";
+import { connectorFailureMessage } from "../lib/sourceName";
 import { relativeToNow } from "../lib/time";
 import { useSyncState } from "./SyncListener";
 import { StatusDot } from "./ui/StatusDot";
@@ -30,7 +31,7 @@ export function SyncStatusLine() {
     return (
       <div className="flex items-center gap-2 text-xs text-zinc-500 dark:text-ink-secondary mb-3">
         <StatusDot tone="warn" />
-        {failing.map((s) => s.source).join(", ")} {failing.length === 1 ? "hasn't" : "haven't"} synced recently
+        {failing.map((s) => connectorFailureMessage(s.source, s.last_error)).join(" ")}
       </div>
     );
   }

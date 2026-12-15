@@ -141,6 +141,18 @@ describe("summarizeSyncs", () => {
     expect(group.steps[2][0].outcome).toBe("failed");
   });
 
+  it("names an account-scoped connector once", () => {
+    const source = "account/microsoft/account-42/2f8c0d33dfb514a0f4b93ce8251afcf9/teams";
+    const [group] = summarizeSyncs([
+      activity("s", "2026-10-07T07:00:00Z", [
+        fetchStage({ [source]: { items: 3, ms: 10, outcome: "ok" } }),
+      ]),
+    ]);
+
+    expect(group.steps[0][0].text).toBe("Read 3 Teams messages");
+    expect(group.steps[0][0].text).not.toContain(source);
+  });
+
   it("keeps a no-source sync visible with setup guidance", () => {
     const [group] = summarizeSyncs([
       activity("s", "2026-10-07T07:00:00Z", [

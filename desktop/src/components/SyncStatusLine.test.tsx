@@ -66,3 +66,57 @@ describe("when there is nothing to report", () => {
     expect(screen.getByText(/All sources synced/)).toBeTruthy();
   });
 });
+
+describe("when an account-scoped source fails", () => {
+  it("uses its connector name, distinguishes an outage, and clears after a success", () => {
+    const source = "account/microsoft/account-42/2f8c0d33dfb514a0f4b93ce8251afcf9/onenote";
+    serviceStatus.mockReturnValue(status(1085, 1085));
+    sources.mockReturnValue({
+      data: {
+        sources: [{
+          source,
+          consecutive_failures: 1,
+          last_successful_run_at: null,
+          last_error: "OneNote discovery failed: graph HTTP 503: AADSTS50020 token expired",
+        }],
+      },
+    } as unknown as ReturnType<typeof useSources>);
+
+    const { container, rerender } = renderWithClient(<SyncStatusLine />);
+    expect(screen.getByText("OneNote is unavailable. We'll try again next sync.")).toBeTruthy();
+    expect(container.textContent).not.toContain(source);
+    expect(container.textContent).not.toContain("2f8c0d33dfb514a0f4b93ce8251afcf9");
+
+    sources.mockReturnValue({
+      data: {
+        sources: [{
+          source,
+          consecutive_failures: 0,
+          last_successful_run_at: "2026-12-14T12:00:00Z",
+          last_error: null,
+        }],
+      },
+    } as unknown as ReturnType<typeof useSources>);
+    rerender(<SyncStatusLine />);
+
+    expect(screen.queryByText(/OneNote is unavailable/)).toBeNull();
+    expect(screen.getByText(/All sources synced/)).toBeTruthy();
+  });
+
+  it("keeps a reconnect action distinct from an outage", () => {
+    serviceStatus.mockReturnValue(status(1085, 1085));
+    sources.mockReturnValue({
+      data: {
+        sources: [{
+          source: "account/microsoft/account-42/2f8c0d33dfb514a0f4b93ce8251afcf9/onenote",
+          consecutive_failures: 1,
+          last_successful_run_at: null,
+          last_error: "AuthError: Graph returned 401: upstream body mentioned HTTP 503",
+        }],
+      },
+    } as unknown as ReturnType<typeof useSources>);
+
+    renderWithClient(<SyncStatusLine />);
+    expect(screen.getByText("OneNote needs reconnecting.")).toBeTruthy();
+  });
+});

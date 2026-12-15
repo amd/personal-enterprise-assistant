@@ -3,6 +3,12 @@
 
 import { parseIso } from "./time";
 import type { Activity, StageRow, SyncLogLine } from "./types";
+import {
+  connectorFailureMessage,
+  connectorKey,
+  connectorName,
+  isAccountScopedSource,
+} from "./sourceName";
 
 export type Placement = "local" | "cloud";
 
@@ -37,6 +43,7 @@ export interface SyncGroup {
 }
 
 interface SourceDetail {
+  error?: unknown;
   items?: unknown;
   outcome?: unknown;
 }
@@ -48,13 +55,16 @@ function plural(n: number, one: string, many: string): string {
 }
 
 function sourceText(source: string, n: number): string {
-  switch (source) {
+  const key = connectorKey(source);
+  const name = connectorName(source);
+  const from = isAccountScopedSource(source) ? ` from ${name}` : "";
+  switch (key) {
     case "gmail":
       return `Read ${plural(n, "message", "messages")} from Gmail`;
     case "outlook_mail":
-      return `Processed ${plural(n, "email", "emails")}`;
+      return `Processed ${plural(n, "email", "emails")}${from}`;
     case "outlook_calendar":
-      return `Checked ${plural(n, "calendar event", "calendar events")}`;
+      return `Checked ${plural(n, "calendar event", "calendar events")}${from}`;
     case "teams":
       return `Read ${plural(n, "Teams message", "Teams messages")}`;
     case "jira":
@@ -63,8 +73,10 @@ function sourceText(source: string, n: number): string {
       return `Checked ${plural(n, "GitHub item", "GitHub items")}`;
     case "hackernews":
       return `Found ${plural(n, "new item", "new items")} on Hacker News`;
+    case "onenote":
+      return `Read ${plural(n, "OneNote page", "OneNote pages")}`;
     default:
-      return `Fetched ${plural(n, "item", "items")} from ${source}`;
+      return `Fetched ${plural(n, "item", "items")} from ${name}`;
   }
 }
 
@@ -90,7 +102,9 @@ function fetchEntries(stage: StageRow): SyncEntry[] {
     entries.push({
       key: `fetch:${source}`,
       count,
-      text: sourceText(source, count),
+      text: outcome === "failed" && isAccountScopedSource(source)
+        ? connectorFailureMessage(source, raw?.error)
+        : sourceText(source, count),
       placement: null,
       outcome,
     });

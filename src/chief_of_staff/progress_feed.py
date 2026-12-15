@@ -44,13 +44,16 @@ SOURCE_LABELS = {
     "hackernews": "hacker news",
     "files": "local files",
     "shared": "shared files",
-    "onenote": "onenote",
+    "onenote": "OneNote",
 }
 
 
 def source_label(source: str) -> str:
     """How a source is named at the start of a log line."""
-    return SOURCE_LABELS.get(source, source.replace("_", " "))
+    kind = source.rsplit("/", 1)[-1] if source.startswith("account/") else source
+    if source.startswith("account/") and kind not in SOURCE_LABELS:
+        return "Connected source"
+    return SOURCE_LABELS.get(kind, kind.replace("_", " "))
 
 
 def short_model(model: str, placement: str) -> str:
@@ -62,6 +65,11 @@ def short_model(model: str, placement: str) -> str:
 
 # Order matters: an auth failure is often *also* a 4xx with "error" in it, and
 # "not connected" is the one that tells the reader what to do.
+_GRAPH_STATUS = re.compile(
+    r"\bgraph\s+(?:http|returned)\s+(?P<status>\d{3})\b", re.IGNORECASE
+)
+
+
 _FRIENDLY: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(pattern, re.IGNORECASE), phrase)
     for pattern, phrase in (
@@ -89,6 +97,20 @@ _FRIENDLY: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 
 def friendly_error(text: str) -> str:
     """A short phrase a non-engineer can act on. Never the raw error."""
+    graph_status = _GRAPH_STATUS.search(text or "")
+    if graph_status is not None:
+        status = int(graph_status["status"])
+        if status in {401, 403}:
+            return "not connected"
+        if status in {503, 504}:
+            return "unavailable. We'll try again next sync."
+        if status == 429:
+            return "rate limited"
+        if status == 404:
+            return "not found"
+        if 500 <= status < 600:
+            return "the service had an error"
+        return "something went wrong"
     for pattern, phrase in _FRIENDLY:
         if pattern.search(text or ""):
             return phrase
@@ -167,6 +189,9 @@ def describe(event: Event, *, stage: str = "", source: str = "") -> Line | None:
             else "Microsoft had a temporary server error"
         )
         return "warn", f"{subject}: {reason}{wait}"
+    if t == "graph.deferred":
+        subject = source_label(source) if stage == FETCH and source else "microsoft graph"
+        return "warn", f"{subject}: unavailable. We'll try again next sync."
     if t == "review.failed":
         return "warn", f"code review: {d.get('pr', 'a pull request')} failed ({why})"
     if t == "index.skipped":

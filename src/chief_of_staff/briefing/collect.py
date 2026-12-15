@@ -34,7 +34,7 @@ from ..dedupe.identity import cluster_items
 from ..errors import AuthError, CosError, UpstreamError
 from ..events import emit
 from ..integrations.github.client import GitHubClient
-from ..integrations.graph.client import GraphClient
+from ..integrations.graph.client import GraphClient, sync_deferred_error, sync_retry_scope
 from ..models.router import ModelRouter, extract_json
 from ..progress_feed import friendly_error, set_current_source, short_model, source_label
 from ..signals.org_chain import as_distance_map, as_id_map, lookup_chain
@@ -189,14 +189,16 @@ def _collection_identities(
             continue
         namespace = "" if connector.legacy else connector.namespace
         if namespace not in resolved:
-            resolved[namespace] = resolve_identity(
-                connector.graph, with_chain=with_chain, known_address=connector.identity.lower()
-            )
+            with sync_retry_scope(f"{namespace}identity"):
+                resolved[namespace] = resolve_identity(
+                    connector.graph, with_chain=with_chain, known_address=connector.identity.lower()
+                )
         account_identity = resolved[namespace]
         connector.chain = account_identity.chain
         connector.chain_ids = account_identity.chain_ids
     if not targeted and not any(isinstance(c, AccountConnector) for c in connectors):
-        resolved[""] = resolve_identity(graph or GraphClient(), with_chain=with_chain)
+        with sync_retry_scope("identity"):
+            resolved[""] = resolve_identity(graph or GraphClient(), with_chain=with_chain)
     return resolved
 
 
@@ -394,7 +396,17 @@ def fetch_all_sources(
         )
         if on_start is not None:
             on_start(connector.name)
-        result = safe_fetch(connector, ctx)
+        with sync_retry_scope(connector.name):
+            deferred = sync_deferred_error()
+            result = (
+                FetchResult(
+                    source=connector.name,
+                    outcome=Outcome.SKIPPED,
+                    error=str(deferred),
+                )
+                if deferred is not None
+                else safe_fetch(connector, ctx)
+            )
         results.append(result)
         if on_result is not None:
             on_result(result)
@@ -928,10 +940,16 @@ def collect(
             inner = bound.inner if bound else entry
             if isinstance(inner, OutlookCalendarConnector):
                 ctx = FetchContext(window, identity.me, identity.chain, identity.chain_ids)
-                deleted, refreshed, errors = _reconcile_calendar(
-                    results, items_repo, inner,
-                    bound.scoped_context(ctx) if bound else ctx, bound,
-                )
+                source = bound.name if bound else inner.name
+                with sync_retry_scope(source):
+                    set_current_source(source)
+                    try:
+                        deleted, refreshed, errors = _reconcile_calendar(
+                            results, items_repo, inner,
+                            bound.scoped_context(ctx) if bound else ctx, bound,
+                        )
+                    finally:
+                        set_current_source("")
                 calendar_deleted_ids.extend(deleted)
                 items.extend(refreshed)
                 calendar_lookup_errors += errors
