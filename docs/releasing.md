@@ -1,242 +1,109 @@
 # Building the Windows installer
 
-Releases provide one complete per-user WiX MSI. It contains both frozen backend
-launchers, Python and its dependencies, Lemonade and setup scripts. The release also includes the MSI signature,
-`SHA256SUMS.txt` and the updater manifest (`latest.json`). EXE and ZIP publication is
-discontinued; existing release assets are not deleted. `scripts/package.ps1`
-remains a legacy support tool, outside the normal release path.
+The [Generic Windows release workflow](../.github/workflows/generic-release.yml) publishes a per-user x64 MSI, its updater signature, checksums and a manifest. For a custom connection list or update host, see [Deployment profiles](deployment_profiles.md).
 
-The project uses the MIT license. The MSI installs it in `setup/LICENSE`.
-AMD copyright and SPDX headers apply to authored code, including tests,
-developer tools, build scripts, and installer sources. Generated files, upstream
-notices, historical fixtures, JSON, documentation, and image assets are outside
-the header scope. Third-party components retain their own licenses.
+## Generic upstream releases with GitHub Actions
 
-The MSI installs frontend and native third-party notices in `setup/notices/`.
-The frozen backend carries its own `backend/_internal/PYTHON-NOTICES.txt`,
-including the PyInstaller bootloader exception for both launchers.
-The installer build combines these files in `THIRD_PARTY_NOTICES.html` at the
-repository root. Commit the regenerated document with the release changes.
+**Check versions in the PR → Merge to `main` → Build and sign → Verify the draft → Publish**
 
-The MSI registers with Windows Installed Apps and preserves the existing user
-data directory. MSI files are owned by Windows Installer. Deferred actions run as
-the installing user, using an embedded helper to invoke the shared PowerShell
-scripts. The helper uses .NET Framework, supplied by the supported Windows 11 OS;
-no compiler is required on recipient machines. MSI checks for Edge WebView2 and
-gives a repair/install message if it is missing.
+PRs touching `pyproject.toml`, the workflow or [release_version.py](../scripts/release_version.py) run version checks only. Use plain `X.Y.Z` and synchronize the backend, Python and desktop packages, Tauri, Cargo, OpenAPI and lockfiles. A decrease or mismatch fails validation. On `main`, a push changing `pyproject.toml` publishes automatically only if the version increases.
 
-Setup recognizes the per-user 0.1.30 PREVIEW registration and runs its verified
-uninstaller before installing new files. The legacy database stays in place unless
-the user selects Clear data. Other registered EXE versions and machine-wide EXE
-installations require a separate uninstall. MSI upgrades preserve custom
-installation locations. The exact default `%LOCALAPPDATA%\Chief of Staff - PREVIEW`
-migrates automatically to `%LOCALAPPDATA%\Chief of Staff`, in both downloaded MSI
-and updater installations. Other directory changes remain blocked.
+For manual runs, open **Actions → Generic Windows release → Run workflow** on `main`. Enter the source version without `v`.
 
-Interactive setup, including a downloaded replacement MSI, offers an unchecked
-**Clear existing app data and settings** option after Welcome. It recycles the
-previous work data, resets the desktop app's WebView settings, and clears
-app-owned runtime credentials from Windows Credential Manager and the DPAPI vault.
-The installer retains its transaction state until commit. Release-publisher signing
-credentials belong to the build workflow and are excluded from the end-user reset.
-Reopening the same MSI offers **Reinstall** and **Remove**. Reinstall uses
-Windows Installer's full file replacement in one transaction and offers the same
-opt-in reset. Manual removal honors the same checkbox. Standard repairs, unattended uninstalls and automatic updates preserve data.
+| Operation | Result | MSI SHA-256 |
+| --- | --- | --- |
+| `build-draft` | Build, inspect, stage and verify a new draft | Supplied by the build |
+| `verify-draft` | Recheck an existing draft without publishing | Optional, pins verification to the tested file |
+| `publish-release` | Recheck the draft and publish it as latest if newer | Required, use the lowercase digest of the tested MSI |
 
-MSI's upgrade code stays stable. `Layout` in the installer registry key records
-the component generation: existing custom-location installs retain generation 1;
-new and migrated installs use generation 2, with separate GUIDs and registry
-markers because their file/shortcut locations differ. Never collapse these
-generations or re-key a component in place. `CosSelectDirectory` runs before
-costing in both sequences, and preflight synchronizes the selected payload path
-after costing. After the task snapshot, `CosCloseApplication` closes owned processes
-under both old and new roots before file replacement. Windows Installer removes the previous product
-after InstallInitialize. During an in-app update, Windows Installer replaces the files
-it owns. Manual installation and explicit reinstallation clean the default application
-directories first. Cleanup retries temporary file locks and can continue if Windows
-holds an empty program directory open.
+**If a run fails after staging**, keep the draft. Check the target commit and four files, run `verify-draft`, test the MSI on a disposable Windows account and record its digest. Resume with `publish-release`. Stop if any file is missing or differs. Resolve the draft with the release owner and use a new version for replacement bytes.
 
-If an interactive MSI installation fails during execution, setup offers to open the
-latest release so the user can install manually. Leave **Clear existing app data and
-settings** unchecked to keep the profile. Database snapshots remain the recovery path
-for forward-only schema changes.
+## Verify a published generic release
 
-### Directory migration regression rehearsal
+From a trusted checkout, download one stable release into a fresh directory. Replace the example tag with the version under review.
 
-Set `COS_MSI_MIGRATION_TESTS=1` and run
-`python -m pytest tests/test_msi_directory_migration.py`. These opt-in Windows
-tests compile small real MSIs using isolated product/component identities,
-registry keys, profile folders and shortcuts. Runtime/scheduler configuration
-is replaced by a fixture helper; task rollback is exercised separately by
-`tests/test_msi_rollback.py` with mocked scheduler boundaries.
+```powershell
+$tag = 'v0.3.7'
+gh release view $tag --json tagName,targetCommitish,isDraft,isPrerelease,assets
+gh release download $tag --dir ".\$tag"
+Get-FileHash ".\$tag\*.msi", ".\$tag\*.sig" -Algorithm SHA256
+```
 
-The suite checks direct/updater migration, a subsequent update, preservation of
-custom paths, uninstall, and failure after configuration. It also exercises
-failed removal using the unchanged published template as a rollback control.
-Some Windows environments deny rollback restoration with installer error 1321,
-system error 5; only that specific failure is reported as expected failure.
-This is unverified rollback coverage, not a passing rollback test. Rehearse the
-full release payload on a machine that supports restoration before shipping.
+Stop on any failed command or mismatch. Use the [workflow's verification job](../.github/workflows/generic-release.yml) as the reference for these checks.
+
+| Check | Expected result |
+| --- | --- |
+| Source | The published stable tag resolves to the release commit. Its `pyproject.toml` version matches the x64 MSI ProductVersion. |
+| `SHA256SUMS.txt` | The MSI and `.msi.sig` hashes match the two listed entries and release asset digests. The MSI matches the recorded test digest. |
+| `.msi.sig` | Compare the tag's `packaging/updater.pub` with an independently trusted key. Base64-decode the signature to `updater.minisig` and the trusted key to `updater.pub`. Run `minisign -Vm <msi> -p updater.pub -x updater.minisig`. |
+| `latest.json` | The version matches the tag without `v`. The only platform, `windows-x86_64-msi`, contains the original encoded signature and the exact URL `https://github.com/<owner>/<repo>/releases/download/vX.Y.Z/Chief-of-Staff_X.Y.Z_x64_en-US.msi`. |
+
+Check that the signed version matches the tag. The Tauri updater signature authenticates the installer to the app. The generic MSI has no Windows publisher signature.
+
+## Release and update discovery
+
+Build and publish from the same HTTPS `origin`. The desktop checks `releases/latest/download/latest.json` after startup, every six hours while open and from **Settings → About**. Prereleases leave this stable feed unchanged. The build sets `VITE_MSI_RELEASES_URL` to the repository’s releases page for recovery. **Install and restart** downloads the full MSI. **Not now** defers the notice until the next successful check or restart.
+
+The updater sends no credentials. Test anonymous access to both the manifest and MSI. If hosting requires sign-in or a legacy EXE client cannot use the MSI feed, download the verified installer manually. Investigate any failed signature or manifest check before installing.
 
 ## Build prerequisites
 
-Use Windows with Python 3.12+, Node, Rust and the normal Tauri Windows prerequisites.
-The build also uses the Windows .NET Framework C# compiler for the lifecycle helper
-and `rustc` for the native folder-preflight and shell-shutdown DLL. Recipients need neither compiler.
-The preflight is linked with the static C runtime so it does not depend on a
-separately installed Visual C++ Redistributable before setup can begin.
-Install the project/build dependencies and frontend packages:
+On Windows, install Python 3.12+, Node, Rust and the [desktop build prerequisites](developer/development.md). The build uses the .NET Framework C# compiler and Rust for native helpers. Recipients need WebView2 and no build tools.
 
 ```powershell
 uv venv --python 3.12 .venv
 uv pip install --python .venv/Scripts/python.exe -e ".[dev,build]"
-cd desktop
-npm ci
-cd ..
+npm ci --prefix desktop
 ```
 
-If your organization uses TLS inspection, use the system trust
-store (`$env:NODE_USE_SYSTEM_CA = '1'`) on a supported Node version. Do not disable
-certificate verification.
+Refresh the editable install after a version bump. For TLS inspection, use the system trust store with `$env:NODE_USE_SYSTEM_CA = '1'` on supported Node versions. Keep certificate verification enabled.
 
 ## Updater identity
 
-Windows publisher-certificate signing is intentionally disabled. Tauri update
-signatures are mandatory and use the public key in `packaging/updater.pub`.
-The private counterpart is stored through `auth.secrets.SecretStore` under
-`updates.signing.private-key`, outside the checkout and all release artifacts.
-The initial identity was generated for this work; **do not generate another key
-for each release**.
+Reuse the private key matching `packaging/updater.pub`. The builder reads `updates.signing.private-key` from SecretStore or accepts `TAURI_SIGNING_PRIVATE_KEY` and its optional password from a protected environment. Keep a secure backup. Never include the key in a checkout, asset, command literal or log. Changing keys requires a migration through an installer existing clients trust.
 
-The initial publisher can build using that secret store. Another publisher must
-receive the same private key through an approved secret transfer and supply
-`TAURI_SIGNING_PRIVATE_KEY` (and its password, if applicable) to the build process,
-or import it into the same SecretStore entry. Never put it in a repository,
-release asset, shell command literal, or log. Keep a recoverable secured copy:
-losing the private key prevents updates to already installed clients. A different
-identity requires a deliberate migration through an installer clients trust.
-
-Only for a new application identity, before a public key exists:
-
-```powershell
-.venv/Scripts/python.exe scripts/build_installer.py --init-update-key
-```
+Use `scripts/build_installer.py --init-update-key` only for a new application identity without a public key.
 
 ## Build
 
-Bump the backend, pyproject, desktop package/lock, Cargo/lock, Tauri and OpenAPI
-versions together. Refresh the editable install after a version bump.
-Use the supported Lemonade embeddable ZIP, checking its SHA-256 against the
-source release. The build does not download an arbitrary replacement automatically.
+Verify the supported Lemonade archive's SHA-256 against its source release, then run from the repository root.
 
 ```powershell
 .venv/Scripts/python.exe scripts/build_installer.py --lemonade-archive C:\packages\lemonade-embeddable-2026.43.3-windows-x64.zip
 ```
 
-The script freezes both launchers into one shared backend directory, stages Tauri
-resources, runs frontend checks/build and the Rust release build, then creates
-the `.msi` and its local `.sig` in `dist/`.
-`--skip-backend` reuses an existing frozen
-backend for installer-only iteration; never use it after changing Python code.
-For packaging-only edits with an unchanged shell and backend, add
-`--skip-backend --bundle-only` to avoid recompiling those binaries. Keep the
-frontend notice, Cargo lockfile and Rust toolchain from that shell build. New code from
-main requires a full build. The frozen entry point follows the project's bootstrap
-so opt-in diagnostics start before CLI imports.
-No secret is written into the generated Tauri configuration; only the public key
-is included. Generated payloads and binaries are gitignored.
+The build freezes both backend launchers, builds the frontend and shell, and writes the MSI and signature to `dist/`. The package includes the Python runtime, dependencies, Lemonade and setup scripts. Use `--skip-backend` only with unchanged Python code. Add `--bundle-only` only when the shell, frontend notices, Cargo lockfile and Rust toolchain also match that build. Use a full build for release. The legacy `scripts/package.ps1` does not publish installers.
 
-## Generic upstream releases with GitHub Actions
-
-A version increase merged into `main` triggers the [Generic Windows release workflow](../.github/workflows/generic-release.yml). It checks the package versions, builds and signs the MSI, stages a draft, verifies the uploaded assets, and publishes the verified release. A change to `pyproject.toml` that keeps the same version skips publication.
-
-For a staged release or recovery, select **Actions → Generic Windows release → Run workflow** on `main` and enter the version from source.
-
-1. **build-draft** builds the Windows MSI with the configured updater signing
-   key, inspects the installer and stages it on the Releases page with its
-   signature, SHA256SUMS.txt and latest.json. The verification job downloads
-   the assets and checks the signature, checksums and manifest.
-2. Install the draft MSI on the test machine and record its SHA-256.
-   **verify-draft** can repeat verification with that digest.
-3. **publish-release** requires the tested digest, repeats verification, and
-   publishes those assets as the latest release. The generic app checks
-   `releases/latest/download/latest.json`. Test access to the manifest and MSI
-   without GitHub credentials before relying on automatic updates.
-
-If a run fails after staging, inspect the draft before retrying. The workflow
-does not replace releases. The first release is `v0.3.1`.
-
-## Release and update discovery
-
-Build and publish from the same HTTPS `origin`. The installer reads
-`releases/latest/download/latest.json` from that repository. Its recovery
-links open the same releases page. The build sets `VITE_MSI_RELEASES_URL`
-for the desktop link automatically.
-
-The feed contains the release version, notes, installer URLs and update signatures.
-Only `windows-x86_64-msi` is supplied. Legacy NSIS clients must migrate manually;
-there is no generic target that could accidentally feed an MSI to an EXE client.
-The updater fetches this feed without credentials. If the host requires sign-in,
-users download the MSI from that repository's releases page.
-
-GitHub's latest stable release selects the feed. Prereleases do not advance it.
-The app checks after startup and every six hours while open, with a manual check
-in About. Installation is explicitly requested by the user and updates the whole
-app, including the backend. These are full installer downloads, not delta updates.
-The notification offers **Install and restart** and **Not now**. **Not now** hides
-the notice until the next successful six-hour check or app restart; it never starts
-a download. **Settings ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ About** keeps the install action available while the
-notice is deferred, so users can install whenever they are ready.
+Commit the regenerated `THIRD_PARTY_NOTICES.html`. Authored source files require copyright and SPDX headers. The MSI ships the MIT license in `setup/LICENSE`, frontend and native notices in `setup/notices/` and Python notices and the PyInstaller exception in `backend/_internal/PYTHON-NOTICES.txt`. Third-party licenses remain in effect.
 
 ## Verification before distribution
 
-Run Python tests/ruff, frontend tests/build and Rust library tests. The existing
-`probe_hotkey` Rust example currently prevents bare `cargo test` on Windows
-because it imports an undeclared `windows` crate; library tests can run with
-`cargo test --lib` until that unrelated example is repaired.
-
-On a clean Windows VM verify: first install with no development tools; onboarding;
-logon startup; update from the preceding installer while the backend is running;
-preservation of tasks, credentials, chats and models; failure on an invalid
-signature; offline operation; interrupted setup and rerun; uninstall preserving
-user data; and rejection of installing the other format over an existing install.
-Test standalone MSI installation and in-app updates with desktop and backend
-processes running. The execute-only CosCloseApplication action must close the
-installed shell, backend and bundled runtime before InstallValidate. CosSnapshot
-must save the startup task before that shutdown; deferred CosPrepare reuses the
-snapshot and checks again for running processes before replacing files. Folder preflight
-in the UI sequence stays read-only: cancelling the wizard before execution must
-leave COS running. Test full UI, passive and silent installation, shutdown failure,
-rollback and unrelated process survival. No Task Manager Retry prompt is expected.
-Frozen CLI, controlled hook tests and read-only MSI database
-inspection do not substitute for this check.
-
-After a build, inspect the actual MSI without installing it:
+Run Python tests and Ruff, frontend tests and build, and `cargo test --lib`. Inspect the actual MSI from a clean output directory.
 
 ```powershell
 $env:COS_MSI_TEST_PACKAGE = (Get-Item 'dist/*_x64_en-US.msi').FullName
 .venv/Scripts/python.exe -m pytest tests/test_msi_artifact.py
 ```
 
-This checks ownership of every payload file, HKCU key paths, per-user installation,
-the stable upgrade code, impersonated actions and prepare/configure/rollback order.
-WiX's ICE61 warning is expected for the allowed same-version preview upgrade;
-published releases still require a new version/tag.
+This checks payload ownership, per-user registry paths, UpgradeCode and action order. WiX ICE61 is expected for the same-version preview migration. Published releases still require a version increase.
 
-When `COS_VERBOSE` is 2 or higher, MSI install logs are under `%LOCALAPPDATA%\ChiefOfStaff\logs\install-*.log`. Full SQLite
-snapshots are under `backup\cos-v2-before-install-*.db`; they include WAL data.
-MSI action logs use `install-msi-*.log` in the same directory. Temporary startup-task
-rollback snapshots are in `installer-state\<product-code>` and are removed after
-successful commit or rollback; a failed rollback retains them for recovery.
-The execute-only early snapshot can also remain if setup stops before its
-transaction starts; rerunning the same MSI reuses the original task state.
-Close the app and stop its backend before restoring a snapshot. Schema migrations
-are forward-only: restoring an older application also requires a compatible
-database snapshot. Unpublishing a bad release stops new discoveries but does not
-undo updates already installed; issue a higher-version corrective release.
+On a clean Windows VM, test these paths with the full installer.
 
-## Deployment-specific onboarding
+- **First install.** Check onboarding, logon startup, offline use and recovery after interrupted setup.
+- **Upgrade.** Test both a downloaded MSI and the in-app updater with the desktop and backend running. Confirm one installation, retained tasks, credentials, chats and models, and rejection of an invalid signature.
+- **Shutdown and rollback.** Test interactive, passive and silent setup. Cancelling before execution must leave the app running. Verify shutdown failures roll back cleanly and unrelated processes survive.
+- **Reinstall and remove.** The unchecked **Clear existing app data and settings** option resets work data, WebView settings and app credentials only when selected. Standard repair, unattended uninstall and automatic updates preserve data.
 
-Build the generic MSI from the intended distribution checkout. To rehearse a build elsewhere, pass the intended generic distribution URL with `--repository` to `scripts/build_installer.py`. This sets the compiled homepage and update endpoint. The signing key remains the configured publisher key.
+### Directory migration regression rehearsal
 
-An organization's wrapper adds onboarding metadata using the [deployment profile format](deployment_profiles.md). Keep organization-specific metadata and packaging instructions in the distribution repository.
+Setup runs the verified per-user 0.1.30 PREVIEW uninstaller automatically. Remove other registered or machine-wide EXE installs separately. The default `%LOCALAPPDATA%\Chief of Staff - PREVIEW` migrates to `%LOCALAPPDATA%\Chief of Staff`. Preserve custom locations and the UpgradeCode. Existing custom paths keep layout 1. New and migrated paths use layout 2 with separate component GUIDs and registry markers. Never merge the layouts or change a component's key path in place.
+
+With `COS_MSI_MIGRATION_TESTS=1`, run `python -m pytest tests/test_msi_directory_migration.py`. These isolated MSI tests use a fixture helper. Task rollback in `tests/test_msi_rollback.py` uses a mocked scheduler. Error 1321 with system error 5 leaves rollback unverified. Repeat with the full payload where restoration is permitted.
+
+For lifecycle changes, check directory selection before costing and path synchronization afterward. `CosSnapshot` saves the startup task. `CosCloseApplication` must stop owned processes under both roots before `InstallValidate`. Deferred `CosPrepare` reuses the snapshot and rechecks running processes. Remove the previous product after `InstallInitialize`.
+
+## Recovery
+
+With `COS_VERBOSE` at least 2, inspect `%LOCALAPPDATA%\ChiefOfStaff\logs\install-*.log` and `install-msi-*.log`. Failed rollback can leave task snapshots under `installer-state\<product-code>`. Rerunning the MSI reuses an early snapshot.
+
+Stop the app and backend before restoring a `backup\cos-v2-before-install-*.db` snapshot. Forward-only migrations require a compatible database for older versions. Withdrawing a release stops new offers. Ship a higher corrective version for clients already upgraded.

@@ -1,45 +1,77 @@
 # Deployment profiles
 
-A deployment profile describes the connections that appear in onboarding. Administrators can distribute the same Windows app to different organizations and supply different metadata. Users enter their own credentials after installation.
+Use `deployment.json` to choose which connections people see on first run and in **Settings → Onboarding**. The file contains public configuration. Users supply their own credentials.
 
-The first-run wizard and **Settings → Onboarding** follow the same connection order. The
-first-run wizard opens before the first sync, and users can return to Settings after dismissing it.
+## Choose a distribution route
 
-## Locate or validate a profile
+Start with a [verified Windows release](releasing.md#verify-a-published-generic-release).
 
-CoS checks an absolute path in `COS_DEPLOYMENT_JSON`, then `%LOCALAPPDATA%\ChiefOfStaff\deployment.json`, then `%ProgramData%\ChiefOfStaff\deployment.json`. The first available file wins. Without a file, a generic installation shows Outlook.com (personal sign-in is pending), personal Gmail, GitHub, Jira Cloud and Hacker News. A Windows installation marked by a wrapper requires its distribution's profile. A malformed file, missing explicit override or missing marked profile produces a configuration error.
+| If you need | Deliver | Update source |
+| --- | --- | --- |
+| Built-in connections | Generic MSI unchanged | Built-in feed |
+| Different connections only | Generic MSI plus a separate `deployment.json` | Built-in feed |
+| Your own update channel | A marked MSI with the profile and a signed repository policy | Your signed distribution feed |
 
-Use UTF-8 JSON, schema version 1, up to 128 connections and a maximum file size of 1 MiB. Unknown properties and duplicate JSON members are errors. The [schema](examples/deployment.schema.json) describes field types. The [example](examples/deployment.json) includes two different connections to the same Jira service. Validate with the project's Python environment:
+Changing the JSON alone cannot redirect updates. A distributor that changes the MSI must sign the new bytes with the trusted updater identity and publish a matching manifest and installer.
+
+## Create and validate `deployment.json`
+
+Copy the [example](examples/deployment.json) and use the [schema](examples/deployment.schema.json) and loader from the release you will install. For example, v0.3.7 accepts the Outlook.com placeholder and v0.3.6 does not. Both use `schemaVersion: 1`.
+
+Save UTF-8 JSON up to 1 MiB. Set `schemaVersion` to integer `1` and list up to 128 entries in `connections`. Their array order sets both screen sequences. Unknown fields and duplicate JSON keys are errors.
+
+From the target checkout, substitute your file path in this validation command.
 
 ```powershell
 .\.venv\Scripts\python.exe -c "from pathlib import Path; from chief_of_staff.deployment import read_deployment; read_deployment(Path('docs/examples/deployment.json'))"
 ```
 
-## Describe a connection
+The loader also checks IDs and URLs. For example, changing the example's `south` ID to `north` fails because `north` already exists. Restore `south` and rerun validation.
 
-Every entry requires `id`, `type`, `label` and `authMethod`. The array order sets the onboarding order. IDs start with a lowercase letter and contain lowercase ASCII letters, digits, underscores or hyphens, up to 64 characters. Keep the ID fixed when translating a label or moving a screen.
+## Define each connection
 
-| Type | Supported authentication | Required configuration |
+Each entry needs a unique, stable `id`, a visible `label`, a `type` and its matching `authMethod`. Use `[a-z][a-z0-9_-]{0,63}` for IDs and 1–128 printable, nonblank characters for labels.
+
+| `type` | `authMethod` | `endpoint` |
 | --- | --- | --- |
-| `gateway` | `api-key` (subscription-key header) or `bearer-key` (Bearer) | `endpoint`, the approved model API base URL |
-| `jira` | `cloud-api-token` | Each account supplies its own Atlassian Cloud site, email and classic API token during onboarding |
-| `jira` | `mcp-basic` or `mcp-pat` | `endpoint`, the approved Jira MCP service URL |
-| `outlook` | `unavailable` | Personal Outlook.com onboarding placeholder |
-| `microsoft` | `device-code` | Optional `tenantId` as a directory GUID for an organizational tenant |
-| `gmail` | `app-password` | Personal Gmail using IMAP |
-| `github` | `pat` | GitHub personal access token |
-| `hackernews` | `none` | Public feed |
+| `gateway` | `api-key` or `bearer-key` | Required model API base URL |
+| `jira` | `mcp-basic` or `mcp-pat` | Required Jira MCP URL |
+| `jira` | `cloud-api-token` | Omit |
+| `microsoft` | `device-code` | Omit |
+| `outlook` | `unavailable` (placeholder) | Omit |
+| `gmail` | `app-password` | Omit |
+| `github` | `pat` | Omit |
+| `hackernews` | `none` | Omit |
 
-Only Jira MCP and gateway entries accept a profile endpoint. The optional `keyRequestUrl` opens an information page for the user. These URLs must be absolute HTTPS destinations without embedded credentials, query strings or fragments. Optional `instructionsMarkdown` supports text, emphasis, lists and HTTPS links. The app treats it as display content. HTML, scripts and embedded images cannot execute. Keep secrets out of labels, free text, links and comments in packaging inputs. Field validation cannot recognize every credential embedded in ordinary prose.
+- **`tenantId`** is an optional directory GUID for `microsoft` only. Omit forbidden fields or set them to `null`.
+- **`keyRequestUrl`** optionally links to a key request page. Both URL fields require absolute HTTPS without credentials, whitespace, query strings or fragments.
+- **`instructionsMarkdown`** optionally supplies up to 4,096 characters of display text, emphasis, lists and HTTPS links. Keep secrets out of all fields.
 
-## Account identity and access
+An ID identifies a configuration. Multiple accounts can share it where supported. Keep the ID when renaming or reordering a screen. Changing provider, endpoint, authentication or tenant requires account verification before credential reuse. Each verified gateway account has its own Lemonade provider. Removing the account clears its runtime key immediately or at the next start if Lemonade is offline.
 
-The connection ID identifies a configuration. CoS assigns an additional local identity to each user account. Repeat a connector type or endpoint when separate configuration entries are needed. Users may also attach multiple accounts to one supported connection. Labels affect display. The connection endpoint, provider, authentication method and tenant determine where its account can authenticate. Changes to these values require explicit verification before reusing credentials. SecretStore stores verified credentials in Windows Credential Manager or, for large values, the existing per-user protected storage. Ship public metadata only. Every recipient can extract MSI resources.
+## Deliver the profile
 
-Each verified model gateway account appears under its own Lemonade provider name. Choose a model from that provider in model settings. Removing an account clears its runtime key when Lemonade is available. The app retries cleanup at the next start if Lemonade is offline. A gateway that changes its destination receives a new provider registration after the user verifies the account again. Existing saved assignments for the original enterprise service keep their provider aliases.
+1. If `COS_DEPLOYMENT_JSON` is set, it must name an existing absolute file.
+2. Otherwise the app checks `%LOCALAPPDATA%\ChiefOfStaff\deployment.json`, then `%ProgramData%\ChiefOfStaff\deployment.json`.
+3. The first existing file wins. An unreadable or invalid selection is an error. With no file, generic installs use built-in connections. A marked installation needs its distributor's profile.
 
-## Migration and updater trust
+For runtime defaults such as `COS_TIMEZONE=UTC`, use `deployment.env`. The backend requires an existing absolute file in `COS_DEPLOYMENT_FILE` if set, otherwise the same user-then-machine order. Process values override file settings.
 
-The JSON file supplies the ordered connection list. Existing `deployment.env` continues to supply supported runtime settings and the separately signed update policy. The updater's repository, channel and signing key remain outside the display schema. Install both files through the distribution wrapper before testing an upgrade from an earlier package. An older marked installation without JSON needs its distributor's replacement profile because the old environment format omitted the ordered connection list.
+For updates, a marked installation reads only `%LOCALAPPDATA%\ChiefOfStaff\deployment.env`. Use [sign_update_repository.py](../scripts/sign_update_repository.py) to sign one `COS_SIGNED_UPDATE_REPOSITORY` with the existing updater identity. Missing, duplicate or invalid policy disables updates. Repair the wrapper. Stable versions use `releases/latest/download/latest.json` and prereleases use `releases/download/beta-channel/latest.json`.
 
-For a pre-release test, use one pinned generic MSI and record its SHA-256. Test unwrapped, wrapped with the primary organization's metadata, and wrapped again using the synthetic example. Use separate disposable Windows accounts. Record the input digest, the installed file digest, the actual screen order and labels, and the credential and stable-update checks on an upgrade. Reinstall or reset with a configured wrapper should preserve its installed metadata.
+## Automate a distribution check
+
+This PowerShell example runs from the source checkout. The distributor supplies four functions for its own release process. Each must throw on failure. Keep processed tags and their pinned asset IDs and SHA-256 values in durable storage.
+
+```powershell
+$tags = @(gh api --paginate 'repos/{owner}/{repo}/releases' --jq '.[] | select(.published_at and (.draft == false) and (.prerelease == false)) | .tag_name')
+if ($LASTEXITCODE) { throw 'Could not list releases' }
+foreach ($tag in ($tags -cmatch '^v[0-9]+\.[0-9]+\.[0-9]+$' | Sort-Object { [version]$_.Substring(1) })) {
+    if (Test-ProcessedTag $tag) { continue }
+    $msi = Get-VerifiedInstaller $tag
+    Install-TestUpgrade $msi 'docs/examples/deployment.json'
+    Save-ProcessedTag $tag
+}
+```
+
+`Test-ProcessedTag` skips previously checked tags and rejects changed assets. `Get-VerifiedInstaller` pins the tag, commit, asset and hash and runs the [release checks](releasing.md#verify-a-published-generic-release). `Install-TestUpgrade` validates and delivers the profile, upgrades a disposable Windows account from the preceding package and checks the version, installed hashes, screen order, retained sign-in and next update source. For a marked installer, check the registry marker and that invalid policy stops updates. For separate JSON, verify that the built-in feed stays unchanged. `Save-ProcessedTag` records success only after every check passes.
