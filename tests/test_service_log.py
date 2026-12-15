@@ -42,7 +42,7 @@ class TestTheLogExists:
             path = setup_file_logging(tmp_path)
             logging.getLogger("chief_of_staff.test").error("the traceback would go here")
             assert path is not None
-            assert "the traceback would go here" in path.read_text(encoding="utf-8")
+            assert b"the traceback would go here" in logs.snapshot_logs(tmp_path)
         finally:
             _detach(tmp_path)
 
@@ -62,7 +62,7 @@ class TestTheLogExists:
         def no(*a, **k):
             raise OSError("read-only")
 
-        monkeypatch.setattr("logging.handlers.RotatingFileHandler.__init__", no)
+        monkeypatch.setattr("logging.FileHandler.__init__", no)
         assert setup_file_logging(tmp_path) is None
 
 
@@ -74,26 +74,11 @@ class TestItDoesNotBecomeItsOwnProblem:
             setup_file_logging(tmp_path)
             setup_file_logging(tmp_path)
             logging.getLogger("chief_of_staff.test").error("once")
-            text = (tmp_path / LOG_NAME).read_text(encoding="utf-8")
+            text = logs.snapshot_logs(tmp_path).decode()
             assert text.count("once") == 1
         finally:
             _detach(tmp_path)
 
-    def test_it_rotates(self, tmp_path):
-        """Unattended from logon, forever. An unrotated log eventually fills a
-        laptop disk."""
-        from chief_of_staff.logs import BACKUPS, MAX_BYTES
-
-        try:
-            setup_file_logging(tmp_path)
-            root = logging.getLogger()
-            handler = next(h for h in root.handlers if getattr(h, "_cos_tag", ""))
-            assert handler.maxBytes == MAX_BYTES
-            assert handler.backupCount == BACKUPS
-            # Bounded at (backups + the live file) * maxBytes.
-            assert (BACKUPS + 1) * MAX_BYTES <= 10 * 1024 * 1024
-        finally:
-            _detach(tmp_path)
 
 
 def _line(when, text, *, legacy=False):
@@ -159,8 +144,9 @@ def test_idle_pruning_and_logging_after_export(tmp_path, monkeypatch):
         assert pruned.wait(timeout=5)
         assert not rotated.exists()
         assert path.read_bytes() == b""
+        monkeypatch.setattr(logs, "_now", lambda: datetime.now(UTC))
         logging.getLogger("sample").error("still logging")
-        assert b"still logging" in path.read_bytes()
+        assert b"still logging" in logs.snapshot_logs(tmp_path)
     finally:
         _detach(tmp_path)
 
@@ -192,14 +178,256 @@ def test_failed_replacement_preserves_original_and_next_write(tmp_path, monkeypa
         _detach(tmp_path)
 
 
-def test_export_across_live_rotation(tmp_path, monkeypatch):
+def test_compaction_keeps_one_bounded_file(tmp_path, monkeypatch):
     monkeypatch.setattr(logs, "MAX_BYTES", 100)
     try:
         setup_file_logging(tmp_path)
         for i in range(7):
             logging.getLogger("sample").warning("rotation record %d", i)
         snapshot = logs.snapshot_logs(tmp_path)
-        assert len(list(tmp_path.iterdir())) == logs.BACKUPS + 1
-        assert [line[-1:] for line in snapshot.splitlines()] == [b"2", b"3", b"4", b"5", b"6"]
+        assert list(tmp_path.iterdir()) == [tmp_path / LOG_NAME]
+        assert len(snapshot) <= logs.MAX_BYTES
+        assert snapshot.rstrip().endswith(b"rotation record 6")
+    finally:
+        _detach(tmp_path)
+
+def test_service_records_sync_metadata_without_tracing_or_polling_noise(tmp_path, monkeypatch):
+    from chief_of_staff import diagnostics
+    from chief_of_staff.events import emit
+
+    monkeypatch.setattr(diagnostics, "_configured", False)
+    try:
+        setup_file_logging(tmp_path)
+        logging.getLogger("httpx").info("HTTP Request: GET /private 200 OK")
+        logging.getLogger("httpx").info('HTTP Request: POST /private "HTTP/1.1 503 Error"')
+        emit("sync.started", trigger="manual", window_hours=24)
+        emit("source.fetch.done", source="outlook_mail", items=5, duration_ms=37, body="private")
+        diagnostics.record("stage.start", stage="rank", items_in=5)
+        diagnostics.failure("stage.failed", ValueError("private"), stage="rank")
+        try:
+            raise RuntimeError("private")
+        except RuntimeError:
+            logging.getLogger("chief_of_staff.test").exception("operation failed")
+        emit("sync.finished", tasks_new=3, outcome="ok", error="private")
+        text = logs.snapshot_logs(tmp_path).decode()
+        assert "sync.started" in text and "trigger=manual" in text
+        assert "source.fetch.done" in text and "items=5" in text and "duration_ms=37" in text
+        assert "stage.start" in text and "stage=rank" in text
+        assert "stage.failed" in text and "ValueError" in text
+        assert "sync.finished" in text and "tasks_new=3" in text
+        assert "RuntimeError" in text and "test_service_log.py:" in text
+        assert "503" in text
+        assert "private" not in text and "200 OK" not in text
+    finally:
+        _detach(tmp_path)
+
+def test_disk_budget_and_legacy_http_cleanup(tmp_path):
+    assert logs.MAX_BYTES <= 10 * 1024 * 1024
+    path = tmp_path / LOG_NAME
+    now = datetime.now(UTC)
+    poll = _line(now, 'HTTP Request: GET /private "HTTP/1.1 200 OK"')
+    bad = _line(now, 'HTTP Request: GET /private "HTTP/1.1 403 Forbidden"')
+    path.write_bytes((poll + bad).replace(b"sample:", b"httpx:"))
+    snapshot = logs.snapshot_logs(tmp_path)
+    assert b"status=403" in snapshot and b"private" not in snapshot
+    assert len(snapshot.splitlines()) == 1
+
+
+def test_failure_severity_and_safe_reasons(tmp_path):
+    from chief_of_staff.events import emit
+
+    try:
+        path = setup_file_logging(tmp_path)
+        emit("sync.started", trigger="manual")
+        emit("source.fetch.done", source="gmail", outcome="failed", error="private")
+        emit("stage.finished", stage="rank", outcome="degraded")
+        emit("briefing.not_saved", reason="no source contributed")
+        emit("sync.no_model", reason="private")
+        emit("sync.finished", outcome="failed")
+        lines = logs.snapshot_logs(tmp_path).decode().splitlines()
+        assert [line.split()[2] for line in lines] == [
+            "INFO", "ERROR", "WARNING", "WARNING", "WARNING", "ERROR",
+        ]
+        assert "reason=no_source_contributed" in lines[3]
+        assert "private" not in path.read_text()
+    finally:
+        _detach(tmp_path)
+
+
+def test_slow_disk_does_not_block_producers_and_export_waits(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    entered, release = threading.Event(), threading.Event()
+    original = logs._ServiceLog.emit
+    writers = set()
+
+    def stalled(handler, record):
+        writers.add(threading.get_ident())
+        entered.set()
+        release.wait(5)
+        original(handler, record)
+
+    monkeypatch.setattr(logs._ServiceLog, "emit", stalled)
+    setup_file_logging(tmp_path)
+    logger = logging.getLogger("sample")
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        try:
+            first = pool.submit(logger.warning, "first")
+            assert entered.wait(2)
+            first.result(timeout=1)
+            pool.submit(logger.warning, "second").result(timeout=1)
+            export = pool.submit(logs.snapshot_logs, tmp_path)
+            assert not export.done()
+            release.set()
+            data = export.result(timeout=3)
+            assert data.index(b"first") < data.index(b"second")
+            assert len(writers) == 1
+        finally:
+            release.set()
+            _detach(tmp_path)
+
+
+def test_close_drains_all_pending_records(tmp_path):
+    path = setup_file_logging(tmp_path)
+    for i in range(100):
+        logging.getLogger("sample").warning("queued %d", i)
+    _detach(tmp_path)
+    assert path.read_text().count("queued ") == 100
+    assert path.read_text().rstrip().endswith("queued 99")
+
+def test_full_queue_reports_loss_and_recovers(tmp_path, monkeypatch):
+    entered, release = threading.Event(), threading.Event()
+    original = logs._ServiceLog.emit
+
+    def stalled(handler, record):
+        entered.set()
+        release.wait(5)
+        original(handler, record)
+
+    monkeypatch.setattr(logs, "_QUEUE_SIZE", 1)
+    monkeypatch.setattr(logs._ServiceLog, "emit", stalled)
+    setup_file_logging(tmp_path)
+    logger = logging.getLogger("sample")
+    try:
+        logger.warning("first")
+        assert entered.wait(2)
+        logger.warning("second")
+        logger.warning("discarded")
+        release.set()
+        data = logs.snapshot_logs(tmp_path)
+        assert b"first" in data and b"second" in data
+        assert b"discarded" not in data and b"dropped 1 log" in data
+        logger.warning("recovered")
+        assert b"recovered" in logs.snapshot_logs(tmp_path)
+    finally:
+        release.set()
+        _detach(tmp_path)
+
+
+def test_service_log_context_noise_and_redaction(tmp_path):
+    from chief_of_staff import diagnostics
+
+    token = diagnostics.current_run_id.set("run-123")
+    try:
+        setup_file_logging(tmp_path)
+        scheduler = logging.getLogger("apscheduler.scheduler")
+        scheduler.info("routine wake check")
+        scheduler.warning("late job")
+        logging.getLogger("httpx").info(
+            'HTTP Request: GET https://test/me/messages/private?x=secret "HTTP/1.1 403 Denied"'
+        )
+        try:
+            raise ConnectionError("secret")
+        except ConnectionError as exc:
+            diagnostics.failure("connector.fetch_failed", exc, source="gmail")
+        diagnostics.record("desktop.action", action="open_log", outcome="timeout", duration_ms=5000)
+        text = logs.snapshot_logs(tmp_path).decode()
+        assert "routine wake" not in text and "late job" in text
+        assert "method=GET status=403 endpoint=messages run_id=run-123" in text
+        assert "connector.fetch_failed run_id=run-123" in text
+        assert "exception=ConnectionError frames=test_service_log.py:" in text
+        assert "ERROR   chief_of_staff.activity: desktop.action" in text
+        assert "secret" not in text and "private" not in text
+    finally:
+        diagnostics.current_run_id.reset(token)
+        _detach(tmp_path)
+
+
+def test_sync_correlates_failure_and_resets_context(tmp_path, monkeypatch):
+    from chief_of_staff import diagnostics
+    from chief_of_staff.config import Settings
+    from chief_of_staff.events import emit
+    from chief_of_staff.scheduler import jobs
+
+    ids = []
+
+    def collect(*args, **kwargs):
+        run_id = diagnostics.current_run_id.get()
+        ids.append(run_id)
+        emit("sync.started", trigger="manual")
+        emit("source.fetch.start", source="gmail")
+        if len(ids) == 1:
+            raise ConnectionError("sensitive")
+        return jobs.SyncOutcome(ran=True, trigger="manual", run_id=run_id, outcome="ok")
+
+    monkeypatch.setattr(jobs, "_collect", collect)
+    settings = Settings(data_dir=tmp_path)
+    try:
+        setup_file_logging(tmp_path)
+        with pytest.raises(ConnectionError):
+            jobs.run_sync(settings=settings)
+        assert diagnostics.current_run_id.get() == ""
+        jobs.run_sync(settings=settings)
+        assert diagnostics.current_run_id.get() == ""
+        text = logs.snapshot_logs(tmp_path).decode()
+        assert ids[0] and ids[1] and ids[0] != ids[1]
+        for run_id in ids:
+            assert f"sync.started run_id={run_id}" in text
+            assert f"source.fetch.start run_id={run_id}" in text
+        assert f"sync.failed run_id={ids[0]}" in text
+        assert f"sync.finished trigger=manual run_id={ids[1]}" in text
+        assert "sensitive" not in text
+    finally:
+        _detach(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("sources", "failed", "skipped", "reason"),
+    [(0, (), 0, "no_eligible_sources"), (2, ("a", "b"), 1, "all_attempted_sources_failed")],
+)
+def test_sync_summary_distinguishes_no_sources_from_failed_fetches(
+    tmp_path, monkeypatch, sources, failed, skipped, reason,
+):
+    from chief_of_staff.config import Settings
+    from chief_of_staff.scheduler import jobs
+
+    result = jobs.SyncOutcome(
+        ran=True, trigger="manual", run_id="run-test", outcome="failed",
+        sources=sources, failed_sources=failed, skipped_sources=skipped,
+    )
+    monkeypatch.setattr(jobs, "_collect", lambda *args, **kwargs: result)
+    try:
+        setup_file_logging(tmp_path)
+        jobs.run_sync(settings=Settings(data_dir=tmp_path))
+        text = logs.snapshot_logs(tmp_path).decode()
+        assert f"sources={sources} failed_sources={len(failed) - skipped}" in text
+        assert f"skipped_sources={skipped}" in text and f"reason={reason}" in text
+        assert " failed=" not in text
+    finally:
+        _detach(tmp_path)
+
+
+def test_stage_completion_is_logged_once_and_skips_remain(tmp_path):
+    from chief_of_staff import diagnostics
+    from chief_of_staff.events import emit
+
+    try:
+        setup_file_logging(tmp_path)
+        diagnostics.record("stage.end", stage="rank", outcome="ok", model="example")
+        emit("stage.finished", stage="rank", outcome="ok")
+        emit("stage.finished", stage="extract", outcome="skipped")
+        text = logs.snapshot_logs(tmp_path).decode()
+        assert text.count("stage=rank") == 1 and "model=example" in text
+        assert "stage=extract outcome=skipped" in text
     finally:
         _detach(tmp_path)

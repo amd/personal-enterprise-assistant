@@ -129,3 +129,19 @@ def test_onenote_fetch_through_real_graph_retry_loop(retry, monkeypatch, status,
     assert sleeps == ([60] if recovers else [60, 60, 60, 60])
     assert all(data["status"] == status for _, data in events)
     assert not responses
+
+
+def test_retry_log_records_attempts_without_user_data(retry, monkeypatch):
+    from chief_of_staff.integrations.graph import client as mod
+
+    client, responses, _, _ = retry
+    records = []
+    monkeypatch.setattr(mod, "record", lambda event, **fields: records.append(fields))
+    responses.extend([httpx.ConnectError("private"), response(429, "3"), response(200)])
+    REQUEST(client, "GET", "/me/messages/private?token=secret")
+    assert [r["attempt"] for r in records] == [1, 2, 3]
+    assert [r["outcome"] for r in records] == ["retry", "retry", "recovered"]
+    assert records[0]["exception_type"] == "ConnectError"
+    assert records[1]["delay_s"] == 3
+    assert all(r["endpoint"] == "messages" and r["duration_ms"] >= 0 for r in records)
+    assert "private" not in str(records) and "secret" not in str(records)

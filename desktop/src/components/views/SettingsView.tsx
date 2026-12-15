@@ -1,6 +1,7 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
+import { OpenServiceLog } from "../OpenServiceLog";
 import { SectionBrowser } from "../ui/SectionBrowser";
 import React, { useState } from "react";
 import { Moon, Plus, Sun, Trash, X } from "@phosphor-icons/react";
@@ -20,8 +21,8 @@ import {
 } from "../../hooks/useApi";
 import { open } from "@tauri-apps/plugin-dialog";
 import pkg from "../../../package.json";
+import { reportSettingsAction } from "../../lib/api";
 import { APP_NAME } from "../../lib/app";
-import { api, ApiError } from "../../lib/api";
 import { boundAccelerator } from "../../lib/dictation";
 import { ConnectWizard } from "../onboarding/ConnectWizard";
 import { RoutingProfiles } from "../hero/WorkerEndpoints";
@@ -31,7 +32,7 @@ import { UpdateControls } from "../updates/Updates";
 import { EmptyState } from "../ui/EmptyState";
 import { SkeletonLines } from "../ui/Skeleton";
 import { ErrorBanner } from "../ui/ErrorBanner";
-import type { ScopeKind, ScopeRow, ScopeSource, SupportLogExport, VoiceConfig } from "../../lib/types";
+import type { ScopeKind, ScopeRow, ScopeSource, VoiceConfig } from "../../lib/types";
 
 /**
  * Three sections, not six -- matched to what each connector actually reads.
@@ -45,6 +46,7 @@ export const SETTINGS_SUBTITLE = "What each source watches, and how much weight 
  * repeated here. */
 export function SettingsView({ onClose }: { onClose?: () => void }) {
   const profileApplying = useProfileApplying();
+  const previousSection = React.useRef<string | null>(null);
   const sections: { id: string; label: string; render: () => React.ReactNode }[] = [
     // Alphabetical by label.
     { id: "about", label: "About", render: () => <AboutSection /> },
@@ -66,6 +68,11 @@ export function SettingsView({ onClose }: { onClose?: () => void }) {
   ];
   // Opens on Appearance, not the first entry: About configures nothing.
   const [selected, setSelected] = useState("appearance");
+  React.useEffect(() => {
+    if (previousSection.current === selected) return;
+    void reportSettingsAction(previousSection.current ? "settings_section" : "settings_open", "ok", selected);
+    previousSection.current = selected;
+  }, [selected]);
   const current = sections.find((s) => s.id === selected) ?? sections[0];
 
   return (
@@ -101,46 +108,34 @@ export function AboutSection() {
   );
 }
 
-type ExportResult = "idle" | "saving" | "failed" | SupportLogExport | { empty: string };
-
 function SupportLogs() {
-  const [result, setResult] = useState<ExportResult>("idle");
-
-  async function exportLogs() {
-    setResult("saving");
-    try {
-      setResult(await api.exportSupportLogs());
-    } catch (error) {
-      setResult(error instanceof ApiError && error.status === 404 ? { empty: error.detail } : "failed");
-    }
-  }
+  const [path, setPath] = useState("%LOCALAPPDATA%\\ChiefOfStaff\\logs\\cos.log");
+  React.useEffect(() => {
+    let current = true;
+    void Promise.resolve(invoke<string | null>("service_log_path")).then((value) => {
+      if (current && value) setPath(value);
+    }).catch(() => { /* Keep the standard location if the native bridge is unavailable. */ });
+    return () => { current = false; };
+  }, []);
 
   return (
     <div className="mt-6 space-y-3 border-t border-zinc-200 pt-4 text-xs dark:border-separator">
+      <h3 className="font-semibold">Support log</h3>
       <p className="text-zinc-600 dark:text-ink-secondary">
-        Save available service logs from the last 24 hours to Downloads. Nothing is sent automatically.
+        The log keeps up to 24 hours of activity and errors. Review it before sharing.
       </p>
-      <button
-        type="button"
-        className="rounded-md border border-zinc-500 px-3 py-1.5 hover:text-accent-ink disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-control"
-        disabled={result === "saving"}
-        onClick={() => void exportLogs()}
-      >
-        {result === "saving" ? "Exporting…" : "Export support logs"}
-      </button>
-      {typeof result === "object" && (
-        <p role="status">
-          {"empty" in result ? result.empty : <>
-            Review the saved file before you attach it to your support email.
-            <span className="mt-1 block select-text break-all font-mono">{result.path}</span>
-          </>}
-        </p>
-      )}
-      {result === "failed" && (
-        <p role="alert" className="text-rose-700 dark:text-rose-400">
-          Could not export support logs. Check your Downloads folder before trying again.
-        </p>
-      )}
+      <label className="block">
+        Click the path to select it, then copy it into the File name field when attaching the log.
+        <input
+          aria-label="Support log path"
+          readOnly
+          value={path}
+          onFocus={(event) => event.currentTarget.select()}
+          onClick={(event) => event.currentTarget.select()}
+          className="mt-2 block w-full rounded-md border border-zinc-500 bg-transparent px-2 py-1.5 font-mono dark:border-control"
+        />
+      </label>
+      <OpenServiceLog />
     </div>
   );
 }
@@ -157,7 +152,7 @@ function AppearanceSection() {
       <div className="space-y-3">
         <SettingRow label="Theme">
           <button
-            onClick={toggle}
+            onClick={() => { toggle(); void reportSettingsAction("theme_changed"); }}
             className="flex items-center gap-1.5 text-left hover:text-accent-ink transition-colors"
           >
             {theme === "dark" ? <Moon size={14} /> : <Sun size={14} />}
@@ -168,7 +163,10 @@ function AppearanceSection() {
           <select
             aria-label="Zoom"
             value={percent}
-            onChange={(e) => setPercent(Number(e.target.value))}
+            onChange={(e) => {
+              setPercent(Number(e.target.value));
+              void reportSettingsAction("zoom_changed");
+            }}
             className="bg-transparent border border-zinc-300 dark:border-control rounded px-2 py-1 text-sm"
           >
             {TEXT_SCALE_OPTIONS.map((option) => (

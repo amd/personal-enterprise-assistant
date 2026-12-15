@@ -5,6 +5,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { renderWithClient } from "../../test/renderWithClient";
+import { api } from "../../lib/api";
 import { keys } from "../../hooks/useApi";
 import { connectionsApi, type DeploymentConnection, type ConnectionAccount } from "../../lib/connections";
 import { ConnectWizard } from "./ConnectWizard";
@@ -25,6 +26,7 @@ const user = (id: string, status: ConnectionAccount["status"] = "connected"): Co
 let connections: DeploymentConnection[];
 beforeEach(() => {
   vi.restoreAllMocks();
+  vi.spyOn(api, "desktopAction").mockResolvedValue(undefined);
   vi.mocked(openUrl).mockClear();
   vi.spyOn(connectionsApi, "list");
   vi.spyOn(connectionsApi, "add");
@@ -39,6 +41,15 @@ beforeEach(() => {
 const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 
 describe("Deployment onboarding", () => {
+  it("reports an empty onboarding profile without sending connection data", async () => {
+    connections = [];
+    renderWithClient(<ConnectWizard inline />);
+    await screen.findByText("No connections configured.");
+    expect(api.desktopAction).toHaveBeenCalledWith(
+      "onboarding", expect.stringMatching(/^[a-f0-9]{32}$/), "empty", 0, undefined,
+    );
+  });
+
   it("uses the supplied connection order, labels and count, including repeated connector types", async () => {
     connections = [jira, { ...jira, id: "design", label: "Design", authMethod: "mcp-pat" }, mail];
     renderWithClient(<ConnectWizard onClose={vi.fn()} />);

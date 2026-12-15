@@ -375,7 +375,7 @@ class StageLog:
             record(
                 "stage.end", run_id=self.run_id, stage=name, outcome=span.outcome,
                 duration_ms=int((time.monotonic() - started) * 1000),
-                items_out=span.items_out, calls=span.calls,
+                items_out=span.items_out, calls=span.calls, model=span.model,
                 input_tokens=span.input_tokens, output_tokens=span.output_tokens,
             )
             span.duration_ms += int((time.monotonic() - started) * 1000)

@@ -14,7 +14,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable
 
-from ..diagnostics import failure
+from ..diagnostics import failure, record
 from ..events import emit
 from .base import AuthState, AuthStatus, Connector, FetchContext, FetchResult, Outcome
 
@@ -59,6 +59,8 @@ def build_configured(*, exclude: set[str] | None = None) -> list[Connector]:
         try:
             if connector.is_configured():
                 configured.append(connector)
+            else:
+                record("source.unconfigured", source=name)
         except Exception as exc:
             failure("connector.configuration_failed", exc, source=connector.name)
             emit("connector.is_configured.failed", source=connector.name, error=str(exc))
