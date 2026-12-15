@@ -130,6 +130,8 @@ describe("SettingsView", () => {
       await act(async () => { fireEvent.click(show); });
       await act(async () => { finish(false); });
       expect(screen.queryByRole("alert")).toBeNull();
+      expect(show.disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
       expect(show.disabled).toBe(false);
     } finally {
       vi.useRealTimers();
