@@ -41,6 +41,8 @@ interface SourceDetail {
   outcome?: unknown;
 }
 
+const NO_CONNECTED_SOURCES = "no_connected_sources";
+
 function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
@@ -67,6 +69,15 @@ function sourceText(source: string, n: number): string {
 }
 
 function fetchEntries(stage: StageRow): SyncEntry[] {
+  if (stage.outcome === "failed" && stage.detail?.reason === NO_CONNECTED_SOURCES) {
+    return [{
+      key: `fetch:${NO_CONNECTED_SOURCES}`,
+      count: 0,
+      text: stage.error || "No connected sync sources.",
+      placement: null,
+      outcome: stage.outcome,
+    }];
+  }
   const sources = stage.detail?.sources;
   if (!sources || typeof sources !== "object") return [];
   const entries: SyncEntry[] = [];

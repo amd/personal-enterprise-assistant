@@ -2,6 +2,8 @@
 
 Choose **Sync** to refresh your connected sources. Open **Sync History** at the bottom left to inspect a run. Check the source results before looking at the number of tasks produced. Several emails in one conversation can contribute to a single task.
 
+If no connected source is available, sync stops before model processing and keeps your existing tasks and briefing. Open **Settings → Onboarding** to configure or reconnect a source, then sync again. A connected source that successfully returns no new items still completes a normal sync.
+
 ## How far back does each sync look?
 
 By default, task refresh runs every **30 minutes**. Each refresh looks back over the previous **24 hours**, or **72 hours on Monday** to cover the weekend. For example, two refreshes half an hour apart usually see much of the same inbox. The app recognizes previously stored items.

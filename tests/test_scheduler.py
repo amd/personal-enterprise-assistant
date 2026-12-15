@@ -327,9 +327,16 @@ class TestLiveProgressOpensAtTheLock:
 
     def test_the_probe_itself_is_visible(self, monkeypatch, settings):
         from chief_of_staff.briefing import collect as collect_mod
+        from chief_of_staff.connectors.base import FetchResult
         from chief_of_staff.storage import stage_log
 
         during_probe: list[dict | None] = []
+
+        class Quiet:
+            name = "quiet"
+
+            def fetch(self, _ctx):
+                return FetchResult(source=self.name)
 
         def probe(_settings):
             during_probe.append(stage_log.latest_progress())
@@ -340,6 +347,10 @@ class TestLiveProgressOpensAtTheLock:
 
         monkeypatch.setattr("chief_of_staff.scheduler.jobs._lemonade_url", probe)
         monkeypatch.setattr(collect_mod, "collect", fake_collect)
+        monkeypatch.setattr(
+            "chief_of_staff.connectors.account_collection.for_collection",
+            lambda *_args, **_kwargs: [Quiet()],
+        )
         monkeypatch.setattr(
             "chief_of_staff.storage.token_usage_repo.TokenUsageRepo.roll_up_into_run",
             lambda self, run_id: None,

@@ -141,6 +141,28 @@ describe("summarizeSyncs", () => {
     expect(group.steps[2][0].outcome).toBe("failed");
   });
 
+  it("keeps a no-source sync visible with setup guidance", () => {
+    const [group] = summarizeSyncs([
+      activity("s", "2026-10-07T07:00:00Z", [
+        stage({
+          stage: "fetch",
+          seq: 1,
+          outcome: "failed",
+          error: "No connected sync sources. Open Settings > Onboarding to configure or reconnect a source, then sync again.",
+          detail: { reason: "no_connected_sources" },
+        }),
+      ]),
+    ]);
+
+    expect(group.steps).toEqual([[{
+      key: "fetch:no_connected_sources",
+      count: 0,
+      text: "No connected sync sources. Open Settings > Onboarding to configure or reconnect a source, then sync again.",
+      placement: null,
+      outcome: "failed",
+    }]]);
+  });
+
   it("words the pipeline stages", () => {
     const [group] = summarizeSyncs([
       activity("s", "2026-10-07T07:00:00Z", [

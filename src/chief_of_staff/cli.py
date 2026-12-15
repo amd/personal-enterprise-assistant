@@ -1340,7 +1340,8 @@ def sync(
     from datetime import timedelta
 
     from . import connectors  # noqa: F401  (registers connectors)
-    from .briefing.collect import collect, new_run_id
+    from .briefing.collect import NO_SOURCES_MESSAGE, collect, new_run_id
+    from .connectors.account_collection import for_collection
     from .errors import CosError
     from .storage.db import get_connection
     from .storage.items_repo import ItemsRepo
@@ -1376,8 +1377,9 @@ def sync(
     # a CLI sync left no route trace and no token record -- the two things the
     # scheduler's identical pass does record.
     run_id = new_run_id()
+    selected_connectors = for_collection(conn)
     router = None
-    if extract:
+    if extract and selected_connectors:
         try:
             router = _router(conn, run_id)
         except CosError as exc:
@@ -1402,9 +1404,13 @@ def sync(
         with_chain=chain,
         narrate=narrate,
         review=review,
+        connectors=selected_connectors,
         initial_lookback_days=settings.initial_lookback_days,
         initial_max_items=settings.initial_max_items,
     )
+    if not selected_connectors:
+        console.print(f"[yellow]{NO_SOURCES_MESSAGE}[/yellow]")
+        return
     TokenUsageRepo(conn).roll_up_into_run(run_id)
 
     # Last, because embedding is seconds to minutes of model time. It was

@@ -40,7 +40,7 @@ describe("StartFirstSync", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start first sync", description: "Syncs the last 8 hours." }));
 
     expect(triggerSync).toHaveBeenCalledWith(8);
-    expect(onStarted).toHaveBeenCalled();
+    await waitFor(() => expect(onStarted).toHaveBeenCalled());
     // Re-reads `/status`, whose flag the server has already set, so the
     // action disappears without waiting a minute for the poll.
     await waitFor(() =>
@@ -58,13 +58,18 @@ describe("StartFirstSync", () => {
     expect(screen.queryByText("Start first sync")).toBeNull();
   });
 
-  it("re-enables after a failed request so the user can try again", async () => {
-    triggerSync.mockRejectedValue(new Error("down"));
-    renderWithClient(<StartFirstSync />, [[keys.status, status(false)]]);
+  it("explains a refused first sync and keeps onboarding open for recovery", async () => {
+    const onStarted = vi.fn();
+    triggerSync.mockRejectedValue(
+      new Error("No connected sync sources. Open Settings > Onboarding to configure or reconnect a source, then sync again."),
+    );
+    renderWithClient(<StartFirstSync onStarted={onStarted} />, [[keys.status, status(false)]]);
     const button = screen.getByText("Start first sync").closest("button")!;
 
     fireEvent.click(button);
     expect(button.disabled).toBe(true);
     await waitFor(() => expect(button.disabled).toBe(false));
+    expect(screen.getByRole("alert").textContent).toContain("Settings > Onboarding");
+    expect(onStarted).not.toHaveBeenCalled();
   });
 });

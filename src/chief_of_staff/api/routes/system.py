@@ -18,6 +18,8 @@ from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from ... import __version__
+from ...briefing.collect import NO_SOURCES_MESSAGE
+from ...connectors.account_collection import for_collection
 from ...diagnostics import record
 from ...downloads import downloads_dir as _downloads
 from ...logs import save_support_log, snapshot_logs
@@ -178,6 +180,8 @@ def trigger_sync(
     written here, before the background task, so the very next ``/status``
     already says so and the UI's "Start first sync" goes away at once.
     """
+    if not for_collection(conn):
+        raise HTTPException(status_code=409, detail=NO_SOURCES_MESSAGE)
     mark_first_sync_started(conn)
     background.add_task(run_sync, trigger=TRIGGER_MANUAL, hours=hours, extract=extract)
     return {"started": True, "detail": "Watch /events for progress."}
