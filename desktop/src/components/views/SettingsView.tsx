@@ -135,7 +135,10 @@ function SupportLogs() {
           className="mt-2 block w-full rounded-md border border-zinc-500 bg-transparent px-2 py-1.5 font-mono dark:border-control"
         />
       </label>
-      <OpenServiceLog />
+      <div className="flex flex-wrap items-center gap-2">
+        <OpenServiceLog />
+        <OpenServiceLog reveal />
+      </div>
     </div>
   );
 }

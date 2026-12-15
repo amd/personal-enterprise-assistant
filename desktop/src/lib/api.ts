@@ -371,7 +371,7 @@ export const api = {
   manual: () => request<Manual>("/manual"),
   health: () => request<{ status: string; version: string }>("/health"),
   status: () => request<ServiceStatus>("/status"),
-  desktopAction: (action: "open_log" | SettingsAction, request_id: string,
+  desktopAction: (action: "open_log" | "reveal_log" | SettingsAction, request_id: string,
     outcome: "started" | "launched" | "missing" | "timeout" | "failed" | "ok" | "empty", duration_ms: number, section?: string) =>
     request<void>("/internal/desktop-action", {
       method: "POST", body: JSON.stringify({ action, request_id, outcome, duration_ms, section }),

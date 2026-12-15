@@ -49,7 +49,7 @@ describe("SettingsView", () => {
   it("opens the live log directly without exporting a copy", async () => {
     vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce(true);
     render(<AboutSection />);
-    expect(screen.queryByRole("button", { name: /Export support logs|Show in File Explorer/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Export support logs/ })).toBeNull();
     expect(screen.getByDisplayValue(/cos\.log/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open log file" }));
     expect(invoke).toHaveBeenCalledWith("open_service_log");
@@ -59,6 +59,17 @@ describe("SettingsView", () => {
     expect(report.mock.calls.at(-2)).toEqual([
       "open_log", report.mock.calls.at(-1)?.[1], "started", expect.any(Number),
     ]);
+  });
+
+  it("selects the live log in Explorer while keeping the editor available", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce(true);
+    render(<AboutSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Show in File Explorer" }));
+    expect(invoke).toHaveBeenCalledWith("reveal_service_log");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Open log file" }).disabled).toBe(false);
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith(
+      "reveal_log", expect.any(String), "launched", expect.any(Number),
+    ));
   });
 
   it("allows retry after a stalled launch and ignores its late result", async () => {

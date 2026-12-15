@@ -2,7 +2,7 @@
 
 ## Find the support log
 
-In **Settings → About**, select **Open log file** to view `cos.log`. On Windows this opens Notepad directly. Click the path and press Ctrl+C to copy it into an attachment dialog. This is the single rolling service log. Other files in the folder may contain separate diagnostic traces. The service records startup, syncs, source fetches, stage timings, model activity and failures as they happen. Routine activity is marked `INFO`, degraded or missing results are marked `WARNING`, and failed operations are marked `ERROR`. Successful HTTP polling is omitted. The service prunes entries older than 24 hours at startup and every minute, including while idle. The live file has a 10 MiB limit, so very busy systems may retain less history.
+In **Settings → About**, select **Open log file** to view `cos.log`. On Windows this opens Notepad directly. Choose **Show in File Explorer** to select the same file in its folder. Click the path and press Ctrl+C to copy it into an attachment dialog. This is the single rolling service log. Other files in the folder may contain separate diagnostic traces. The service records startup, syncs, source fetches, stage timings, model activity and failures as they happen. Routine activity is marked `INFO`, degraded or missing results are marked `WARNING`, and failed operations are marked `ERROR`. Successful HTTP polling is omitted. The service prunes entries older than 24 hours at startup and every minute, including while idle. The live file has a 10 MiB limit, so very busy systems may retain less history.
 
 Follow a sync by searching for its `run_id`. Check the fetch results for each source, then the stage timings and final outcome. Graph retries include the operation, attempt number, elapsed time and delay. Failed HTTP requests use route templates or fixed operation names to avoid recording personal URLs. Exception frames show file names, functions and line numbers. Routine scheduler messages are omitted.
 
@@ -10,7 +10,7 @@ If a sync fails, start with `sync.finished`. The reason `no_eligible_sources` me
 
 Settings and onboarding events identify the section and flag empty or failed onboarding. Connection attempts report the provider without account identities or credentials.
 
-For the **Open log file** button, match `desktop.action` entries by `request_id`. A `launched` result means Windows accepted the launch. It cannot confirm that the external window stayed responsive. These events require a running local service.
+For either log button, match `desktop.action` entries by `request_id`. A `launched` result means Windows accepted the launch. It cannot confirm that the external window stayed responsive. These events require a running local service.
 
 A background worker writes the log and removes expired records. If storage stalls and the queue fills, the app continues running and records how many entries it dropped when the writer catches up.
 
