@@ -14,9 +14,11 @@ import sys
 import threading
 import time
 import traceback
+from contextvars import ContextVar
 from pathlib import Path
 from types import TracebackType
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from . import __version__
@@ -30,6 +32,12 @@ _session = uuid4().hex
 _configured = False
 _METRICS = {
     "attempt",
+    "connections",
+    "accounts",
+    "reauth_required",
+    "unconfigured",
+    "skipped_sources",
+    "failed_sources",
     "batches",
     "briefing_hour",
     "bytes",
@@ -65,6 +73,13 @@ _METRICS = {
     "size",
     "tasks",
     "tasks_new",
+    "sources",
+    "tools",
+    "input_tokens",
+    "status",
+    "status_code",
+    "errno",
+    "winerror",
     "unchanged",
     "updated",
     "window_hours",
@@ -110,7 +125,73 @@ def _data_dir() -> Path:
     return Path(root) if root else Path(os.environ.get("LOCALAPPDATA", ".")) / "ChiefOfStaff"
 
 
+current_run_id: ContextVar[str] = ContextVar("current_run_id", default="")
+_service = logging.getLogger("chief_of_staff.activity")
+
+
+def endpoint_label(url: str) -> str:
+    """Only fixed operation names can cross the log boundary, never a URL or ID."""
+    try:
+        parts = urlsplit(url).path.split("/")
+    except ValueError:
+        return "other"
+    for name in reversed(parts):
+        if name in {
+            "calendarView", "events", "messages", "mailFolders", "users", "manager", "me",
+            "notebooks", "sections", "pages", "sites", "drive", "chats", "issues", "pulls",
+            "search", "repositories", "models", "system-info", "completions", "embeddings",
+            "health", "token", "userinfo", "devicecode", "profiles", "threads", "labels",
+        }:
+            return name
+    return "other"
+
+
+def frame_locations(tb: TracebackType | None) -> list[tuple[str, int, str]]:
+    """Bounded traceback metadata without reading source, locals or exception text."""
+    return [
+        (Path(frame.f_code.co_filename).name, line, frame.f_code.co_name)
+        for frame, line in traceback.walk_tb(tb)
+    ][-32:]
+
+
+def _activity(
+    event: str, fields: dict[str, Any], frames: list[tuple[str, int, str]] | None = None,
+) -> None:
+    # Use the same metadata boundary as event tracing, even when tracing is off.
+    if not _service.isEnabledFor(logging.INFO) or not any(
+        getattr(h, "_cos_tag", None) == "cos.file" for h in logging.getLogger().handlers
+    ):
+        return
+    if run_id := current_run_id.get():
+        fields = {"run_id": run_id, **fields}
+    safe = _event_fields(fields)
+    # Many reasons are raw exception strings. Only known outcomes are shareable.
+    reason = fields.get("reason")
+    if isinstance(reason, str) and reason in {
+        "no_eligible_sources", "all_attempted_sources_failed",
+        "already_running", "first_sync_pending", "lemonade_unreachable", "no source contributed",
+    }:
+        safe["reason"] = reason.replace(" ", "_")
+    outcome = safe.get("outcome")
+    severity = logging.INFO
+    if "exception" in safe or event.endswith(".failed") or outcome in {"failed", "timeout"}:
+        severity = logging.ERROR
+    elif outcome in {"degraded", "partial", "retry", "missing", "empty"} or event in {
+        "sync.no_model", "briefing.not_saved", "index.incomplete", "fetch.no_sources",
+    } or event.endswith(".unrecorded"):
+        severity = logging.WARNING
+    summary = " ".join(f"{key}={value}" for key, value in safe.items() if value != "")
+    if frames:
+        summary += " frames=" + ">".join(f"{file}:{line}:{fn}" for file, line, fn in frames[-12:])
+    _service.log(severity, "%s%s", event, f" {summary}" if summary else "")
+
+
 def record(event: str, **fields: Any) -> None:
+    if event in {
+        "stage.start", "stage.end", "graph.request", "desktop.action",
+        "fetch.selection", "source.unconfigured", "connection.attempt", "connection.connected",
+    }:
+        _activity(event, fields)
     if not _configured:
         return
     _logger.info(
@@ -136,37 +217,40 @@ def detail(event: str, **fields: Any) -> None:
 
 
 def failure(event: str, exc: BaseException, **fields: Any) -> None:
-    if not _configured:
-        return
     # No exception message, source lines or locals: all can contain source data or keys.
-    frames = traceback.extract_tb(exc.__traceback__)
     codes = {
         key: value
         for key in ("status", "status_code", "errno", "winerror")
         if isinstance(value := getattr(exc, key, None), int)
     }
-    record(
-        event,
-        **fields,
-        **codes,
-        exception=type(exc).__name__,
-        frames=[
-            {"file": Path(f.filename).name, "line": f.lineno, "function": f.name}
-            for f in frames[-32:]
-        ],
-    )
+    response_status = getattr(getattr(exc, "response", None), "status_code", None)
+    if isinstance(response_status, int):
+        codes.setdefault("status_code", response_status)
+    frames = frame_locations(exc.__traceback__)
+    metadata = {**fields, **codes, "exception": type(exc).__name__}
+    if event != "framework.exception":
+        _activity(event, metadata, frames)
+    if _configured:
+        record(event, **metadata, frames=[
+            {"file": file, "line": line, "function": fn} for file, line, fn in frames
+        ])
 
 
-def record_event(type_: str, data: dict[str, Any]) -> None:
-    if not _configured:
-        return
-    fields = {
+def _event_fields(data: dict[str, Any]) -> dict[str, Any]:
+    return {
         key: value
         for key, value in data.items()
         if (key in _METRICS and isinstance(value, (bool, int, float)))
         or (
             key
             in {
+                "exception",
+                "exception_type",
+                "action",
+                "section",
+                "method",
+                "endpoint",
+                "request_id",
                 "run_id",
                 "stage",
                 "source",
@@ -183,7 +267,20 @@ def record_event(type_: str, data: dict[str, Any]) -> None:
             and all(c.isalnum() or c in "._-" for c in value)
         )
     }
-    record(f"bus.{type_}", **fields)
+
+
+def record_event(type_: str, data: dict[str, Any]) -> None:
+    lifecycle = type_.startswith((
+        "sync.", "scheduler.", "source.", "fetch.", "collect.", "stage.", "chat.turn_",
+        "models.", "router.", "index.", "lemonade.", "review.", "briefing.",
+    )) or type_.endswith(".failed")
+    # Persistence replays stages already timed by stage.end. Retain skipped
+    # stages (no span) and final downgrades after a caller handled an error.
+    replay = type_ == "stage.finished" and data.get("outcome") not in {"skipped", "degraded"}
+    if lifecycle and not replay and type_ not in {"sync.progress", "sync.log"}:
+        _activity(type_, data)
+    if _configured:
+        record(f"bus.{type_}", **_event_fields(data))
 
 
 class _FrameworkHandler(logging.Handler):

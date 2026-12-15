@@ -1,17 +1,20 @@
 # Diagnostics
 
-## Export support logs
+## Find the support log
 
-In **Settings → About**, select **Export support logs**. The app shows the
-path to a new `.log` file in your Windows Downloads folder. Review the file
-before attaching it to a support request. Nothing is sent automatically.
-Delete the exported copy when you no longer need it.
+In **Settings → About**, select **Open log file** to view `cos.log`. On Windows this opens Notepad directly. Click the path and press Ctrl+C to copy it into an attachment dialog. This is the single rolling service log. Other files in the folder may contain separate diagnostic traces. The service records startup, syncs, source fetches, stage timings, model activity and failures as they happen. Routine activity is marked `INFO`, degraded or missing results are marked `WARNING`, and failed operations are marked `ERROR`. Successful HTTP polling is omitted. The service prunes entries older than 24 hours at startup and every minute, including while idle. The live file has a 10 MiB limit, so very busy systems may retain less history.
 
-The export includes up to 24 hours of service logs from `cos.log` and its
-rotations. Busy systems may have less history because the service keeps
-five files of up to 2 MiB each. It checks for expired entries at startup
-and every minute while running. Exporting neither enables nor includes
-the separate diagnostic traces described below.
+Follow a sync by searching for its `run_id`. Check the fetch results for each source, then the stage timings and final outcome. Graph retries include the operation, attempt number, elapsed time and delay. Failed HTTP requests use route templates or fixed operation names to avoid recording personal URLs. Exception frames show file names, functions and line numbers. Routine scheduler messages are omitted.
+
+If a sync fails, start with `sync.finished`. The reason `no_eligible_sources` means nothing could be fetched. Look at `fetch.selection` for the number of account-based connections, pending accounts, accounts requiring sign-in and unconfigured connectors. Independent connectors report `source.unconfigured` separately. The reason `all_attempted_sources_failed` means sources were available but every attempted fetch failed. Skipped sources have their own count.
+
+Settings and onboarding events identify the section and flag empty or failed onboarding. Connection attempts report the provider without account identities or credentials.
+
+For the **Open log file** button, match `desktop.action` entries by `request_id`. A `launched` result means Windows accepted the launch. It cannot confirm that the external window stayed responsive. These events require a running local service.
+
+A background worker writes the log and removes expired records. If storage stalls and the queue fills, the app continues running and records how many entries it dropped when the writer catches up.
+
+To share the log, copy the file and review the copy before attaching it to a support request. The live file continues to change. Nothing is sent automatically. Separate diagnostic tracing remains opt-in.
 
 ## Diagnostic tracing
 

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import pkg from "../../../package.json";
 import { DEMO_MODE_KEY } from "../../hooks/useDemoMode";
 import type { ModelStatus } from "../../lib/types";
-import { api, ApiError } from "../../lib/api";
+import { api } from "../../lib/api";
 import { renderWithClient } from "../../test/renderWithClient";
 import { AboutSection, SettingsView } from "./SettingsView";
 
@@ -34,41 +34,61 @@ describe("AboutSection", () => {
 });
 
 describe("SettingsView", () => {
-  it("exports support logs on request and shows the file to attach", async () => {
-    const path = "C:\\Users\\Example\\Downloads\\support.log";
-    const save = vi.spyOn(api, "exportSupportLogs").mockResolvedValue({ path });
+  const report = vi.spyOn(api, "desktopAction").mockResolvedValue(undefined);
+  it("selects the actual service log path for attaching without Explorer", async () => {
+    const path = "C:\\Example Folder\\logs\\cos.log";
+    vi.mocked(invoke).mockResolvedValueOnce(path);
+    render(<AboutSection />);
+    const field = await screen.findByDisplayValue<HTMLInputElement>(path);
+    fireEvent.click(field);
+    expect(field.readOnly).toBe(true);
+    expect(field.selectionStart).toBe(0);
+    expect(field.selectionEnd).toBe(path.length);
+  });
+
+  it("opens the live log directly without exporting a copy", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce(true);
+    render(<AboutSection />);
+    expect(screen.queryByRole("button", { name: /Export support logs|Show in File Explorer/ })).toBeNull();
+    expect(screen.getByDisplayValue(/cos\.log/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open log file" }));
+    expect(invoke).toHaveBeenCalledWith("open_service_log");
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith(
+      "open_log", expect.stringMatching(/^[0-9a-f]{32}$/), "launched", expect.any(Number),
+    ));
+    expect(report.mock.calls.at(-2)).toEqual([
+      "open_log", report.mock.calls.at(-1)?.[1], "started", expect.any(Number),
+    ]);
+  });
+
+  it("allows retry after a stalled launch and ignores its late result", async () => {
+    vi.useFakeTimers();
     try {
-      renderWithClient(<SettingsView />);
-      fireEvent.click(screen.getByRole("button", { name: "About" }));
-      expect(save).not.toHaveBeenCalled();
-      const button = screen.getByRole<HTMLButtonElement>("button", { name: "Export support logs" });
-      fireEvent.click(button);
-      expect(button.disabled).toBe(true);
-      expect(await screen.findByText(path)).toBeTruthy();
-      expect(screen.getByRole("status").textContent).toMatch(/attach/i);
-      expect(save).toHaveBeenCalledTimes(1);
-      expect(button.disabled).toBe(false);
+      let finish!: (found: boolean) => void;
+      vi.mocked(invoke).mockResolvedValueOnce(null).mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }));
+      render(<AboutSection />);
+      const show = screen.getByRole<HTMLButtonElement>("button", { name: "Open log file" });
+      fireEvent.click(show);
+      expect(show.disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(screen.getByRole("alert").textContent).toContain("too long to open");
+      expect(show.disabled).toBe(false);
+      vi.mocked(invoke).mockResolvedValueOnce(true);
+      await act(async () => { fireEvent.click(show); });
+      await act(async () => { finish(false); });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(show.disabled).toBe(false);
     } finally {
-      save.mockRestore();
+      vi.useRealTimers();
     }
   });
 
-  it("distinguishes an empty log window from an export failure and allows retry", async () => {
-    const save = vi.spyOn(api, "exportSupportLogs")
-      .mockRejectedValueOnce(new ApiError(404, "No service logs are available for the last 24 hours."))
-      .mockRejectedValueOnce(new ApiError(500, "Internal detail"));
-    try {
-      render(<AboutSection />);
-      const button = screen.getByRole("button", { name: "Export support logs" });
-      fireEvent.click(button);
-      expect(await screen.findByText(/No service logs.*24 hours/)).toBeTruthy();
-      fireEvent.click(button);
-      expect((await screen.findByRole("alert")).textContent).toMatch(/Could not export support logs/);
-      expect(screen.queryByText(/No service logs/)).toBeNull();
-      expect(screen.queryByText(/Internal detail/)).toBeNull();
-    } finally {
-      save.mockRestore();
-    }
+  it("keeps the log location visible if the editor fails to launch", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("unavailable"));
+    render(<AboutSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Open log file" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/live service log/);
+    expect(screen.getByDisplayValue(/cos\.log/)).toBeTruthy();
   });
 
   it("switches job assignments from Models with Demo off", async () => {
@@ -152,11 +172,17 @@ describe("SettingsView", () => {
 
     const nav = screen.getByRole("navigation", { name: "Settings sections" });
     expect(nav.querySelector('[aria-current="page"]')?.textContent).toBe("Appearance");
+    expect(api.desktopAction).toHaveBeenLastCalledWith(
+      "settings_open", expect.any(String), "ok", 0, "appearance",
+    );
     expect(screen.queryByText(pkg.version)).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "About" }));
 
     expect(screen.getByRole("button", { name: "About" }).getAttribute("aria-current")).toBe("page");
+    expect(api.desktopAction).toHaveBeenLastCalledWith(
+      "settings_section", expect.any(String), "ok", 0, "about",
+    );
     expect(screen.getByText(pkg.version)).toBeTruthy();
   });
 

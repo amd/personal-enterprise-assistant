@@ -11,16 +11,16 @@ running, and nothing about the user.
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-from tempfile import NamedTemporaryFile
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
+from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from ... import __version__
-from ...logs import snapshot_logs
+from ...diagnostics import record
+from ...downloads import downloads_dir as _downloads
+from ...logs import save_support_log, snapshot_logs
 from ...scheduler.jobs import (
     TRIGGER_MANUAL,
     first_sync_started,
@@ -61,37 +61,38 @@ def health() -> dict[str, Any]:
     return {"status": "ok", "version": __version__}
 
 
-def _downloads() -> Path:
-    if sys.platform != "win32":
-        return Path.home() / "Downloads"
-
-    import pywintypes
-    from win32com.shell import shell, shellcon
-
-    try:
-        return Path(shell.SHGetKnownFolderPath(shellcon.FOLDERID_Downloads, 0, None))
-    except pywintypes.com_error as exc:
-        raise OSError("Cannot locate Downloads") from exc
-
-
 @router.post("/support/logs/export", response_model=SupportLogExport)
 def export_support_logs(settings: Config) -> SupportLogExport:
     """Save a service log snapshot in the current user's Downloads folder."""
-    path = None
     try:
         data = snapshot_logs(settings.log_dir)
         if not data:
             raise HTTPException(404, "No service logs are available for the last 24 hours.")
-        with NamedTemporaryFile(
-            dir=_downloads(), prefix="Chief-of-Staff-", suffix=".log", delete=False
-        ) as export:
-            path = Path(export.name)
-            export.write(data)
+        path = save_support_log(_downloads(), data)
     except OSError as exc:
-        if path is not None:
-            path.unlink(missing_ok=True)
         raise HTTPException(500, "Could not save support logs to Downloads.") from exc
     return SupportLogExport(path=str(path))
+
+
+class DesktopAction(BaseModel):
+    action: Literal[
+        "open_log", "onboarding", "settings_open", "settings_section",
+        "theme_changed", "zoom_changed",
+    ]
+    section: Literal[
+        "about", "appearance", "files", "general", "github", "hackernews", "jira",
+        "models", "onboarding", "projects", "voice",
+    ] | None = None
+    outcome: Literal["started", "launched", "missing", "timeout", "failed", "ok", "empty"]
+    duration_ms: int = Field(ge=0, le=86_400_000)
+    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@router.post("/internal/desktop-action", status_code=204, include_in_schema=False)
+def desktop_action(action: DesktopAction) -> Response:
+    """Accept only fixed metadata. Paths and native error text stay in the desktop."""
+    record("desktop.action", **action.model_dump(exclude_none=True))
+    return Response(status_code=204)
 
 
 @router.post("/internal/shutdown", status_code=202, include_in_schema=False)
@@ -193,7 +194,9 @@ async def events(request: Request) -> EventSourceResponse:
     """Server-sent events: every stage of the pipeline, as it happens."""
     return EventSourceResponse(event_stream(request))
 
-@router.post("/connections/{connection_id}/accounts/{account_id}/sync", response_model=AccountSyncResult)
+@router.post(
+    "/connections/{connection_id}/accounts/{account_id}/sync", response_model=AccountSyncResult
+)
 def sync_account(connection_id: str, account_id: str, settings: Config) -> AccountSyncResult:
     """Fetch only a verified account, using the scheduler's normal single-flight guard."""
     try:
@@ -205,4 +208,6 @@ def sync_account(connection_id: str, account_id: str, settings: Config) -> Accou
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not result.ran:
         raise HTTPException(status_code=409, detail=result.reason)
-    return AccountSyncResult(account_id=account_id, items=result.items, failed=result.failed_sources)
+    return AccountSyncResult(
+        account_id=account_id, items=result.items, failed=result.failed_sources
+    )

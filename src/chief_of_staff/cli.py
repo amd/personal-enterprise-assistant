@@ -2487,6 +2487,7 @@ def serve(
     """Run the local service: API, SSE and the morning schedule."""
     import hashlib
     import logging
+    import platform
     import sys
 
     from .api.app import create_app
@@ -2519,8 +2520,10 @@ def serve(
     # raises. uvicorn runs at `log_level="warning"` and would otherwise say
     # nothing at all on a healthy boot.
     logging.getLogger(__name__).info(
-        "starting on %s:%s (scheduler %s)",
+        "Chief of Staff %s starting on %s:%s (scheduler %s) os=%s build=%s arch=%s python=%s",
+        __version__,
         settings.api_host, settings.api_port, "on" if scheduler else "off",
+        sys.platform, platform.version(), platform.machine(), platform.python_version(),
     )
 
     # Migrations here as well as in `cos setup`, because the two are reached by

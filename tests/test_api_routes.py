@@ -144,6 +144,23 @@ def propose(gate, action=Action.CANCEL, payload=None):
 class TestSupportLogs:
     url = "/support/logs/export"
 
+    def test_desktop_action_restricts_payload(self, client, monkeypatch):
+        recorded = []
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.system.record",
+            lambda event, **data: recorded.append((event, data)),
+        )
+        url = "/internal/desktop-action"
+        body = dict(action="open_log", request_id="a" * 32, outcome="timeout", duration_ms=5000)
+        assert client.post(url, json=body).status_code == 401
+        for bad in (
+            {"action": "private"}, {"request_id": "secret"}, {"outcome": "private"},
+            {"section": "sensitive"},
+        ):
+            assert client.post(url, json={**body, **bad}, headers=AUTH).status_code == 422
+        assert client.post(url, json={**body, "path": "private"}, headers=AUTH).status_code == 204
+        assert recorded == [("desktop.action", body)]
+
     def test_authenticated_snapshots(self, client, settings, tmp_path, monkeypatch):
         assert client.post(self.url).status_code == 401
         downloads = tmp_path / "Downloads"
@@ -154,12 +171,18 @@ class TestSupportLogs:
         for suffix, label in [(".1", "previous"), ("", "current")]:
             (settings.log_dir / f"cos.log{suffix}").write_text(f"{stamp} INFO    test: {label}\n")
         (settings.log_dir / "diagnostics.log").write_text("private")
-        paths = {Path(client.post(self.url, headers=AUTH).json()["path"]) for _ in range(2)}
-        assert len(paths) == 2
+        first = Path(client.post(self.url, headers=AUTH).json()["path"])
+        with (settings.log_dir / "cos.log").open("a") as active:
+            active.write(f"{stamp} INFO    test: next sync\n")
+        assert "next sync" not in first.read_text()
+        paths = {first, Path(client.post(self.url, headers=AUTH).json()["path"])}
+        assert list(downloads.iterdir()) == [first]
+        assert paths == {downloads / "Chief-of-Staff-support.log"}
         for path in paths:
             assert path.parent == downloads
             assert path.read_text().splitlines() == [
-                f"{stamp} INFO    test: previous", f"{stamp} INFO    test: current"
+                f"{stamp} INFO    test: previous", f"{stamp} INFO    test: current",
+                f"{stamp} INFO    test: next sync",
             ]
 
     def test_empty_and_write_failure(self, client, settings, tmp_path, monkeypatch):

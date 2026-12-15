@@ -555,6 +555,8 @@ pub fn run() {
         backend_control::stop_backend,
         diagnostics::frontend_diagnostic,
         documents::reveal_document,
+        documents::service_log_path,
+        documents::open_service_log,
         text_scale::apply_text_scale,
         update_route::update_releases_page
     ]);
@@ -579,6 +581,8 @@ pub fn run() {
             backend_control::stop_backend,
             diagnostics::frontend_diagnostic,
             documents::reveal_document,
+            documents::service_log_path,
+            documents::open_service_log,
             text_scale::apply_text_scale,
             update_route::update_releases_page,
             voice::rebind_hotkey

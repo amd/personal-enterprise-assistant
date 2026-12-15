@@ -17,7 +17,7 @@ const LIMIT_NOTICE: &[u8] =
     b"\nDiagnostic log reached its 100 MiB limit; further trace data is omitted.\n";
 static LOG: OnceLock<Mutex<PathBuf>> = OnceLock::new();
 
-fn data_dir() -> Option<PathBuf> {
+pub(crate) fn data_dir() -> Option<PathBuf> {
     std::env::var_os("COS_DATA_DIR")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("ChiefOfStaff")))
