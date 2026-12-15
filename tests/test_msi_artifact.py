@@ -82,6 +82,7 @@ def test_real_msi_owns_complete_payload_and_keeps_per_user_key_paths(msi_tables)
     files = msi_tables("File", ["File", "FileName", "Component_"])
     filenames = {r["FileName"].split("|")[-1] for r in files}
     assert {"cos.exe", "cosw.exe", "install.ps1", "lifecycle.ps1", "desktop.exe"} <= filenames
+    assert {"native.txt", "installer.wxs", "cos-installer-ui.wxs"} <= filenames
     assert "lemonade-embeddable-2026.43.3-windows-x64.zip" in filenames
     assert "CosMsiActions.exe" not in filenames  # embedded custom action, not a runtime dependency
     payload = Path(__file__).resolve().parents[1] / "desktop/src-tauri/payload"
