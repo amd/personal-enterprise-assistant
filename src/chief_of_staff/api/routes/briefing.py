@@ -11,6 +11,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Body, HTTPException, Query, status
 
+from ...progress_feed import friendly_error
 from ...storage.stages_repo import StagesRepo, totals
 from ...storage.tasks_repo import DISMISSED, DONE, OPEN, TasksRepo
 from ...time_utils import isoformat, parse_iso, utc_now
@@ -402,6 +403,9 @@ def activity(conn: Db, limit: int = 50) -> list[dict[str, Any]]:
 def source_status(conn: Db, settings: Config) -> dict[str, Any]:
     """Per-source health, which is what makes a thin briefing explainable."""
     states = [dict(row) for row in conn.execute("SELECT * FROM source_state ORDER BY source")]
+    for state in states:
+        if state["source"].startswith("account/") and state["last_error"]:
+            state["last_error"] = friendly_error(state["last_error"])
     return {
         "timezone": settings.timezone,
         "briefing_hour": settings.briefing_hour,

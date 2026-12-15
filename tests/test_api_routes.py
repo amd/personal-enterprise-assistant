@@ -779,6 +779,24 @@ class TestStatusAndBriefing:
         assert jira["consecutive_failures"] == 3
         assert jira["last_error"] == "token expired"
 
+    @pytest.mark.parametrize(("error", "message"), [
+        ("OneNote discovery failed: Not signed in.", "not connected"),
+        ("AuthError: Not signed in.", "not connected"),
+        ("AuthError: Graph returned 401: HTTP 503", "not connected"),
+        ("UpstreamError: graph HTTP 503: token expired", "unavailable. We'll try again next sync."),
+        ("sharedWithMe failed: graph HTTP 504: timeout", "unavailable. We'll try again next sync."),
+        ("graph HTTP 429: token expired", "rate limited"),
+        ("graph HTTP 500: credential expired", "the service had an error"),
+    ])
+    def test_account_health_uses_safe_sync_errors(self, client, db, error, message):
+        db.execute(
+            "INSERT INTO source_state (source, consecutive_failures, last_error) "
+            "VALUES ('account/work/id/hash/onenote', 1, ?)", (error,),
+        )
+        [row] = client.get("/sources", headers=AUTH).json()["sources"]
+        assert row["last_error"] == message
+        assert db.execute("SELECT last_error FROM source_state").fetchone()[0] == error
+
     def test_runs_come_back_newest_first(self, client, db):
         stamps = (("r-old", "2026-09-01T07:00:00Z"), ("r-new", "2026-09-29T07:00:00Z"))
         for run_id, started in stamps:

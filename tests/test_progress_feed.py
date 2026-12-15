@@ -16,9 +16,9 @@ import threading
 import pytest
 from freezegun import freeze_time
 
-from chief_of_staff import progress_feed
 from chief_of_staff.events import BUS, Event, emit
-from chief_of_staff.progress_feed import attached, describe, friendly_error
+from chief_of_staff.integrations.graph.client import current_sync
+from chief_of_staff.progress_feed import attached, describe, friendly_error, source_label
 from chief_of_staff.storage import stage_log
 from chief_of_staff.storage.stage_log import (
     LOG_EVENT,
@@ -62,6 +62,28 @@ class TestFriendlyErrors:
             ("ConnectError: [WinError 10061] connection refused", "couldn't reach the service"),
             ("404 model_not_found", "model not available"),
             ("HTTP 502 Bad Gateway", "the service had an error"),
+            (
+                "graph HTTP 503: credential service unavailable",
+                "unavailable. We'll try again next sync.",
+            ),
+            (
+                "graph HTTP 504: unauthorized upstream",
+                "unavailable. We'll try again next sync.",
+            ),
+            (
+                "UpstreamError: graph HTTP 503: credential expired",
+                "unavailable. We'll try again next sync.",
+            ),
+            ("graph HTTP 429: token expired", "rate limited"),
+            ("Graph returned 500: credential unavailable", "the service had an error"),
+            ("graph HTTP 404: credential expired", "not found"),
+            ("Graph returned 418: token expired", "something went wrong"),
+            ("AuthError: Graph returned 401: server error 503", "not connected"),
+            ("OneNote discovery failed: Graph returned 401: error 503", "not connected"),
+            (
+                "OneNote discovery failed: graph HTTP 503: credential expired",
+                "unavailable. We'll try again next sync.",
+            ),
             ("ValueError: no JSON object", "something went wrong"),
             ("", "something went wrong"),
         ],
@@ -78,6 +100,20 @@ class TestFriendlyErrors:
         )
         assert _source_detail(failed)["error"] == "not connected"
         assert "error" not in _source_detail(FetchResult(source="jira", outcome=Outcome.OK))
+
+    def test_known_auth_status_remains_a_reconnect_error(self):
+        assert friendly_error("graph HTTP 401: service unavailable") == "not connected"
+
+
+class TestSourceLabels:
+    def test_account_scoped_source_never_exposes_its_connection_or_hash(self):
+        source = "account/work-connection/account-7/abcd1234/onenote"
+        assert source_label(source) == "OneNote"
+        assert "connection" not in source_label(source).lower()
+        assert "abcd1234" not in source_label(source)
+
+    def test_unknown_account_scoped_source_stays_safe(self):
+        assert source_label("account/connection/account/hash/unknown") == "Connected source"
 
 
 class TestTheLogOpensAtTheLock:
@@ -220,8 +256,16 @@ class TestTheTap:
     def test_server_retry_does_not_claim_rate_limiting(self, status):
         event = Event(type="graph.throttled", at="", data={"status": status, "delay_s": 5})
         assert describe(event, stage="fetch", source="onenote") == (
-            "warn", "onenote: Microsoft had a temporary server error, retrying in 5s",
+            "warn", "OneNote: Microsoft had a temporary server error, retrying in 5s",
         )
+
+    def test_server_deferral_names_the_source_without_internal_account_parts(self):
+        event = Event(type="graph.deferred", at="", data={"status": 503})
+        assert describe(
+            event,
+            stage="fetch",
+            source="account/connection/account/hash/onenote",
+        ) == ("warn", "OneNote: unavailable. We'll try again next sync.")
 
     def test_skipped_section_does_not_claim_it_is_permanently_unsyncable(self):
         event = Event(type="onenote.section.skipped", at="", data={"error": "graph 429"})
@@ -313,4 +357,51 @@ class TestCollectNarrates:
         assert all("401" not in text for text in lines)
         fetch_stage = next(s for s in snap["stages"] if s["stage"] == "fetch")
         assert fetch_stage["detail"]["sources"]["jira"]["error"] == "not connected"
-        assert progress_feed._source == ""
+        assert current_sync.get() is None
+
+    def test_calendar_reconciliation_names_its_graph_deferral(self, tmp_path, monkeypatch):
+        from chief_of_staff.briefing import collect as mod
+        from chief_of_staff.connectors.base import FetchResult, Outcome
+        from chief_of_staff.storage.db import connect
+        from chief_of_staff.storage.items_repo import ItemsRepo
+        from chief_of_staff.storage.migrate import migrate
+        from chief_of_staff.storage.runs_repo import RunsRepo
+        from chief_of_staff.storage.scopes_repo import ScopesRepo
+        from chief_of_staff.time_utils import compute_window
+
+        conn = connect(tmp_path / "cos.db")
+        migrate(conn)
+
+        class FakeCalendar:
+            name = "outlook_calendar"
+
+            def fetch(self, _ctx):
+                return FetchResult(source=self.name, outcome=Outcome.OK)
+
+        def reconcile(*_args):
+            emit("graph.deferred", status=503)
+            return [], [], 0
+
+        monkeypatch.setattr(mod, "OutlookCalendarConnector", FakeCalendar)
+        monkeypatch.setattr(mod, "_reconcile_calendar", reconcile)
+        monkeypatch.setattr(
+            mod, "resolve_identity", lambda *_args, **_kwargs: mod.Identity(me="me@example.com")
+        )
+
+        start_progress("run-calendar-feed")
+        with attached():
+            mod.collect(
+                compute_window("UTC"),
+                items_repo=ItemsRepo(conn),
+                scopes_repo=ScopesRepo(conn),
+                runs_repo=RunsRepo(conn),
+                run_id="run-calendar-feed",
+                connectors=[FakeCalendar()],
+                with_chain=False,
+                narrate=False,
+                review=False,
+            )
+            assert current_sync.get() is None
+
+        assert "outlook calendar: unavailable. We'll try again next sync." in texts()
+        assert "microsoft graph: unavailable. We'll try again next sync." not in texts()

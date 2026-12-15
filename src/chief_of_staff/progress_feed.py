@@ -32,6 +32,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
 from .events import BUS, Event
+from .integrations.graph.client import current_sync
 from .storage.stage_log import FETCH, current_stage, log_line
 
 SOURCE_LABELS = {
@@ -44,12 +45,14 @@ SOURCE_LABELS = {
     "hackernews": "hacker news",
     "files": "local files",
     "shared": "shared files",
-    "onenote": "onenote",
+    "onenote": "OneNote",
 }
 
 
 def source_label(source: str) -> str:
     """How a source is named at the start of a log line."""
+    if source.startswith("account/"):
+        return SOURCE_LABELS.get(source.rsplit("/", 1)[-1], "Connected source")
     return SOURCE_LABELS.get(source, source.replace("_", " "))
 
 
@@ -87,8 +90,17 @@ _FRIENDLY: tuple[tuple[re.Pattern[str], str], ...] = tuple(
 )
 
 
+_OUTAGE = "unavailable. We'll try again next sync."
+
+
 def friendly_error(text: str) -> str:
     """A short phrase a non-engineer can act on. Never the raw error."""
+    # A Graph error body can mention other statuses or expired credentials.
+    status = re.search(r"\bgraph (?:HTTP|returned) (\d{3})\b", text or "", re.IGNORECASE)
+    if status:
+        text = status[1]
+        if text in {"503", "504"}:
+            return _OUTAGE
     for pattern, phrase in _FRIENDLY:
         if pattern.search(text or ""):
             return phrase
@@ -157,8 +169,10 @@ def describe(event: Event, *, stage: str = "", source: str = "") -> Line | None:
         return "warn", f"local files: couldn't download \"{d.get('name', '')}\" ({why})"
     if t == "onenote.sections.failed":
         return "warn", f"onenote: skipped notebook \"{d.get('notebook', '')}\" ({why})"
-    if t == "graph.throttled":
+    if t in {"graph.throttled", "graph.deferred"}:
         subject = source_label(source) if stage == FETCH and source else "microsoft graph"
+        if t == "graph.deferred":
+            return "warn", f"{subject}: {_OUTAGE}"
         delay = d.get("delay_s")
         wait = f", retrying in {float(delay):.0f}s" if isinstance(delay, int | float) else ""
         reason = (
@@ -182,15 +196,6 @@ def describe(event: Event, *, stage: str = "", source: str = "") -> Line | None:
     return None
 
 
-_source: str = ""
-
-
-def set_current_source(source: str) -> None:
-    """Which source the fetch loop is in, so a Graph throttle names it."""
-    global _source
-    _source = source
-
-
 @contextmanager
 def attached() -> Iterator[None]:
     """Feed this thread's events into the live log until the block exits."""
@@ -202,7 +207,8 @@ def attached() -> Iterator[None]:
     def tap(event: Event) -> None:
         if threading.get_ident() != owner:
             return
-        line = describe(event, stage=current_stage(), source=_source)
+        fetch = current_sync.get()
+        line = describe(event, stage=current_stage(), source=fetch.source if fetch else "")
         if line is None or line[1] in seen:
             return
         seen.add(line[1])
@@ -214,4 +220,3 @@ def attached() -> Iterator[None]:
         yield
     finally:
         BUS.remove_tap(hook)
-        set_current_source("")

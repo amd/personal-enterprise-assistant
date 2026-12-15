@@ -66,3 +66,39 @@ describe("when there is nothing to report", () => {
     expect(screen.getByText(/All sources synced/)).toBeTruthy();
   });
 });
+
+describe("when an account-scoped source fails", () => {
+  const source = "account/microsoft/account-42/2f8c0d33dfb514a0f4b93ce8251afcf9/onenote";
+
+  function setError(error: string | null) {
+    sources.mockReturnValue({
+      data: { sources: [{
+        source,
+        consecutive_failures: error ? 1 : 0,
+        last_successful_run_at: error ? null : "2026-12-14T12:00:00Z",
+        last_error: error,
+      }] },
+    } as unknown as ReturnType<typeof useSources>);
+  }
+
+  it("names the connector and clears its warning after a success", () => {
+    serviceStatus.mockReturnValue(status(1085, 1085));
+    setError("unavailable. We'll try again next sync.");
+    const { container, rerender } = renderWithClient(<SyncStatusLine />);
+    expect(screen.getByText("OneNote is unavailable. We'll try again next sync.")).toBeTruthy();
+    expect(container.textContent).not.toContain(source);
+    expect(container.textContent).not.toContain("2f8c0d33dfb514a0f4b93ce8251afcf9");
+
+    setError(null);
+    rerender(<SyncStatusLine />);
+    expect(screen.queryByText(/OneNote is unavailable/)).toBeNull();
+    expect(screen.getByText(/All sources synced/)).toBeTruthy();
+  });
+
+  it("keeps a reconnect action distinct from an outage", () => {
+    serviceStatus.mockReturnValue(status(1085, 1085));
+    setError("not connected");
+    renderWithClient(<SyncStatusLine />);
+    expect(screen.getByText("OneNote needs reconnecting.")).toBeTruthy();
+  });
+});

@@ -10,11 +10,12 @@ import pytest
 from freezegun import freeze_time
 
 from chief_of_staff.errors import AuthError, RateLimited, UpstreamError
-from chief_of_staff.integrations.graph.client import GraphClient
+from chief_of_staff.integrations.graph.client import GraphClient, sync_retry_scope
 
 # conftest blocks request() globally. Capture the real method at collection,
 # and call it only after replacing HTTP, auth and sleep in the fixture below.
 REQUEST = GraphClient.request
+DOWNLOAD = GraphClient.download
 
 
 @pytest.fixture
@@ -33,7 +34,9 @@ def retry(monkeypatch):
             raise response
         return response
 
+    monkeypatch.setattr(mod, "_DEFERRED_UNTIL", {})
     monkeypatch.setattr(mod.httpx, "request", send)
+    monkeypatch.setattr(mod.httpx, "get", send)
     monkeypatch.setattr(mod.time, "sleep", sleeps.append)
     monkeypatch.setattr(mod, "emit", lambda name, **data: events.append((name, data)))
     monkeypatch.setattr(mod, "ssl_context", lambda: True)
@@ -52,6 +55,126 @@ def test_server_delay_is_not_capped_and_retry_recovers(retry, status):
     assert REQUEST(client, "GET", "/me/onenote/notebooks") == {"value": []}
     assert sleeps == [120]
     assert events[0][1] == {"status": status, "attempt": 1, "delay_s": 120}
+
+
+def test_deferred_graph_name_lookup_keeps_teams_messages(retry, monkeypatch):
+    from chief_of_staff.briefing.collect import Identity, fetch_all_sources
+    from chief_of_staff.connectors.teams import TeamsConnector
+    from test_teams import ME_ID, WINDOW, FakeSkype, dm, mine
+
+    graph, responses, sleeps, _ = retry
+    monkeypatch.setattr(graph, "request", REQUEST.__get__(graph))
+    responses.extend([response(503, "120"), response(200)])
+    skype = FakeSkype([dm(mine("2"))], me=ME_ID)
+    teams = TeamsConnector(skype, graph)
+    scopes = SimpleNamespace(refs_for=lambda name: [])
+    for _ in range(2):
+        results, _windows = fetch_all_sources(
+            WINDOW, Identity(chain_ids={ME_ID: 0}), scopes, connectors=[teams],
+        )
+        assert results[0].ok and len(results[0].items) == 1
+        assert results[0].stats["title_lookup_failed"] == 1
+    assert len(skype.history_calls) == 2
+    assert len(responses) == 1
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(("sequence", "waits"), [
+    ([503, 200], [1]),
+    ([503, 503], [1]),
+    ([503, 504], [1]),
+    ([504], []),
+    ([503, 429, 503], [1, 120]),
+    ([429, 503, 200], [120, 1]),
+    ([429, 200], [120]),
+    ([500, 502, 200], [1, 2]),
+])
+def test_sync_retry_budget(retry, sequence, waits):
+    client, responses, sleeps, events = retry
+    responses.extend(response(code, "120" if code == 429 else None) for code in sequence)
+    with sync_retry_scope("onenote"):
+        if sequence[-1] == 200:
+            assert REQUEST(client, "GET", "/me/onenote/notebooks") == {"value": []}
+        else:
+            with pytest.raises(UpstreamError) as error:
+                REQUEST(client, "GET", "/me/onenote/notebooks")
+            assert error.value.status == sequence[-1]
+    assert sleeps == waits
+    assert not responses
+    if waits:
+        assert events[0][1] == {"status": sequence[0], "attempt": 1, "delay_s": waits[0]}
+
+
+@pytest.mark.parametrize("path", ["request", "download", "second_503"])
+def test_long_503_defers_only_the_affected_account_until_the_deadline(retry, path):
+    client, responses, sleeps, _ = retry
+
+    def read():
+        if path == "download":
+            return DOWNLOAD(client, "/drives/drive/items/item/content")
+        return REQUEST(client, "GET", "/me/messages")
+
+    if path == "second_503":
+        responses.append(response(503))
+    responses.extend([response(503, "120"), response(200), response(200)])
+    with freeze_time("2026-11-23 12:00:00+00:00") as clock:
+        with sync_retry_scope("account/a/shared"), pytest.raises(UpstreamError) as error:
+            read()
+        assert error.value.status == 503
+        assert sleeps == ([1] if path == "second_503" else [])
+        with sync_retry_scope("account/b/shared"):
+            assert read()
+        clock.tick(119)
+        with sync_retry_scope("account/a/shared"), pytest.raises(UpstreamError):
+            read()
+        assert len(responses) == 1
+        clock.tick(1)
+        with sync_retry_scope("account/a/shared"):
+            assert read()
+        assert not responses
+
+
+@pytest.mark.parametrize("status", [503, 504])
+def test_download_single_attempt_and_no_unwanted_deferral(retry, status):
+    from contextlib import nullcontext
+
+    client, responses, sleeps, _ = retry
+    responses.extend([response(status, "120"), httpx.Response(200, content=b"next")])
+    # A standalone 503 or a sync 504 must leave the next sync eligible.
+    scope = nullcontext() if status == 503 else sync_retry_scope("shared")
+    with scope, pytest.raises(UpstreamError) as error:
+        DOWNLOAD(client, "/content")
+    assert error.value.status == status
+    assert len(responses) == 1
+    with sync_retry_scope("shared"):
+        assert DOWNLOAD(client, "/content") == b"next"
+    assert not sleeps
+
+
+def test_standalone_safe_fetch_keeps_graphs_existing_retry_budget(retry, monkeypatch):
+    from chief_of_staff.connectors.base import FetchContext, FetchResult
+    from chief_of_staff.connectors.registry import safe_fetch
+    from chief_of_staff.time_utils import Window, utc_now
+
+    client, responses, sleeps, _ = retry
+    responses.extend([response(503, "120"), response(200)])
+    monkeypatch.setattr(client, "request", REQUEST.__get__(client))
+
+    class Connector:
+        name = "onenote"
+
+        def fetch(self, _ctx) -> FetchResult:
+            client.get("/me/onenote/notebooks")
+            return FetchResult(source=self.name)
+
+    now = utc_now()
+    result = safe_fetch(
+        Connector(),
+        FetchContext(window=Window(now, now, 0, "manual"), me="me@example.com"),
+    )
+
+    assert result.ok
+    assert sleeps == [120]
 
 
 @pytest.mark.parametrize("header", [None, "bad", "-5", "nan", "inf"])

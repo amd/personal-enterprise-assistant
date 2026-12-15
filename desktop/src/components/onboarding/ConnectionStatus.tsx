@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { CheckCircle, Circle, Info, WarningCircle } from "@phosphor-icons/react";
+import { connectorName } from "../../lib/sourceName";
 import { TONE_TEXT } from "../../lib/tone";
 import type { ConnectorAuth } from "../../lib/types";
 
@@ -73,17 +74,6 @@ const COLOUR: Record<Tone, string> = {
   idle: "text-zinc-400 dark:text-ink-secondary",
 };
 
-/** "outlook_mail" reads as a database column; this is for a person. */
-const LABELS: Record<string, string> = {
-  gmail: "Gmail",
-  outlook_mail: "Mail",
-  outlook_calendar: "Calendar",
-  teams: "Teams",
-  github: "GitHub",
-  jira: "Jira",
-  hackernews: "Hacker News",
-};
-
 export function ConnectionStatus({ rows }: { rows: ConnectorAuth[] }) {
   if (rows.length === 0) return null;
   return (
@@ -95,7 +85,7 @@ export function ConnectionStatus({ rows }: { rows: ConnectorAuth[] }) {
           <li key={row.source} className="flex items-start gap-2 text-sm">
             <Glyph size={15} className={`shrink-0 mt-0.5 ${COLOUR[tone]}`} weight="fill" />
             <div className="min-w-0">
-              <span className="font-medium">{LABELS[row.source] ?? row.source}</span>
+              <span className="font-medium">{connectorName(row.source)}</span>
               {row.account && (
                 <span className="text-zinc-500 dark:text-ink-secondary"> — {row.account}</span>
               )}

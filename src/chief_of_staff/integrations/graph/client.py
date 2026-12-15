@@ -17,8 +17,13 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
+from threading import Lock
 from typing import Any
 
 import httpx
@@ -34,6 +39,44 @@ GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 RETRY_STATUS = frozenset({429, 500, 502, 503, 504})
 MAX_ATTEMPTS = 5
 MAX_BACKOFF_S = 30.0
+
+# Clients are rebuilt between syncs. Keep server deadlines per account/source
+# in this process, while requests outside collection keep their normal policy.
+_DEFERRED_UNTIL: dict[str, float] = {}
+_DEFERRED_LOCK = Lock()
+
+
+@dataclass
+class SyncFetch:
+    source: str
+    first_request_blocked: bool | None = None
+
+
+current_sync: ContextVar[SyncFetch | None] = ContextVar("graph_sync", default=None)
+
+
+@contextmanager
+def sync_retry_scope(source: str) -> Iterator[SyncFetch]:
+    fetch = SyncFetch(source)
+    token = current_sync.set(fetch)
+    try:
+        yield fetch
+    finally:
+        current_sync.reset(token)
+
+
+def _active_fetch() -> SyncFetch | None:
+    fetch = current_sync.get()
+    if fetch is None:
+        return None
+    with _DEFERRED_LOCK:
+        blocked = _DEFERRED_UNTIL.get(fetch.source, 0) > time.monotonic()
+    # A blocked follow-up auth probe must not hide the original fetch failure.
+    if fetch.first_request_blocked is None:
+        fetch.first_request_blocked = blocked
+    if blocked:
+        raise UpstreamError("graph", 503, "retry deferred until the next eligible sync")
+    return fetch
 
 
 class GraphClient:
@@ -67,6 +110,20 @@ class GraphClient:
                 return delay
         return min(2.0**attempt, MAX_BACKOFF_S)
 
+    def _sync_retry_delay(self, fetch: SyncFetch, response: httpx.Response) -> float | None:
+        """Allow only the first backoff. A longer server delay carries into later syncs."""
+        if response.status_code == 504:
+            return None
+        delay = self._sleep_for(0, response.headers.get("Retry-After"))
+        if delay <= self._sleep_for(0, None):
+            return delay
+        now = time.monotonic()
+        with _DEFERRED_LOCK:
+            for key in [key for key, end in _DEFERRED_UNTIL.items() if end <= now]:
+                del _DEFERRED_UNTIL[key]
+            _DEFERRED_UNTIL[fetch.source] = max(_DEFERRED_UNTIL.get(fetch.source, 0), now + delay)
+        return None
+
     def request(
         self,
         method: str,
@@ -79,6 +136,9 @@ class GraphClient:
         """Call Graph. Returns parsed JSON, or ``{}`` for an empty body."""
         url = path if path.startswith("http") else f"{self._base}{path}"
         last: Exception | None = None
+        retried_503 = False
+
+        fetch = _active_fetch()
 
         for attempt in range(MAX_ATTEMPTS):
             # Re-read each attempt: a long backoff can outlive the token, and
@@ -130,30 +190,40 @@ class GraphClient:
                 except ValueError:
                     return {"raw": response.text}
 
-            if response.status_code not in RETRY_STATUS or attempt == MAX_ATTEMPTS - 1:
-                record("graph.request", **metadata, outcome="failed")
             if response.status_code in (401, 403):
                 # Not retryable: the token is bad or the scope is denied, and
                 # both need a human.
+                record("graph.request", **metadata, outcome="failed")
                 raise AuthError(
                     "graph",
                     f"Graph returned {response.status_code}: {response.text[:200]}",
                     remedy="Run `cos auth graph` to sign in again.",
                 )
 
-            if response.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS - 1:
-                delay = self._sleep_for(attempt, response.headers.get("Retry-After"))
-                record("graph.request", **metadata, outcome="retry", delay_s=delay)
+            retry_delay: float | None = None
+            if fetch and response.status_code in (503, 504):
+                # Even the final 503 can carry a deadline for the next sync.
+                retry_delay = self._sync_retry_delay(fetch, response)
+                if retried_503 or retry_delay is None or attempt == MAX_ATTEMPTS - 1:
+                    emit("graph.deferred", status=response.status_code, attempt=attempt + 1)
+                    retry_delay = None
+                retried_503 = True
+            elif response.status_code in RETRY_STATUS and attempt < MAX_ATTEMPTS - 1:
+                retry_delay = self._sleep_for(attempt, response.headers.get("Retry-After"))
+
+            if retry_delay is not None:
+                record("graph.request", **metadata, outcome="retry", delay_s=retry_delay)
                 emit(
                     "graph.throttled",
                     status=response.status_code,
                     attempt=attempt + 1,
-                    delay_s=delay,
+                    delay_s=retry_delay,
                 )
-                time.sleep(delay)
+                time.sleep(retry_delay)
                 last = UpstreamError("graph", response.status_code, response.text[:300])
                 continue
 
+            record("graph.request", **metadata, outcome="failed")
             if response.status_code == 429:
                 raise RateLimited("graph", None, response.text[:300])
             error_code = None
@@ -198,6 +268,7 @@ class GraphClient:
         pass and is tried again on the next sync.
         """
         url = path if path.startswith("http") else f"{self._base}{path}"
+        fetch = _active_fetch()
         # `httpx.get`, not an `httpx.Client`, and that is not a style choice.
         # Every `no_network` fixture in the test suite patches `httpx.get` and
         # `httpx.post`; a client instance built here goes round all of them,
@@ -215,6 +286,9 @@ class GraphClient:
                 f"Graph returned {response.status_code} for a download",
                 remedy="Run `cos auth graph` to sign in again.",
             )
+        if fetch and response.status_code in (503, 504):
+            self._sync_retry_delay(fetch, response)
+            emit("graph.deferred", status=response.status_code, attempt=1)
         if response.status_code >= 400:
             raise UpstreamError("graph", response.status_code, response.text[:300])
         return bytes(response.content)
