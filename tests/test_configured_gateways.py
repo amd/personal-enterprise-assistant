@@ -145,7 +145,7 @@ def test_web_search_and_legacy_assignments_keep_one_account(tmp_path, monkeypatc
     assert set(name for name, *_ in gateways.routes(accounts, owner)) == {
         "amdoai",
         "amdonprem",
-        *(gateways.provider_name(a) for _, a in accounts),
+        gateways.provider_name(accounts[1][1]),
     }
     assert web_search._target(None) == ("https://llm-api.example.test/openai/responses", "first")
     repo.remove(accounts[0][1])

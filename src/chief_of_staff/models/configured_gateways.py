@@ -96,14 +96,15 @@ def routes(
     for spec, account in accounts:
         if not account.usable(spec) or spec.type != "gateway" or not spec.endpoint:
             continue
-        for name, endpoint in account_route_endpoints(spec, account).items():
-            yield name, endpoint, spec, account
+        endpoints = account_route_endpoints(spec, account)
         # The original provider aliases are attached only to the migrated or
         # first verified account for the stable default connection. A sibling
         # under a different connection must never acquire those names.
         if spec.id == "gateway" and primary_compatible(spec) and account.id == legacy_owner:
-            yield "amdoai", spec.endpoint, spec, account
+            yield "amdoai", endpoints.pop(provider_name(account)), spec, account
             yield "amdonprem", spec.endpoint.rsplit("/", 1)[0] + "/OnPrem", spec, account
+        for name, endpoint in endpoints.items():
+            yield name, endpoint, spec, account
 
 
 def legacy_owner(
@@ -126,14 +127,17 @@ def legacy_owner(
 
 def provider_locations(
     conn: sqlite3.Connection,
-    *,
-    accounts: list[tuple[ConnectionSpec, ConnectionAccount]] | None = None,
 ) -> dict[str, Literal["cloud", "onprem"]]:
     """Display locations attached to verified provider identities."""
-    accounts = verified_accounts(conn) if accounts is None else accounts
-    owner = legacy_owner(conn, accounts)
+    accounts = verified_accounts(conn)
+    return route_locations(routes(accounts, legacy_owner(conn, accounts)))
+
+
+def route_locations(
+    configured: Iterable[tuple[str, str, ConnectionSpec, ConnectionAccount]],
+) -> dict[str, Literal["cloud", "onprem"]]:
     locations: dict[str, Literal["cloud", "onprem"]] = {}
-    for name, _endpoint, spec, account in routes(accounts, owner):
+    for name, _endpoint, spec, account in configured:
         location = spec.location
         if name == "amdonprem":
             location = "onprem"

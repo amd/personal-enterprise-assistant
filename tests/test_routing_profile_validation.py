@@ -139,6 +139,34 @@ def test_validation_uses_a_saved_assignment_host_not_the_default_base_url(monkey
     assert choices.call_args.args[0] == spec.host
 
 
+def test_primary_gateway_reuses_alias_for_defaults_and_saved_choices(tmp_path, monkeypatch):
+    from chief_of_staff.auth.secrets import SecretStore
+    from chief_of_staff.storage.settings_repo import SettingsRepo
+
+    monkeypatch.setattr(SecretStore, "get", lambda self, key: None)
+
+    settings, db, spec = _deployment(
+        tmp_path, monkeypatch, balanced={"chat": {**CHAT, "connectionId": "gateway"}},
+        id="gateway", authMethod="api-key", endpoint="https://llm-api.example.test/OpenAI",
+    )
+    account = _verified_account(AccountRepo(db), spec)
+    activate_profile(settings, db, "balanced")
+    default = settings.models.assignments[Tag.CHAT]
+    assert default.provider_name == "amdoai"
+    assert routing_state(db).owners == {"gateway": account.id}
+
+    state = routing_state(db)
+    saved = default.model_dump(mode="json")
+    saved.update(model="personal", provider_name=provider_name(account))
+    state.overrides = {"balanced": {"chat": saved}}
+    state.pending = {"turbo": {"chat": f"{provider_name(account)}.other", "rank": "cos-other.x"}}
+    SettingsRepo(db).set_routing_profiles(state.model_dump(mode="json"))
+    activate_profile(settings, db, "balanced")
+    choice = settings.models.assignments[Tag.CHAT]
+    assert (choice.model, choice.provider_name) == ("personal", "amdoai")
+    assert routing_state(db).pending["turbo"] == {"chat": "amdoai.other", "rank": "cos-other.x"}
+
+
 def test_ambiguous_gateway_accounts_leave_the_deployment_target_unavailable(tmp_path, monkeypatch):
     settings, db, spec = _deployment(tmp_path, monkeypatch)
     repo = AccountRepo(db)
