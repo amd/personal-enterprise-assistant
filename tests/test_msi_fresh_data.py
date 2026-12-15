@@ -5,13 +5,17 @@
 
 import ctypes
 import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from chief_of_staff.auth.secrets import KEYRING_MAX_CHARS, SecretStore
 from chief_of_staff.config import load_settings
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def run_stage(tmp_path, actions, name):
@@ -77,7 +81,9 @@ def test_manual_setup_folder_cleanup(tmp_path, isolated_msi_lifecycle, monkeypat
     deployment.write_text("COS_TIMEZONE=Pacific/Guam\n", encoding="utf-8")
     metadata = profile / "deployment.json"
     metadata.write_bytes(b'{"schemaVersion":1,"connections":[]}')
-    run_stage(tmp_path, actions, "clear-data")
+    temporary_actions = actions.with_suffix(".tmp")
+    shutil.copyfile(actions, temporary_actions)
+    run_stage(tmp_path, temporary_actions, "clear-data")
     assert metadata.read_bytes() == b'{"schemaVersion":1,"connections":[]}'
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     monkeypatch.delenv("COS_DEPLOYMENT_FILE", raising=False)
@@ -106,6 +112,105 @@ def test_manual_setup_folder_cleanup(tmp_path, isolated_msi_lifecycle, monkeypat
         env={**os.environ, "COS_TEST_PROFILE": str(tmp_path)},
     )
     assert result.stdout.splitlines() == ["cos-v2.db"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows installer lifecycle")
+def test_reset_restores_synthetic_data_when_recycling_fails(tmp_path):
+    profile = tmp_path / "ChiefOfStaff"
+    profile.mkdir()
+    database = profile / "cos-v2.db"
+    database.write_bytes(b"fixture database")
+    source = tmp_path / "recycle-failure.cs"
+    helper = tmp_path / "recycle-failure.exe"
+    marker = tmp_path / "recycle-helper-ran.txt"
+    source.write_text(
+        "using System; using System.IO; public static class Failure { "
+        "public static int Main(string[] args) { "
+        "File.WriteAllText(Environment.GetEnvironmentVariable("
+        "\"COS_TEST_RECYCLE_MARKER\"), \"invoked\"); "
+        "return 1; } }",
+        encoding="utf-8",
+    )
+    compiler = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+    subprocess.run([compiler, "/nologo", "/target:winexe", f"/out:{helper}", source], check=True)
+
+    result = subprocess.run(
+        [
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-File",
+            str(ROOT / "packaging/msi-lifecycle.ps1"),
+            "-InstallDir",
+            str(tmp_path / "Chief of Staff"),
+            "-Stage",
+            "clear-data",
+            "-Transaction",
+            "22222222-2222-2222-2222-222222222222",
+        ],
+        env={
+            **os.environ,
+            "LOCALAPPDATA": str(tmp_path),
+            "APPDATA": str(tmp_path / "roaming"),
+            "COS_DATA_DIR": str(profile),
+            "COS_MSI_ACTIONS": str(helper),
+            "COS_TEST_RECYCLE_MARKER": str(marker),
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+    assert result.returncode != 0
+    assert "Windows could not recycle the previous data." in result.stderr
+    assert marker.read_text(encoding="utf-8").strip() == "invoked"
+    assert database.read_bytes() == b"fixture database"
+    assert not list(tmp_path.glob("Previous ChiefOfStaff data *"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows installer lifecycle")
+def test_recycle_helper_refuses_permanent_delete_when_recycling_fails(
+    tmp_path, isolated_msi_lifecycle
+):
+    actions, _ = isolated_msi_lifecycle
+    archive = tmp_path / "synthetic-data"
+    archive.mkdir()
+    locked = archive / "locked.db"
+    locked.write_bytes(b"fixture database")
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+    ]
+    kernel32.CreateFileW.restype = ctypes.c_void_p
+    kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+    kernel32.CloseHandle.restype = ctypes.c_int
+    handle = kernel32.CreateFileW(
+        str(locked),
+        0x80000000,
+        0x00000001 | 0x00000002,
+        None,
+        3,
+        0x00000080,
+        None,
+    )
+    assert handle not in (None, ctypes.c_void_p(-1).value)
+    try:
+        result = subprocess.run(
+            [actions, "recycle", str(archive)], capture_output=True, text=True, timeout=30
+        )
+    finally:
+        assert kernel32.CloseHandle(handle)
+
+    assert result.returncode != 0
+    assert "Reset recycle operation failed at RecycleItem with HRESULT 0x" in result.stderr
+    assert archive.is_dir()
+    assert locked.read_bytes() == b"fixture database"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows installer lifecycle")

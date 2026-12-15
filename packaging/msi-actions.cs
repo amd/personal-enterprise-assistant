@@ -17,6 +17,52 @@ public static class CosMsiActions
     private const string PublisherKey = "updates.signing.private-key";
     private const uint GenericCredential = 1;
     private const int ErrorNotFound = 1168;
+    private const uint TsfNormal = 0;
+    private static readonly Guid IidShellItem =
+        new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+    private static readonly Guid IidTransferSource =
+        new Guid("00adb003-bde9-45c6-8e29-d09f9353e108");
+    private static readonly Guid BhidTransfer =
+        new Guid("d5e346a1-f753-4932-b403-4574800e2498");
+    private static readonly Guid FolderIdRecycleBin =
+        new Guid("b7534046-3ecb-4c18-be4e-64cd4cb7d6ac");
+
+    [ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItem
+    {
+        [PreserveSig]
+        int BindToHandler(IntPtr bindContext, ref Guid bhid, ref Guid riid,
+                          [MarshalAs(UnmanagedType.Interface)] out object result);
+        [PreserveSig]
+        int GetParent([MarshalAs(UnmanagedType.Interface)] out IShellItem parent);
+        [PreserveSig]
+        int GetDisplayName(uint sigdnName, out IntPtr displayName);
+        [PreserveSig]
+        int GetAttributes(uint mask, out uint attributes);
+        [PreserveSig]
+        int Compare(IShellItem other, uint hint, out int order);
+    }
+
+    [ComImport, Guid("00adb003-bde9-45c6-8e29-d09f9353e108")]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface ITransferSource
+    {
+        [PreserveSig]
+        int Advise(IntPtr sink, out uint cookie);
+        [PreserveSig]
+        int Unadvise(uint cookie);
+        [PreserveSig]
+        int SetProperties(IntPtr properties);
+        [PreserveSig]
+        int OpenItem(IShellItem item, uint flags, ref Guid riid, out IntPtr result);
+        [PreserveSig]
+        int MoveItem(IShellItem item, IShellItem parentDestination, string destinationName,
+                     uint flags, [MarshalAs(UnmanagedType.Interface)] out IShellItem newItem);
+        [PreserveSig]
+        int RecycleItem(IShellItem source, IShellItem recycleDestination, uint flags,
+                        [MarshalAs(UnmanagedType.Interface)] out IShellItem recycledItem);
+    }
 
     // Win32 CREDENTIALW. Only the type, target and username identify ownership.
     // Keep credential blobs as opaque pointers and never copy them into managed memory.
@@ -39,6 +85,81 @@ public static class CosMsiActions
     private static extern bool CredDeleteW(string target, uint type, uint flags);
     [DllImport("advapi32.dll")]
     private static extern void CredFree(IntPtr credentials);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true,
+               PreserveSig = true)]
+    private static extern int SHCreateItemFromParsingName(string path, IntPtr bindContext,
+                                                           ref Guid riid,
+                                                           [MarshalAs(UnmanagedType.Interface)]
+                                                           out IShellItem item);
+    [DllImport("shell32.dll", ExactSpelling = true, PreserveSig = true)]
+    private static extern int SHGetKnownFolderItem(ref Guid folderId, uint flags, IntPtr token,
+                                                   ref Guid riid,
+                                                   [MarshalAs(UnmanagedType.Interface)]
+                                                   out IShellItem item);
+
+    private static int RecycleFailure(string substep, int status)
+    {
+        Console.Error.WriteLine("Reset recycle operation failed at " + substep +
+                                " with HRESULT 0x" + unchecked((uint)status).ToString("X8") + ".");
+        return 1;
+    }
+
+    private static void ReleaseComObject(object value)
+    {
+        if (value == null || !Marshal.IsComObject(value)) return;
+        try { Marshal.ReleaseComObject(value); }
+        catch (ArgumentException) { }
+    }
+
+    private static int RecycleDirectory(string directory)
+    {
+        string fullPath = Path.GetFullPath(directory);
+        if (!Directory.Exists(fullPath))
+        {
+            Console.Error.WriteLine("Reset recycle helper received a directory that does not exist.");
+            return 1;
+        }
+        IShellItem source = null;
+        IShellItem parent = null;
+        IShellItem recycleBin = null;
+        IShellItem recycled = null;
+        object transferObject = null;
+        try
+        {
+            Guid shellItemId = IidShellItem;
+            Guid transferSourceId = IidTransferSource;
+            Guid transferHandler = BhidTransfer;
+            Guid recycleBinId = FolderIdRecycleBin;
+            int status = SHCreateItemFromParsingName(fullPath, IntPtr.Zero, ref shellItemId,
+                                                      out source);
+            if (status < 0 || source == null) return RecycleFailure("source item", status);
+            string parentPath = Path.GetDirectoryName(fullPath);
+            status = SHCreateItemFromParsingName(parentPath, IntPtr.Zero, ref shellItemId,
+                                                  out parent);
+            if (status < 0 || parent == null) return RecycleFailure("source folder", status);
+            status = SHGetKnownFolderItem(ref recycleBinId, 0, IntPtr.Zero, ref shellItemId,
+                                          out recycleBin);
+            if (status < 0 || recycleBin == null) return RecycleFailure("Recycle Bin", status);
+            status = parent.BindToHandler(IntPtr.Zero, ref transferHandler, ref transferSourceId,
+                                          out transferObject);
+            var transfer = transferObject as ITransferSource;
+            if (status < 0 || transfer == null) return RecycleFailure("transfer source", status);
+            // Use the explicit recycle operation and require its returned item at the
+            // Recycle Bin destination.
+            status = transfer.RecycleItem(source, recycleBin, TsfNormal, out recycled);
+            if (status < 0 || recycled == null || Directory.Exists(fullPath))
+                return RecycleFailure("RecycleItem", status);
+            return 0;
+        }
+        finally
+        {
+            ReleaseComObject(recycled);
+            ReleaseComObject(transferObject);
+            ReleaseComObject(recycleBin);
+            ReleaseComObject(parent);
+            ReleaseComObject(source);
+        }
+    }
 
     private static void ClearAppCredentials()
     {
@@ -113,6 +234,7 @@ public static class CosMsiActions
         catch (UnauthorizedAccessException) { }
     }
 
+    [STAThread]
     public static int Main(string[] args)
     {
         string temporary = null;
@@ -133,6 +255,7 @@ public static class CosMsiActions
                     Process.Start(new ProcessStartInfo(releases.AbsoluteUri) { UseShellExecute = true });
                 return 0;
             }
+            if (args.Length == 2 && args[0] == "recycle") return RecycleDirectory(args[1]);
             if (args.Length != 3) throw new ArgumentException("Expected stage, directory and transaction");
             string stage = args[0];
             string root = Path.GetFullPath(args[1]);
@@ -171,6 +294,7 @@ public static class CosMsiActions
             start.WindowStyle = ProcessWindowStyle.Hidden;
             start.RedirectStandardOutput = true;
             start.RedirectStandardError = true;
+            start.EnvironmentVariables["COS_MSI_ACTIONS"] = Assembly.GetExecutingAssembly().Location;
             using (var process = Process.Start(start))
             {
                 var stdout = process.StandardOutput.ReadToEndAsync();
