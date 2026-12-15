@@ -22,11 +22,11 @@ Assignments can be changed in **Settings → Models**, in Demo mode, or via
 `PUT /models/{tag}`. A change is checked against Lemonade's catalogue before it is
 stored, and is refused (`AssignmentRejected`) for a model that cannot serve the tag.
 `cos lemonade policy` prints the current table and confirms each model is still in
-the catalogue. Reset removes the selected profile's personal override and resolves its current supplied default. The app never writes to `deployment.json`.
+the catalogue. Reset removes the selected profile's personal override and restores its applied default. The app never writes to `deployment.json`.
 
 Each CLI process restores the saved routing choices when it starts. If a separate CLI process changes them while the desktop service is running, restart that service to apply the changes there too.
 
-On upgrade, older active model choices seed the initial profile while untouched jobs use the supplied defaults. The desktop imports its older browser profile preferences once at startup. That import preserves any newer explicit profile selection or personal edit made through the service or CLI.
+On upgrade, older active model choices seed the initial profile while untouched jobs use the supplied defaults. The desktop imports its older browser profile preferences once at startup. That import preserves any newer explicit profile selection, personal edit or reset made through the service or CLI. Status responses and warm dispatch reuse the applied routing state. Replacing the deployment file does not change the displayed defaults ahead of the running assignments.
 
 ### Which cloud models can be called
 

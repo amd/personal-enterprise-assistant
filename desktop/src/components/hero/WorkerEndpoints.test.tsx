@@ -120,11 +120,9 @@ describe("WorkerEndpoints", () => {
     const managed = {
       ...STATUS,
       routing: {
-        enabled: true,
         selected: "balanced",
         default_profile: "balanced",
         browser_imported: true,
-        profiles: {},
       },
       assignments: STATUS.assignments
         .filter((row) => row.tag !== "dictate")
@@ -158,11 +156,9 @@ describe("WorkerEndpoints", () => {
     models.mockResolvedValue({
       ...STATUS,
       routing: {
-        enabled: true,
         selected: "balanced",
         default_profile: "balanced",
         browser_imported: true,
-        profiles: {},
       },
       assignments: STATUS.assignments
         .filter((row) => row.tag !== "dictate")
@@ -183,11 +179,9 @@ describe("WorkerEndpoints", () => {
     models.mockResolvedValue({
       ...STATUS,
       routing: {
-        enabled: true,
         selected: "balanced",
         default_profile: "balanced",
         browser_imported: true,
-        profiles: {},
       },
       assignments: STATUS.assignments
         .filter((row) => row.tag !== "dictate")
@@ -213,11 +207,9 @@ describe("WorkerEndpoints", () => {
     const unresolved = {
       ...STATUS,
       routing: {
-        enabled: true,
         selected: "balanced",
         default_profile: "balanced",
         browser_imported: true,
-        profiles: {},
       },
       assignments: STATUS.assignments
         .filter((row) => row.tag !== "dictate")
@@ -587,6 +579,25 @@ describe("WorkerEndpoints", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry Turbo" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Retry Turbo" })).toBeNull());
     expect(assignModel.mock.calls).toEqual([["extract", "example.chat-model"]]);
+  });
+
+  it("keeps a legacy browser override resettable when the service still reports its default", async () => {
+    localStorage.setItem("cos.routingProfiles.v1", JSON.stringify({
+      selected: "balanced",
+      overrides: { balanced: { summarize: onPremModel } },
+    }));
+    models.mockResolvedValue({
+      ...STATUS,
+      assignments: STATUS.assignments.map((row) => row.tag === "summarize"
+        ? { ...row, target: "local-model", model: "local-model", placement: "local", overridden: false }
+        : { ...row, overridden: false }),
+    } as never);
+    renderWithClient(<RoutingProfiles />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Reset summarize to profile default" }));
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Reset summarize to profile default" })).toBeNull());
+    expect(vi.mocked(api.resetModel)).not.toHaveBeenCalled();
   });
 
   describe("the per-job model picker", () => {

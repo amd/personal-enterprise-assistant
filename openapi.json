@@ -2682,22 +2682,6 @@
         "title": "RouteUse",
         "type": "object"
       },
-      "RoutingProfileStatus": {
-        "properties": {
-          "assignments": {
-            "items": {
-              "$ref": "#/components/schemas/ModelAssignment"
-            },
-            "title": "Assignments",
-            "type": "array"
-          }
-        },
-        "required": [
-          "assignments"
-        ],
-        "title": "RoutingProfileStatus",
-        "type": "object"
-      },
       "RoutingStatus": {
         "properties": {
           "browser_imported": {
@@ -2713,17 +2697,6 @@
             "title": "Default Profile",
             "type": "string"
           },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          },
-          "profiles": {
-            "additionalProperties": {
-              "$ref": "#/components/schemas/RoutingProfileStatus"
-            },
-            "title": "Profiles",
-            "type": "object"
-          },
           "selected": {
             "enum": [
               "private",
@@ -2735,11 +2708,9 @@
           }
         },
         "required": [
-          "enabled",
           "selected",
           "default_profile",
-          "browser_imported",
-          "profiles"
+          "browser_imported"
         ],
         "title": "RoutingStatus",
         "type": "object"
@@ -6182,7 +6153,6 @@
     },
     "/models/available": {
       "get": {
-        "description": "Just the models a tag could be moved to.\n\nThe same list ``GET /models`` embeds, on its own. The UI reads the\nembedded copy -- it wants assignments and choices together and should not\npay for two round trips -- so this exists for looking at the catalogue\nwithout the assignment table around it, which is awkward to read in a\ndocs page or a terminal when that is the only question being asked.\n\nDeliberately a second view of one computation rather than a second\ncomputation: both call ``_available``, so they cannot disagree.",
         "operationId": "list_available_models_models_available_get",
         "responses": {
           "200": {
@@ -6213,7 +6183,6 @@
     },
     "/models/profile": {
       "put": {
-        "description": "Persist and apply the profile that the user confirmed.",
         "operationId": "select_profile_models_profile_put",
         "requestBody": {
           "content": {
@@ -6260,7 +6229,6 @@
     },
     "/models/profile/import": {
       "post": {
-        "description": "Atomically bridge the retired browser picker exactly once.",
         "operationId": "import_profile_preferences_models_profile_import_post",
         "requestBody": {
           "content": {
@@ -6307,7 +6275,7 @@
     },
     "/models/{tag}": {
       "delete": {
-        "description": "Hand one task type back to its selected profile's supplied default.\n\nThe in-app recovery for a stored assignment that no longer dispatches\n(issue #71). Unlike ``PUT`` it does not need Lemonade: the default is the\nmodel the deployment/build supplies, and an unreachable sidecar must not\nbe what keeps someone on a broken choice. Idempotent -- resetting a tag\nthat was never overridden re-applies its default and answers 200.",
+        "description": "Remove this profile's personal choice without requiring the model service.",
         "operationId": "reset_model_models__tag__delete",
         "parameters": [
           {
@@ -6353,7 +6321,7 @@
         ]
       },
       "put": {
-        "description": "Point one task type at a different model, effective on the next call.\n\n``models/assignments.reassign`` owns the sequence: it confirms the model\nis one this Lemonade can actually serve a chat tag with, applies the\nchange in place to the running ``Settings``, and persists it -- rolling\nback if persistence fails, so a half-applied change never survives this\nrequest.\n\n**An unreachable Lemonade is a 503, not a partial success.** Every other\nroute here degrades when the sidecar is missing, because they are reads\nand a read can be incomplete. This one cannot: a model nobody confirmed is\nassignable is not a choice, it is a guess the UI would otherwise present\nas a success.\n\nThe response is the same ``ModelStatus`` the panel already renders, so\nthe UI's picture of assigned/available is replaced with one computed after\nthe change rather than inferred from the request.",
+        "description": "Validate and persist one choice before applying it to running assignments.",
         "operationId": "assign_model_models__tag__put",
         "parameters": [
           {

@@ -32,10 +32,9 @@ vi.mock("../lib/api", async (importOriginal) => {
 const models = vi.mocked(api.models);
 const assignModel = vi.fn<(tag: string, model: string) => Promise<void>>();
 const resetModel = vi.fn<(tag: string) => Promise<void>>();
-const isOverridden = vi.fn<(tag: string) => boolean>();
 
 function panel() {
-  return <ModelPanel onAssign={assignModel} onReset={resetModel} isOverridden={isOverridden} />;
+  return <ModelPanel onAssign={assignModel} onReset={resetModel} />;
 }
 
 // The gateway's own sentence, as `PUT /models/chat` passes it through: the
@@ -67,7 +66,6 @@ const STATUS = {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  isOverridden.mockReturnValue(false);
   vi.mocked(api.usage).mockResolvedValue({ by_tag: [] } as never);
   models.mockResolvedValue(STATUS as never);
 });
@@ -197,11 +195,10 @@ describe("ModelPanel reset to profile default", () => {
     models.mockResolvedValue({
       ...STATUS,
       assignments: [
-        { ...STATUS.assignments[0], overridden: true },
-        { ...STATUS.assignments[0], tag: "rank", overridden: false },
+        { ...STATUS.assignments[0], overridden: false },
+        { ...STATUS.assignments[0], tag: "rank", overridden: true },
       ],
     } as never);
-    isOverridden.mockImplementation((tag) => tag === "rank");
   });
 
   it("is offered only for the active profile's overrides regardless of build defaults", async () => {

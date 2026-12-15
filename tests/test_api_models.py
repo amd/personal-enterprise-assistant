@@ -201,7 +201,7 @@ class TestAssigning:
 
         monkeypatch.setattr("chief_of_staff.models.assignments.reassign", applied)
         monkeypatch.setattr(
-            "chief_of_staff.api.routes.models._live_catalogue", lambda s: None
+            "chief_of_staff.api.routes.models._live_catalogue", lambda: None
         )
 
         body = client.put(

@@ -1,19 +1,16 @@
 # Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 # SPDX-License-Identifier: MIT
-"""Apply read-only deployment routing defaults and persist only user choices.
-
-The deployment file is deliberately never a settings store. It tells a build
-which profile and model targets a distributor supplied. SQLite records the
-selected profile, explicit per-profile choices and a one-time import from the
-old browser-only profile picker.
-"""
+"""Apply read-only deployment profile defaults without making them user state."""
 
 from __future__ import annotations
 
 import sqlite3
 import threading
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
+
+from pydantic import BaseModel, Field
 
 from ..config import ModelSettings, ModelSpec, Provider, Settings, Tag, WireFormat
 from ..deployment import (
@@ -39,28 +36,18 @@ _PROFILE_TAGS = frozenset(ROUTING_TAG_NAMES)
 _runtime_lock = threading.RLock()
 
 
-@dataclass
-class RoutingState:
+class RoutingState(BaseModel):
+    """The small durable part of routing: user choices, never deployment data."""
+
     selected: ProfileId
     browser_imported: bool = False
     legacy_pending: bool = False
     selection_explicit: bool = False
-    overrides: dict[str, dict[str, dict[str, Any]]] = field(default_factory=dict)
-    pending: dict[str, dict[str, str]] = field(default_factory=dict)
-    pending_errors: dict[str, dict[str, str]] = field(default_factory=dict)
-    owners: dict[str, str] = field(default_factory=dict)
-
-    def dump(self) -> dict[str, Any]:
-        return {
-            "selected": self.selected,
-            "browser_imported": self.browser_imported,
-            "legacy_pending": self.legacy_pending,
-            "selection_explicit": self.selection_explicit,
-            "overrides": self.overrides,
-            "pending": self.pending,
-            "pending_errors": self.pending_errors,
-            "owners": self.owners,
-        }
+    overrides: dict[str, dict[str, dict[str, Any]]] = Field(default_factory=dict)
+    pending: dict[str, dict[str, str]] = Field(default_factory=dict)
+    pending_errors: dict[str, dict[str, str]] = Field(default_factory=dict)
+    owners: dict[str, str] = Field(default_factory=dict)
+    reset_intent: dict[str, set[str]] = Field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -74,60 +61,54 @@ class ProfileAssignment:
     pending_model: str | None = None
 
 
-def _attach_runtime(
-    settings: Settings,
-    state: RoutingState,
-    assignments: list[ProfileAssignment],
-    *,
-    configuration_error: str = "",
-) -> None:
-    settings.models._routing_runtime = {
-        "settings": settings,
-        "selected": state.selected,
-        "errors": {item.tag.value: item.error for item in assignments if item.error},
-        "configuration_error": configuration_error,
-        "validated": set(),
-    }
+@dataclass(frozen=True)
+class RoutingRuntime:
+    """The only in-memory routing snapshot, shared by dispatch and GET /models."""
+
+    owner: Settings = field(repr=False, compare=False)
+    selected: ProfileId
+    default_profile: ProfileId
+    browser_imported: bool
+    assignments: Mapping[Tag, ProfileAssignment]
+    locations: Mapping[str, Location]
+    deployment_error: str = ""
+    defaults: Mapping[Tag, ProfileAssignment] = field(default_factory=dict, repr=False)
+    validated: frozenset[tuple[Tag, str]] = field(default_factory=frozenset, repr=False)
+    selection_token: object = field(default_factory=object, repr=False, compare=False)
 
 
-def routing_errors(models: object) -> dict[str, str]:
-    """Failures the status endpoint may report without touching Lemonade."""
-    runtime = getattr(models, "_routing_runtime", {})
-    errors = runtime.get("errors") if isinstance(runtime, dict) else None
-    return dict(errors) if isinstance(errors, dict) else {}
+def _profile(value: object, fallback: ProfileName) -> ProfileId:
+    return cast(ProfileId, value) if isinstance(value, str) and value in _PROFILE_IDS else fallback
 
 
-def _profile(value: str, fallback: ProfileName) -> ProfileId:
-    return value if value in _PROFILE_IDS else fallback  # type: ignore[return-value]
-
-
-def _profile_map(value: object, *, strings: bool) -> dict[str, dict[str, Any]]:
-    if not isinstance(value, dict):
+def _profile_rows(raw: object, kind: Literal["spec", "text"]) -> dict[str, dict[str, Any]]:
+    if not isinstance(raw, dict):
         return {}
-    result: dict[str, dict[str, Any]] = {}
-    for profile, rows in value.items():
-        if profile not in _PROFILE_IDS or not isinstance(rows, dict):
+    rows: dict[str, dict[str, Any]] = {}
+    for profile, values in raw.items():
+        if profile not in _PROFILE_IDS or not isinstance(values, dict):
             continue
         clean: dict[str, Any] = {}
-        for tag, candidate in rows.items():
+        for tag, value in values.items():
             if tag not in _PROFILE_TAGS:
                 continue
-            if strings and isinstance(candidate, str) and candidate:
-                clean[tag] = candidate
-            elif not strings and isinstance(candidate, dict):
-                clean[tag] = dict(candidate)
+            if kind == "spec" and isinstance(value, dict):
+                clean[tag] = dict(value)
+            elif kind == "text" and isinstance(value, str) and value:
+                clean[tag] = value
         if clean:
-            result[str(profile)] = clean
-    return result
+            rows[str(profile)] = clean
+    return rows
 
 
-def _owners(value: object) -> dict[str, str]:
-    if not isinstance(value, dict):
+def _reset_rows(raw: object) -> dict[str, set[str]]:
+    if not isinstance(raw, dict):
         return {}
     return {
-        str(key): account
-        for key, account in value.items()
-        if isinstance(account, str) and account
+        profile: {tag for tag in tags if tag in _PROFILE_TAGS}
+        for profile, tags in raw.items()
+        if profile in _PROFILE_IDS and isinstance(tags, list)
+        and any(tag in _PROFILE_TAGS for tag in tags)
     }
 
 
@@ -135,353 +116,310 @@ def _state_from(repo: SettingsRepo, default: ProfileName) -> tuple[RoutingState,
     raw = repo.routing_profiles()
     if not raw:
         return RoutingState(selected=default), False
-    selected = raw.get("selected")
-    state = RoutingState(
-        selected=_profile(selected, default) if isinstance(selected, str) else default,
+    owners = raw.get("owners")
+    return RoutingState(
+        selected=_profile(raw.get("selected"), default),
         browser_imported=raw.get("browser_imported") is True,
         legacy_pending=raw.get("legacy_pending") is True,
         selection_explicit=raw.get("selection_explicit") is True,
-        overrides=_profile_map(raw.get("overrides"), strings=False),
-        pending=_profile_map(raw.get("pending"), strings=True),
-        pending_errors=_profile_map(raw.get("pending_errors"), strings=True),
-        owners=_owners(raw.get("owners")),
-    )
-    return state, True
+        overrides=_profile_rows(raw.get("overrides"), "spec"),
+        pending=_profile_rows(raw.get("pending"), "text"),
+        pending_errors=_profile_rows(raw.get("pending_errors"), "text"),
+        owners={
+            str(key): value for key, value in owners.items() if isinstance(value, str) and value
+        }
+        if isinstance(owners, dict) else {},
+        reset_intent=_reset_rows(raw.get("reset_intent")),
+    ), True
 
 
 def routing_state(conn: sqlite3.Connection, default: ProfileName = "balanced") -> RoutingState:
-    """Read profile-local state without changing the deployment or live settings."""
+    """Read durable choices without loading the deployment file."""
     with guard(conn):
         return _state_from(SettingsRepo(conn), default)[0]
 
 
 def deployment_with_routing() -> DeploymentProfile | None:
-    """The optional deployment routing table, if this install supplied one."""
     profile = load_deployment()
     return profile if profile.routing_enabled else None
 
 
-def _target_key(target: GatewayRouteTarget) -> str:
-    # Every named route on a connection shares one verified credential. Pin
-    # that account before resolving any route so an unused route cannot later
-    # drift to a sibling account after the original disappears.
-    return target.connection_id
+def active_routing_snapshot(models: ModelSettings) -> RoutingRuntime | None:
+    """Read the applied snapshot without touching the file system or SQLite."""
+    with _runtime_lock:
+        return models._routing_runtime
 
 
-def _local_spec(base: ModelSpec, target: LocalRouteTarget) -> ModelSpec:
-    return ModelSpec(
-        provider=Provider.LEMONADE,
-        model=target.model,
-        max_tokens=base.max_tokens,
-    )
+def routing_lock() -> threading.RLock:
+    return _runtime_lock
+
+
+def _replace_runtime(models: ModelSettings, runtime: RoutingRuntime, **changes: Any) -> None:
+    models._routing_runtime = replace(runtime, **changes)
+
+
+def _spec_location(spec: ModelSpec, locations: Mapping[str, Location]) -> Location:
+    if spec.provider is Provider.LEMONADE:
+        return "local"
+    return locations.get(spec.provider_name, "cloud")
+
+
+def sync_active_assignment(
+    models: ModelSettings, tag: Tag, spec: ModelSpec, *,
+    validated_signature: str | None = None,
+) -> None:
+    """Publish an already-persisted mutation to the active snapshot."""
+    with _runtime_lock:
+        runtime = models._routing_runtime
+        if runtime is None or tag not in runtime.assignments:
+            return
+        rows = dict(runtime.assignments)
+        rows[tag] = ProfileAssignment(
+            tag, spec, "override", True, _spec_location(spec, runtime.locations),
+        )
+        validated = {pair for pair in runtime.validated if pair[0] is not tag}
+        if validated_signature is not None:
+            validated.add((tag, validated_signature))
+        _replace_runtime(models, runtime, assignments=rows, validated=frozenset(validated))
+
+
+def restore_active_default(models: ModelSettings, tag: Tag) -> None:
+    with _runtime_lock:
+        runtime = models._routing_runtime
+        if runtime is None or (default := runtime.defaults.get(tag)) is None:
+            return
+        rows = dict(runtime.assignments)
+        rows[tag] = default
+        _replace_runtime(
+            models, runtime, assignments=rows,
+            validated=frozenset(pair for pair in runtime.validated if pair[0] is not tag),
+        )
 
 
 def _unavailable_spec(base: ModelSpec, target: GatewayRouteTarget) -> ModelSpec:
     route = f"-{target.route}" if target.route else ""
     return ModelSpec(
-        provider=Provider.CLOUD,
-        model=target.model,
-        max_tokens=base.max_tokens,
+        provider=Provider.CLOUD, model=target.model, max_tokens=base.max_tokens,
         budget_param="max_completion_tokens",
         provider_name=f"cos-missing-{target.connection_id}{route}",
         wire_format=WireFormat.OPENAI,
     )
 
 
-def _gateway_spec(
-    accounts: list[tuple[ConnectionSpec, ConnectionAccount]],
-    state: RoutingState,
-    base: ModelSpec,
-    target: GatewayRouteTarget,
-    *,
-    location: Location,
-    pin_owner: bool,
-) -> tuple[ModelSpec, Location, str | None]:
-    """Resolve a declaration only through its original verified account.
-
-    A connection can contain several personal accounts. Choosing a sibling
-    after its original account is removed can bill or expose work through the
-    wrong tenant, so a first unambiguous account is persisted and never
-    silently replaced.
-    """
+def _gateway_default(
+    accounts: list[tuple[ConnectionSpec, ConnectionAccount]], state: RoutingState,
+    base: ModelSpec, target: GatewayRouteTarget,
+) -> tuple[ModelSpec, str | None]:
     from .configured_gateways import provider_name
 
     candidates = [
-        (spec, account)
-        for spec, account in accounts
+        (spec, account) for spec, account in accounts
         if spec.id == target.connection_id and account.usable(spec)
     ]
-    key = _target_key(target)
-    owner = state.owners.get(key)
+    owner = state.owners.get(target.connection_id)
     if owner:
         candidates = [row for row in candidates if row[1].id == owner]
         if not candidates:
-            return (
-                _unavailable_spec(base, target),
-                location,
-                "The originally selected gateway account is unavailable.",
+            return _unavailable_spec(base, target), (
+                "The originally selected gateway account is unavailable."
             )
     elif len(candidates) != 1:
-        reason = "No verified gateway account is available." if not candidates else (
-            "More than one gateway account matches this deployment default."
+        return _unavailable_spec(base, target), (
+            "No verified gateway account is available." if not candidates
+            else "More than one gateway account matches this deployment default."
         )
-        return _unavailable_spec(base, target), location, reason
-
     spec, account = candidates[0]
     if target.route is not None and target.route not in spec.routes:
-        return (
-            _unavailable_spec(base, target),
-            location,
-            "The declared gateway route is unavailable.",
-        )
-    if pin_owner:
-        state.owners[key] = account.id
-    return (
-        ModelSpec(
-            provider=Provider.CLOUD,
-            model=target.model,
-            max_tokens=base.max_tokens,
-            budget_param="max_completion_tokens",
-            provider_name=provider_name(account, target.route),
-            wire_format=WireFormat.OPENAI,
-        ),
-        location,
-        None,
+        return _unavailable_spec(base, target), "The declared gateway route is unavailable."
+    state.owners[target.connection_id] = account.id
+    return ModelSpec(
+        provider=Provider.CLOUD, model=target.model, max_tokens=base.max_tokens,
+        budget_param="max_completion_tokens", provider_name=provider_name(account, target.route),
+        wire_format=WireFormat.OPENAI,
+    ), None
+
+
+def _target_location(deployment: DeploymentProfile, target: GatewayRouteTarget) -> Location:
+    connection = next(
+        (item for item in deployment.connections if item.id == target.connection_id), None
     )
+    return connection.route_location(target.route) if connection is not None else "cloud"
 
 
-def _declared_location(
-    deployment: DeploymentProfile, target: GatewayRouteTarget,
-) -> Location:
-    """Physical route location remains knowable when its account is not."""
-    connection: ConnectionSpec | None = next(
-        (item for item in deployment.connections if item.id == target.connection_id),
-        None,
-    )
-    if connection is None:
-        # DeploymentProfile validates this cross-reference at load time. This
-        # guard is still useful if a caller constructed one outside validation.
-        return "cloud"
-    return connection.route_location(target.route)
-
-
-def _stored_spec(value: dict[str, Any]) -> ModelSpec | None:
+def _stored_spec(value: dict[str, Any] | None) -> ModelSpec | None:
+    if value is None:
+        return None
     try:
         spec = ModelSpec.model_validate(value)
     except ValueError:
         return None
-    if spec.provider is Provider.CLOUD and not spec.provider_name:
-        return None
-    return spec
+    return None if spec.provider is Provider.CLOUD and not spec.provider_name else spec
 
 
 def _normalise_legacy_override(
     settings: Settings, tag: str, value: dict[str, Any],
 ) -> dict[str, Any]:
-    """Retain an old host-only cloud choice while moving it into a profile.
-
-    Pre-profile builds stored a cloud host override with no provider identity.
-    ``assignments.hydrate`` intentionally applies that host to the current
-    default rather than letting it point at an arbitrary global provider. A
-    profile override must be self-contained, so pin that same current spec
-    before saving it under the selected profile.
-    """
     try:
-        legacy = ModelSpec.model_validate(value)
-        model_tag = Tag(tag)
+        legacy, model_tag = ModelSpec.model_validate(value), Tag(tag)
     except ValueError:
         return value
-    if (
-        legacy.provider is Provider.CLOUD
-        and not legacy.provider_name
-        and legacy.host
-    ):
+    if legacy.provider is Provider.CLOUD and not legacy.provider_name and legacy.host:
         from .assignments import pinned
 
-        current = settings.models.assignments[model_tag].model_copy(
-            update={"host": legacy.host}
-        )
+        current = settings.models.assignments[model_tag].model_copy(update={"host": legacy.host})
         return pinned(settings.models, current).model_dump(mode="json")
     return value
 
 
 def _plan(
-    settings: Settings,
-    conn: sqlite3.Connection,
-    deployment: DeploymentProfile,
-    state: RoutingState,
-    profile: ProfileId,
-    *,
-    pin_owners: bool,
-) -> list[ProfileAssignment]:
+    conn: sqlite3.Connection, deployment: DeploymentProfile, state: RoutingState,
+) -> tuple[dict[Tag, ProfileAssignment], dict[Tag, ProfileAssignment], dict[str, Location]]:
     from ..config import load_settings
     from .assignments import pinned
-    from .configured_gateways import verified_accounts
+    from .configured_gateways import provider_locations, verified_accounts
 
-    defaults = getattr(deployment.effective_routing_profiles, profile)
     build_models = load_settings().models
-    build_defaults = build_models.assignments
-    accounts = verified_accounts(conn)
-    assignments: list[ProfileAssignment] = []
+    accounts = verified_accounts(conn, deployment)
+    locations: dict[str, Location] = dict(provider_locations(conn, accounts=accounts))
+    supplied = getattr(deployment.effective_routing_profiles, state.selected).assignments()
+    saved = state.overrides.get(state.selected, {})
+    pending = state.pending.get(state.selected, {})
+    errors = state.pending_errors.get(state.selected, {})
+    defaults: dict[Tag, ProfileAssignment] = {}
+    rows: dict[Tag, ProfileAssignment] = {}
     for name in ROUTING_TAG_NAMES:
-        tag = Tag(name)
-        saved = state.overrides.get(profile, {}).get(name)
-        pending = state.pending.get(profile, {}).get(name)
-        pending_error = state.pending_errors.get(profile, {}).get(name)
-        spec = _stored_spec(saved) if saved is not None else None
-        if spec is not None:
-            assignments.append(
-                ProfileAssignment(
-                    tag, spec, "override", True,
-                    "local" if spec.provider is Provider.LEMONADE else "cloud",
-                )
-            )
-            continue
-        target = defaults.assignments().get(name)
+        tag, target, base = Tag(name), supplied.get(name), build_models.assignments[Tag(name)]
         if target is None:
-            inherited = pinned(build_models, build_defaults[tag])
-            assignments.append(
-                ProfileAssignment(
-                    tag,
-                    inherited,
-                    "override" if pending else "build",
-                    saved is not None or pending is not None,
-                    "local" if inherited.provider is Provider.LEMONADE else "cloud",
-                    pending_error
-                    or ("Saved browser choice awaits validation." if pending else None),
-                    pending,
-                )
-            )
+            spec = pinned(build_models, base)
+            default = ProfileAssignment(tag, spec, "build", False, _spec_location(spec, locations))
         elif isinstance(target, LocalRouteTarget):
-            assignments.append(
-                ProfileAssignment(
-                    tag,
-                    _local_spec(build_defaults[tag], target),
-                    "override" if pending else "deployment",
-                    pending is not None,
-                    "local",
-                    pending_error
-                    or ("Saved browser choice awaits validation." if pending else None),
-                    pending,
-                )
+            spec = ModelSpec(
+                provider=Provider.LEMONADE, model=target.model, max_tokens=base.max_tokens,
+            )
+            default = ProfileAssignment(tag, spec, "deployment", False, "local")
+        else:
+            spec, error = _gateway_default(accounts, state, base, target)
+            default = ProfileAssignment(
+                tag, spec, "deployment", False, _target_location(deployment, target), error,
+            )
+        defaults[tag] = default
+        if spec.provider is Provider.CLOUD and spec.provider_name:
+            locations.setdefault(spec.provider_name, default.location)
+        if (override := _stored_spec(saved.get(name))) is not None:
+            rows[tag] = ProfileAssignment(
+                tag, override, "override", True, _spec_location(override, locations),
+            )
+        elif (wanted := pending.get(name)) is not None:
+            rows[tag] = replace(
+                default, source="override", overridden=True, pending_model=wanted,
+                error=errors.get(name) or "Saved browser choice awaits validation.",
             )
         else:
-            spec, location, error = _gateway_spec(
-                accounts,
-                state,
-                build_defaults[tag],
-                target,
-                location=_declared_location(deployment, target),
-                pin_owner=pin_owners,
-            )
-            assignments.append(
-                ProfileAssignment(
-                    tag,
-                    spec,
-                    "override" if pending else "deployment",
-                    pending is not None,
-                    location,
-                    pending_error
-                    or error
-                    or ("Saved browser choice awaits validation." if pending else None),
-                    pending,
-                )
-            )
-    return assignments
+            rows[tag] = default
+    return defaults, rows, locations
 
 
-def plan_profile(
-    settings: Settings,
-    conn: sqlite3.Connection,
-    profile: ProfileId,
-    *,
-    pin_owners: bool,
-) -> list[ProfileAssignment]:
-    """Describe a profile before mutating any live assignments."""
-    deployment = deployment_with_routing()
-    if deployment is None:
-        raise ValueError("This installation has no deployment routing profiles.")
-    with guard(conn):
-        repo = SettingsRepo(conn)
-        state, _ = _state_from(repo, deployment.default_profile)
-        assignments = _plan(settings, conn, deployment, state, profile, pin_owners=pin_owners)
-        if pin_owners:
-            repo.set_routing_profiles(state.dump())
-    return assignments
-
-
-def activate_profile(
-    settings: Settings, conn: sqlite3.Connection, profile: ProfileId, *, explicit: bool = True
-) -> list[ProfileAssignment]:
-    """Switch the running scheduler and router to one persisted profile."""
-    deployment = deployment_with_routing()
-    if deployment is None:
-        raise ValueError("This installation has no deployment routing profiles.")
+def _install_runtime(
+    settings: Settings, state: RoutingState, deployment: DeploymentProfile,
+    defaults: Mapping[Tag, ProfileAssignment], rows: Mapping[Tag, ProfileAssignment],
+    locations: Mapping[str, Location],
+) -> None:
     from .assignments import apply_spec
 
+    for row in rows.values():
+        apply_spec(settings.models, row.tag, row.spec)
+    settings.models._routing_runtime = RoutingRuntime(
+        owner=settings, selected=state.selected, default_profile=deployment.default_profile,
+        browser_imported=state.browser_imported, assignments=dict(rows), locations=dict(locations),
+        defaults=dict(defaults),
+    )
+
+
+def _install_deployment_error(settings: Settings, state: RoutingState, message: str) -> None:
+    runtime = settings.models._routing_runtime
+    if runtime is not None:
+        _replace_runtime(
+            settings.models, runtime, deployment_error=message, selection_token=object(),
+        )
+        return
+    rows = {
+        Tag(name): ProfileAssignment(
+            Tag(name), settings.models.assignments[Tag(name)], "build", False,
+            _spec_location(settings.models.assignments[Tag(name)], {}),
+        ) for name in ROUTING_TAG_NAMES
+    }
+    settings.models._routing_runtime = RoutingRuntime(
+        owner=settings, selected=state.selected, default_profile="balanced",
+        browser_imported=state.browser_imported, assignments=rows, locations={},
+        deployment_error=message, defaults=rows,
+    )
+
+
+def _apply_profile(
+    settings: Settings, conn: sqlite3.Connection, deployment: DeploymentProfile,
+    profile: ProfileId | None, *, explicit: bool, seed_legacy: bool,
+) -> list[ProfileAssignment]:
+    if profile is not None and profile not in _PROFILE_IDS:
+        raise ValueError("Unknown routing profile.")
     with _runtime_lock:
         with guard(conn), transaction(conn):
             repo = SettingsRepo(conn)
-            state, _ = _state_from(repo, deployment.default_profile)
+            state, exists = _state_from(repo, deployment.default_profile)
+            legacy = repo.assignment_overrides()
+            if seed_legacy and not exists:
+                state.legacy_pending = bool(legacy)
+                for tag, spec in legacy.items():
+                    if tag in _PROFILE_TAGS:
+                        saved = state.overrides.setdefault(state.selected, {})
+                        saved[tag] = _normalise_legacy_override(settings, tag, spec)
+            if profile is None:
+                profile = state.selected
             state.selected = profile
             state.selection_explicit = state.selection_explicit or explicit
             if explicit and state.legacy_pending:
-                # Headless upgrades already seeded their flat choices into
-                # the initial profile. A manual switch confirms that owner.
                 state.legacy_pending = False
                 repo.clear_assignment_overrides()
-            plan = _plan(settings, conn, deployment, state, profile, pin_owners=True)
-            repo.set_routing_profiles(state.dump())
-        for assignment in plan:
-            apply_spec(settings.models, assignment.tag, assignment.spec)
-        _attach_runtime(settings, state, plan)
-    return plan
+            defaults, rows, locations = _plan(conn, deployment, state)
+            repo.set_routing_profiles(state.model_dump(mode="json"))
+        _install_runtime(settings, state, deployment, defaults, rows, locations)
+    return list(rows.values())
+
+
+def activate_profile(
+    settings: Settings, conn: sqlite3.Connection, profile: ProfileId, *, explicit: bool = True,
+) -> list[ProfileAssignment]:
+    deployment = deployment_with_routing()
+    if deployment is None:
+        raise ValueError("This installation has no deployment routing profiles.")
+    return _apply_profile(settings, conn, deployment, profile, explicit=explicit, seed_legacy=False)
 
 
 def hydrate_if_configured(settings: Settings, conn: sqlite3.Connection) -> tuple[bool, list[Tag]]:
     """Load a selected profile before the scheduler or CLI gets a router."""
-    with _runtime_lock, guard(conn):
-        try:
-            deployment = deployment_with_routing()
-        except ProfileError:
-            # An install that already selected a deployment profile must never
-            # quietly fall back to build defaults because that file became unreadable.
+    try:
+        deployment = deployment_with_routing()
+    except ProfileError:
+        with _runtime_lock, guard(conn):
             state, exists = _state_from(SettingsRepo(conn), "balanced")
             if exists:
-                _attach_runtime(
-                    settings,
-                    state,
-                    [],
-                    configuration_error=(
-                        "The deployment routing file is unreadable. Repair it and retry."
-                    ),
+                _install_deployment_error(
+                    settings, state,
+                    "The deployment routing file is unreadable. Repair it and retry.",
                 )
                 return True, []
-            return False, []
-        if deployment is None:
-            return False, []
-        repo = SettingsRepo(conn)
-        state, exists = _state_from(repo, deployment.default_profile)
-        legacy = repo.assignment_overrides()
-        if not exists:
-            state.legacy_pending = bool(legacy)
-            for name, value in legacy.items():
-                if name in _PROFILE_TAGS:
-                    state.overrides.setdefault(state.selected, {})[name] = (
-                        _normalise_legacy_override(settings, name, value)
-                    )
-            repo.set_routing_profiles(state.dump())
-        # Supplied defaults apply to untouched jobs even when this user has
-        # never opened the desktop and has no browser preferences to import.
-        plan = activate_profile(settings, conn, state.selected, explicit=False)
-        from .assignments import hydrate_embedding_host
+        return False, []
+    if deployment is None:
+        return False, []
+    rows = _apply_profile(
+        settings, conn, deployment, None, explicit=False, seed_legacy=True,
+    )
+    from .assignments import hydrate_embedding_host
 
-        hydrate_embedding_host(settings, conn)
-        return True, [assignment.tag for assignment in plan]
+    hydrate_embedding_host(settings, conn)
+    return True, [row.tag for row in rows]
 
 
 def refresh_from_disk(settings: Settings) -> bool:
-    """Re-resolve active defaults after a verified gateway account changes."""
     if not settings.db_path.exists():
         return False
     from ..storage.db import get_connection
@@ -491,141 +429,98 @@ def refresh_from_disk(settings: Settings) -> bool:
 
 
 def unavailable_assignment(spec: ModelSpec) -> bool:
-    """Whether this spec intentionally prevents a fallback to another model."""
     return spec.provider is Provider.CLOUD and spec.provider_name.startswith("cos-missing-")
 
 
-def routing_lock() -> threading.RLock:
-    """Serialize short in-process changes to profile state and assignments."""
-    return _runtime_lock
+def _signature(models: ModelSettings, spec: ModelSpec, base_url: str) -> str:
+    from .catalogue import target_of
 
-
-def _validate_ready_spec(
-    spec: ModelSpec, tag: Tag, endpoint: str, target: str,
-    owner: Settings | None, api_key: str | None,
-) -> ModelSpec:
-    """Validate a captured assignment without holding the routing lock."""
-    from .assignments import (
-        ProviderUnavailable,
-        _reject_unassignable,
-        choices,
-        probe_tool_support,
-    )
-
-    catalogue = choices(endpoint, api_key=api_key)
-    if not catalogue:
-        raise UpstreamError("lemonade", 0, "could not read the model catalogue")
-    try:
-        entry = _reject_unassignable(
-            target, catalogue.get(target), catalogue, base_url=endpoint, api_key=api_key
-        )
-    except ProviderUnavailable as unavailable:
-        if owner is None:
-            raise
-        from .configured_gateways import reconcile
-
-        outcomes = reconcile(endpoint, owner, api_key, 5.0, only=(unavailable.provider,))
-        if not any(row.provider == unavailable.provider and row.usable for row in outcomes):
-            raise
-        catalogue = choices(endpoint, api_key=api_key)
-        entry = _reject_unassignable(
-            target, catalogue.get(target), catalogue, base_url=endpoint, api_key=api_key
-        )
-    if spec.provider is Provider.LEMONADE and entry.placement != "local":
-        raise AssignmentRejected(
-            f"{target!r} is served by a gateway and cannot satisfy a local deployment default."
-        )
-    if spec.provider is Provider.CLOUD and entry.provider_name != spec.provider_name:
-        raise AssignmentRejected(
-            f"{target!r} is not served by the verified gateway route selected for this job."
-        )
-    if tag is Tag.CHAT and entry.placement == "cloud":
-        return spec.model_copy(update=probe_tool_support(endpoint, spec, target, api_key=api_key))
-    return spec
+    return f"{spec.host or base_url}\x00{target_of(models, spec)}"
 
 
 def ensure_ready(
-    models: ModelSettings,
-    tag: Tag,
-    base_url: str,
-    *,
-    api_key: str | None = None,
+    models: ModelSettings, tag: Tag, base_url: str, *, api_key: str | None = None,
 ) -> ModelSpec:
-    """Return a validated assignment snapshot for one request.
-
-    Catalogue reads and Chat probes run outside the state lock. If a user
-    changes the profile while they run, their result cannot overwrite the
-    newer choice. Callers use the returned spec throughout their request.
-    """
-    from ..storage.db import get_connection
-    from .catalogue import target_of
-
+    """Use a cached validation result before any deployment/database access."""
     for _attempt in range(3):
         with _runtime_lock:
             runtime = models._routing_runtime
-            if not runtime:
+            if runtime is None:
                 return models.assignments[tag]
-            configuration_error = runtime.get("configuration_error")
-            if isinstance(configuration_error, str) and configuration_error:
-                raise AssignmentRejected(configuration_error)
-            owner_value = runtime.get("settings")
-            owner = owner_value if isinstance(owner_value, Settings) else None
-            selected = runtime.get("selected")
+            if runtime.deployment_error:
+                raise AssignmentRejected(runtime.deployment_error)
+            row = runtime.assignments.get(tag)
+            if row is None:
+                return models.assignments[tag]
+            if row.pending_model is not None:
+                pending = row.pending_model
+            else:
+                pending = None
+                if unavailable_assignment(row.spec):
+                    raise AssignmentRejected(
+                        row.error or (
+                            "The selected gateway route is unavailable. "
+                            "Verify its account and retry."
+                        )
+                    )
+                signature = _signature(models, row.spec, base_url)
+                if (tag, signature) in runtime.validated:
+                    return row.spec
+        if pending is not None:
+            from ..storage.db import get_connection
 
-        # Imported choices also use live validation and must leave other
-        # profile operations responsive while the model service answers.
-        if owner is not None and isinstance(selected, str) and selected in _PROFILE_IDS:
-            pending_error = resolve_pending_assignment(
-                owner, get_connection(owner.db_path), cast(ProfileId, selected),
+            failure = resolve_pending_assignment(
+                runtime.owner, get_connection(runtime.owner.db_path), runtime.selected,
                 tag, base_url, api_key=api_key,
             )
-            with _runtime_lock:
-                if models._routing_runtime is not runtime:
-                    continue
-                if pending_error is not None:
-                    raise AssignmentRejected(pending_error)
-
-        with _runtime_lock:
-            if models._routing_runtime is not runtime:
-                continue
-            errors = runtime.setdefault("errors", {})
-            spec = models.assignments[tag]
-            if (isinstance(errors, dict) and tag.value in errors) or unavailable_assignment(spec):
-                if owner is not None:
-                    refresh_from_disk(owner)
-                    runtime = models._routing_runtime
-                    errors = runtime.get("errors", {})
-                    spec = models.assignments[tag]
-                message = errors.get(tag.value) if isinstance(errors, dict) else None
-                if isinstance(message, str) and message:
-                    raise AssignmentRejected(message)
-                if unavailable_assignment(spec):
-                    raise AssignmentRejected(
-                        "The selected gateway route is unavailable. Verify its account and retry."
-                    )
-            endpoint = spec.host or base_url
-            target = target_of(models, spec)
-            signature = f"{tag.value}\x00{endpoint}\x00{target}"
-            validated = runtime.setdefault("validated", set())
-            if isinstance(validated, set) and signature in validated:
-                return spec
+            if failure is not None:
+                with _runtime_lock:
+                    current = models._routing_runtime
+                    current_row = current.assignments.get(tag) if current is not None else None
+                    if (
+                        current is not None
+                        and current.selection_token is runtime.selection_token
+                        and current_row is not None
+                        and current_row.pending_model == pending
+                    ):
+                        raise AssignmentRejected(failure)
+            continue
         try:
-            adjusted = _validate_ready_spec(spec, tag, endpoint, target, owner, api_key)
+            from .assignments import validate_spec
+
+            adjusted = validate_spec(
+                models, tag, row.spec, base_url, api_key=api_key, settings_context=runtime.owner,
+            )
         except (AssignmentRejected, UpstreamError, ValueError) as exc:
             with _runtime_lock:
-                if models._routing_runtime is not runtime or models.assignments[tag] != spec:
+                current = models._routing_runtime
+                if (
+                    current is None
+                    or current.selection_token is not runtime.selection_token
+                    or current.assignments.get(tag) is not row
+                ):
                     continue
-                if isinstance(errors, dict):
-                    errors[tag.value] = str(exc)
+                if isinstance(exc, AssignmentRejected):
+                    rows = dict(current.assignments)
+                    rows[tag] = replace(row, error=str(exc))
+                    _replace_runtime(models, current, assignments=rows)
             raise
         with _runtime_lock:
-            if models._routing_runtime is not runtime or models.assignments[tag] != spec:
+            current = models._routing_runtime
+            if (
+                current is None
+                or current.selection_token is not runtime.selection_token
+                or current.assignments.get(tag) is not row
+            ):
                 continue
+            signature = _signature(models, adjusted, base_url)
+            rows = dict(current.assignments)
+            rows[tag] = replace(row, spec=adjusted, error=None)
             models.assignments[tag] = adjusted
-            if isinstance(validated, set):
-                validated.add(signature)
-            if isinstance(errors, dict):
-                errors.pop(tag.value, None)
+            _replace_runtime(
+                models, current, assignments=rows,
+                validated=current.validated | frozenset({(tag, signature)}),
+            )
             return adjusted
     raise AssignmentRejected(
         "The routing selection changed during verification. Retry the request."
@@ -633,198 +528,156 @@ def ensure_ready(
 
 
 def import_browser_preferences(
-    settings: Settings,
-    conn: sqlite3.Connection,
-    selected: ProfileId,
+    settings: Settings, conn: sqlite3.Connection, selected: ProfileId,
     overrides: dict[str, dict[str, str]],
 ) -> list[ProfileAssignment]:
-    """One-way import of the former browser-only profile state.
-
-    Imported target strings stay pending until that profile is activated and
-    the normal assignment path can verify each one. Existing flat ModelSpecs
-    are already verified user choices, so they move directly to the imported
-    selected profile.
-    """
+    """Atomically import browser-era preferences exactly once."""
     deployment = deployment_with_routing()
     if deployment is None:
         raise ValueError("This installation has no deployment routing profiles.")
-    imported = _profile_map(overrides, strings=True)
+    if selected not in _PROFILE_IDS:
+        raise ValueError("Unknown routing profile.")
+    imported = _profile_rows(overrides, "text")
     with _runtime_lock:
         with guard(conn), transaction(conn):
             repo = SettingsRepo(conn)
             state, _ = _state_from(repo, deployment.default_profile)
             if state.browser_imported:
-                return plan_profile(settings, conn, state.selected, pin_owners=False)
-            legacy = repo.assignment_overrides()
-            stale = state.selection_explicit or (
-                not state.legacy_pending and any(state.overrides.values())
-            )
-            if state.legacy_pending and not stale:
-                # The browser can identify which old profile owned the flat
-                # active choices. Move only automatic upgrade seeds; explicit
-                # edits/switches have already confirmed their profile owner.
-                for tag in legacy:
-                    state.overrides.get(state.selected, {}).pop(tag, None)
-            for profile, rows in imported.items():
-                pending = state.pending.setdefault(profile, {})
-                saved = state.overrides.get(profile, {})
-                for tag, name in rows.items():
-                    if tag not in saved and tag not in pending:
-                        pending[tag] = str(name)
-            owner = state.selected if stale else selected
-            for tag, spec in legacy.items():
-                if tag in _PROFILE_TAGS and tag not in state.overrides.get(owner, {}):
-                    state.overrides.setdefault(owner, {})[tag] = _normalise_legacy_override(
-                        settings, tag, spec
+                runtime = settings.models._routing_runtime
+                if runtime is not None:
+                    return list(runtime.assignments.values())
+                defaults, rows, locations = _plan(conn, deployment, state)
+            else:
+                legacy = repo.assignment_overrides()
+                stale = state.selection_explicit or (
+                    not state.legacy_pending and any(state.overrides.values())
+                )
+                if state.legacy_pending and not stale:
+                    for tag in legacy:
+                        state.overrides.get(state.selected, {}).pop(tag, None)
+                for profile, imported_rows in imported.items():
+                    saved, pending = (
+                        state.overrides.get(profile, {}),
+                        state.pending.setdefault(profile, {}),
                     )
-                    state.pending.get(owner, {}).pop(tag, None)
-            if not stale:
-                state.selected = selected
-                state.selection_explicit = True
-            state.browser_imported = True
-            state.legacy_pending = False
-            repo.set_routing_profiles(state.dump())
-            repo.clear_assignment_overrides()
-        state = routing_state(conn, deployment.default_profile)
-        return activate_profile(settings, conn, state.selected)
-
-
-def pending_models(conn: sqlite3.Connection, profile: ProfileId) -> dict[str, str]:
-    deployment = deployment_with_routing()
-    if deployment is None:
-        return {}
-    state = routing_state(conn, deployment.default_profile)
-    return dict(state.pending.get(profile, {}))
+                    reset_tags = state.reset_intent.get(profile, set())
+                    for tag, model in imported_rows.items():
+                        if tag not in reset_tags and tag not in saved and tag not in pending:
+                            pending[tag] = model
+                owner = state.selected if stale else selected
+                for tag, spec in legacy.items():
+                    if (
+                        tag in _PROFILE_TAGS
+                        and tag not in state.reset_intent.get(owner, set())
+                        and tag not in state.overrides.get(owner, {})
+                    ):
+                        state.overrides.setdefault(owner, {})[tag] = _normalise_legacy_override(
+                            settings, tag, spec
+                        )
+                        state.pending.get(owner, {}).pop(tag, None)
+                if not stale:
+                    state.selected, state.selection_explicit = selected, True
+                state.browser_imported = True
+                state.legacy_pending = False
+                state.reset_intent.clear()
+                defaults, rows, locations = _plan(conn, deployment, state)
+                repo.set_routing_profiles(state.model_dump(mode="json"))
+                repo.clear_assignment_overrides()
+        _install_runtime(settings, state, deployment, defaults, rows, locations)
+    return list(rows.values())
 
 
 def resolve_pending_assignment(
-    settings: Settings,
-    conn: sqlite3.Connection,
-    profile: ProfileId,
-    tag: Tag,
-    base_url: str,
-    *,
-    api_key: str | None = None,
+    settings: Settings, conn: sqlite3.Connection, profile: ProfileId, tag: Tag,
+    base_url: str, *, api_key: str | None = None,
 ) -> str | None:
-    """Validate one imported browser choice when its profile becomes active.
-
-    Until this succeeds the inherited/deployment assignment remains only a
-    display fallback; callers must fail closed rather than dispatch it. The
-    normal reassignment path owns catalogue validation, tool probing, cache
-    mutation and persistence, so this bridge deliberately does not duplicate
-    any of those rules.
-    """
-    wanted = pending_models(conn, profile).get(tag.value)
+    """Validate one browser choice via the same reassignment code as the UI."""
+    runtime = active_routing_snapshot(settings.models)
+    row = runtime.assignments.get(tag) if runtime and runtime.selected == profile else None
+    wanted = row.pending_model if row else None
     if wanted is None:
         return None
-    from .assignments import ProviderUnavailable, reassign
+    from .assignments import reassign
 
     try:
-        try:
-            reassign(
-                conn, settings.models, base_url, tag, wanted, api_key=api_key, profile=profile
-            )
-        except ProviderUnavailable as unavailable:
-            from ..auth.secrets import SecretStore
-            from .configured_gateways import reconcile
-
-            repaired = reconcile(
-                base_url,
-                settings,
-                SecretStore().get("lemonade.api_key"),
-                5.0,
-                only=(unavailable.provider,),
-            )
-            if not any(
-                outcome.provider == unavailable.provider and outcome.usable
-                for outcome in repaired
-            ):
-                raise
-            reassign(
-                conn, settings.models, base_url, tag, wanted, api_key=api_key, profile=profile
-            )
+        reassign(
+            conn, settings.models, base_url, tag, wanted,
+            api_key=api_key, profile=profile, settings_context=settings,
+        )
     except (CosError, ValueError) as exc:
         message = f"Saved browser choice could not be verified: {exc}"
-        with _runtime_lock:
-            record_pending_error(conn, profile, tag.value, message)
-            runtime = settings.models._routing_runtime
-            errors = runtime.get("errors")
-            if (
-                runtime.get("selected") == profile
-                and pending_models(conn, profile).get(tag.value) == wanted
-                and isinstance(errors, dict)
-            ):
-                errors[tag.value] = message
+        record_pending_error(
+            conn, profile, tag.value, message, settings_context=settings, expected=wanted,
+        )
         return message
     return None
 
 
-def profile_default(
-    settings: Settings, conn: sqlite3.Connection, profile: ProfileId, tag: Tag
-) -> ModelSpec:
-    """The supplied/build default after removing only this profile's choice."""
-    deployment = deployment_with_routing()
-    if deployment is None:
-        raise ValueError("This installation has no deployment routing profiles.")
-    state, _ = _state_from(SettingsRepo(conn), deployment.default_profile)
-    state.overrides.get(profile, {}).pop(tag.value, None)
-    state.pending.get(profile, {}).pop(tag.value, None)
-    state.pending_errors.get(profile, {}).pop(tag.value, None)
-    return next(
-        assignment.spec
-        for assignment in _plan(settings, conn, deployment, state, profile, pin_owners=False)
-        if assignment.tag is tag
-    )
+def _settle_legacy(repo: SettingsRepo, state: RoutingState) -> None:
+    state.selection_explicit = True
+    if state.legacy_pending:
+        state.legacy_pending = False
+        repo.clear_assignment_overrides()
 
 
 def store_profile_override(
-    conn: sqlite3.Connection, profile: str, tag: str, spec: dict[str, Any],
+    conn: sqlite3.Connection, profile: str, tag: str, spec: dict[str, Any], *,
+    default_profile: ProfileName = "balanced",
 ) -> None:
-    deployment = deployment_with_routing()
-    if deployment is None:
-        raise ValueError("This installation has no deployment routing profiles.")
-    if profile not in _PROFILE_IDS:
-        raise ValueError("Unknown routing profile.")
+    if profile not in _PROFILE_IDS or tag not in _PROFILE_TAGS:
+        raise ValueError("Unknown routing profile assignment.")
     repo = SettingsRepo(conn)
-    state, _ = _state_from(repo, deployment.default_profile)
-    state.selection_explicit = True
-    if state.legacy_pending:
-        state.legacy_pending = False
-        repo.clear_assignment_overrides()
+    state, _ = _state_from(repo, default_profile)
+    _settle_legacy(repo, state)
     state.overrides.setdefault(profile, {})[tag] = spec
     state.pending.get(profile, {}).pop(tag, None)
     state.pending_errors.get(profile, {}).pop(tag, None)
-    repo.set_routing_profiles(state.dump())
+    repo.set_routing_profiles(state.model_dump(mode="json"))
 
 
-def clear_profile_override(conn: sqlite3.Connection, profile: str, tag: str) -> None:
-    deployment = deployment_with_routing()
-    if deployment is None:
-        raise ValueError("This installation has no deployment routing profiles.")
-    if profile not in _PROFILE_IDS:
-        raise ValueError("Unknown routing profile.")
+def clear_profile_override(
+    conn: sqlite3.Connection, profile: str, tag: str, *, default_profile: ProfileName = "balanced",
+    reset_intent: bool = False,
+) -> None:
+    if profile not in _PROFILE_IDS or tag not in _PROFILE_TAGS:
+        raise ValueError("Unknown routing profile assignment.")
     repo = SettingsRepo(conn)
-    state, _ = _state_from(repo, deployment.default_profile)
-    state.selection_explicit = True
-    if state.legacy_pending:
-        state.legacy_pending = False
-        repo.clear_assignment_overrides()
+    state, _ = _state_from(repo, default_profile)
+    if reset_intent and not state.browser_imported:
+        # A reset is an explicit profile choice, but only this job is dropped.
+        # Unrelated flat seeds still need their one-time browser attribution.
+        state.selection_explicit = True
+        state.reset_intent.setdefault(profile, set()).add(tag)
+        repo.clear_assignment_override(tag)
+    else:
+        _settle_legacy(repo, state)
     state.overrides.get(profile, {}).pop(tag, None)
     state.pending.get(profile, {}).pop(tag, None)
     state.pending_errors.get(profile, {}).pop(tag, None)
-    repo.set_routing_profiles(state.dump())
+    repo.set_routing_profiles(state.model_dump(mode="json"))
 
 
-def record_pending_error(conn: sqlite3.Connection, profile: str, tag: str, message: str) -> None:
-    """Keep a rejected browser-era target visible until the user retries it."""
-    deployment = deployment_with_routing()
-    if deployment is None:
-        raise ValueError("This installation has no deployment routing profiles.")
+def record_pending_error(
+    conn: sqlite3.Connection, profile: str, tag: str, message: str, *,
+    settings_context: Settings | None = None, expected: str | None = None,
+) -> None:
+    """Persist a pending failure and make the active snapshot show it."""
     if profile not in _PROFILE_IDS or tag not in _PROFILE_TAGS:
         raise ValueError("Unknown routing profile assignment.")
     with _runtime_lock, guard(conn), transaction(conn):
+        runtime = settings_context.models._routing_runtime if settings_context else None
+        default = runtime.default_profile if runtime else "balanced"
         repo = SettingsRepo(conn)
-        state, _ = _state_from(repo, deployment.default_profile)
-        if tag in state.pending.get(profile, {}):
-            state.pending_errors.setdefault(profile, {})[tag] = message[:400]
-            repo.set_routing_profiles(state.dump())
+        state, _ = _state_from(repo, default)
+        wanted = state.pending.get(profile, {}).get(tag)
+        if wanted is None or (expected is not None and wanted != expected):
+            return
+        state.pending_errors.setdefault(profile, {})[tag] = message[:400]
+        repo.set_routing_profiles(state.model_dump(mode="json"))
+        if runtime is not None and settings_context is not None and runtime.selected == profile:
+            model_tag = Tag(tag)
+            row = runtime.assignments.get(model_tag)
+            if row is not None and row.pending_model == wanted:
+                rows = dict(runtime.assignments)
+                rows[model_tag] = replace(row, error=message[:400])
+                _replace_runtime(settings_context.models, runtime, assignments=rows)

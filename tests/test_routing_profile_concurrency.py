@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
+from unittest.mock import Mock
 
 import pytest
 
@@ -14,7 +15,12 @@ from chief_of_staff.config import Settings, Tag
 from chief_of_staff.errors import AssignmentRejected
 from chief_of_staff.models import assignments
 from chief_of_staff.models.catalogue import CatalogueEntry
-from chief_of_staff.models.profile_routing import activate_profile, ensure_ready, routing_state
+from chief_of_staff.models.profile_routing import (
+    activate_profile,
+    active_routing_snapshot,
+    ensure_ready,
+    routing_state,
+)
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
 
@@ -38,29 +44,44 @@ def profile_settings(tmp_path, monkeypatch):
     return settings, db
 
 
-def slow_catalogue(monkeypatch):
-    entered, release = Event(), Event()
-    entries = {
+def local_catalogue(*names):
+    return {
         name: CatalogueEntry(
             name=name, model=name, provider_name="", recipe="llamacpp",
             downloaded=True, wire_format=None,
         )
-        for name in ("private-model", "balanced-model", "personal-model")
+        for name in names
     }
+
+
+def slow_catalogue(monkeypatch, first_failure=None, *, extra=()):
+    entered, release = Event(), Event()
+    entries = local_catalogue("private-model", "balanced-model", "personal-model", *extra)
 
     def choices(_url, *, api_key=None):
         if not entered.is_set():
             entered.set()
             assert release.wait(5), "test did not release catalogue verification"
+            if first_failure is not None:
+                raise first_failure
         return entries
 
-    monkeypatch.setattr(assignments, "choices", choices)
+    monkeypatch.setattr(assignments, "choices", Mock(side_effect=choices))
     return entered, release
 
 
-def test_slow_first_dispatch_leaves_profile_switch_responsive(profile_settings, monkeypatch):
+@pytest.mark.parametrize(
+    "first_failure",
+    [
+        pytest.param(None, id="success"),
+        pytest.param(AssignmentRejected("synthetic refusal"), id="refusal"),
+    ],
+)
+def test_slow_first_dispatch_leaves_profile_switch_responsive(
+    profile_settings, monkeypatch, first_failure,
+):
     settings, db = profile_settings
-    entered, release = slow_catalogue(monkeypatch)
+    entered, release = slow_catalogue(monkeypatch, first_failure)
     with ThreadPoolExecutor(max_workers=2) as pool:
         dispatch = pool.submit(
             ensure_ready, settings.models, Tag.CLASSIFY, "http://routing.invalid"
@@ -76,6 +97,38 @@ def test_slow_first_dispatch_leaves_profile_switch_responsive(profile_settings, 
     assert chosen.model == "private-model"
     assert settings.models.assignments[Tag.CLASSIFY].model == "private-model"
     assert routing_state(db).selected == "private"
+
+
+def test_unrelated_validation_does_not_restart_an_in_flight_job(profile_settings, monkeypatch):
+    settings, _db = profile_settings
+    chat = settings.models.assignments[Tag.CHAT].model
+    entered, release = slow_catalogue(monkeypatch, extra=[chat])
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(ensure_ready, settings.models, Tag.CLASSIFY, "http://routing.invalid")
+        assert entered.wait(2)
+        second = pool.submit(ensure_ready, settings.models, Tag.CHAT, "http://routing.invalid")
+        assert second.result(timeout=2).model == settings.models.assignments[Tag.CHAT].model
+        release.set()
+        assert first.result(timeout=5).model == "balanced-model"
+
+    assert assignments.choices.call_count == 2
+
+
+def test_transient_failure_retries_on_next_request(profile_settings, monkeypatch):
+    settings, _db = profile_settings
+    choices = Mock(side_effect=[
+        assignments.UpstreamError("lemonade", 503, "synthetic outage"),
+        local_catalogue("balanced-model"),
+    ])
+    monkeypatch.setattr(assignments, "choices", choices)
+    with pytest.raises(assignments.UpstreamError, match="synthetic outage"):
+        ensure_ready(settings.models, Tag.CLASSIFY, "http://routing.invalid")
+
+    active = active_routing_snapshot(settings.models)
+    assert active is not None
+    assert active.assignments[Tag.CLASSIFY].error is None
+    recovered = ensure_ready(settings.models, Tag.CLASSIFY, "http://routing.invalid")
+    assert recovered.model == "balanced-model"
 
 
 def test_late_reassignment_cannot_overwrite_a_switched_profile(profile_settings, monkeypatch):

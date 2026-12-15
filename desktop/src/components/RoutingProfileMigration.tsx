@@ -9,14 +9,8 @@ import { beginProfileChange, setProfileApplying } from "../hooks/useProfileApply
 import {
   clearStoredPreferences,
   readStoredPreferences,
+  type RoutingPreferences,
 } from "./hero/routingPreferences";
-import { PROFILE_ORDER } from "./hero/profiles";
-import type { ModelStatus } from "../lib/types";
-
-function routingState(status: ModelStatus): NonNullable<ModelStatus["routing"]> | null {
-  const routing = status.routing;
-  return routing?.enabled ? routing : null;
-}
 
 /**
  * A hidden startup task, deliberately above Settings and Demo in the app
@@ -24,29 +18,27 @@ function routingState(status: ModelStatus): NonNullable<ModelStatus["routing"]> 
  * has to be imported before either surface can show a stale browser choice.
  */
 export function RoutingProfileMigration() {
+  const legacy = readStoredPreferences();
+  return legacy ? <RoutingProfileImporter legacy={legacy} /> : null;
+}
+
+function RoutingProfileImporter({ legacy }: { legacy: RoutingPreferences }) {
   const models = useModels();
   const importer = useImportRoutingProfiles();
   const submitted = useRef(false);
 
   useEffect(() => {
     if (!models.data || submitted.current) return;
-    const routing = routingState(models.data);
-    const legacy = readStoredPreferences();
-    if (!routing || routing.browser_imported || !legacy) return;
+    const routing = models.data.routing;
+    if (!routing || routing.browser_imported) return;
 
     // The import changes the active assignments. It shares the profile lock
     // with Settings and the demo so a click cannot race a migration that was
     // started before that surface mounted.
     if (!beginProfileChange()) return;
     submitted.current = true;
-    const overrides = Object.fromEntries(
-      PROFILE_ORDER.flatMap((profile) => {
-        const saved = legacy.overrides[profile];
-        return saved ? [[profile, saved]] : [];
-      }),
-    );
     importer.mutate(
-      { selected: legacy.selected, overrides },
+      legacy,
       {
         onSuccess: () => {
           clearStoredPreferences();

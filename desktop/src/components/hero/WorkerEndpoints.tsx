@@ -12,7 +12,7 @@ import {
 } from "../../hooks/useApi";
 import { beginProfileChange, setProfileApplying, useProfileApplying } from "../../hooks/useProfileApply";
 import { useSyncState } from "../SyncListener";
-import { activityLabel, ModelPanel } from "../ModelPanel";
+import { activityLabel, assignmentSource, ModelPanel } from "../ModelPanel";
 import { modelLabel } from "../modelLabel";
 import { Select, type SelectOption } from "../ui/Select";
 import { SkeletonLines } from "../ui/Skeleton";
@@ -65,27 +65,8 @@ const PROFILE_ICON: Record<ProfileId, typeof Lock> = {
   turbo: Lightning,
 };
 
-function backendRouting(status: ModelStatus): NonNullable<ModelStatus["routing"]> | null {
-  const routing = status.routing;
-  return routing?.enabled ? routing : null;
-}
-
-function profileOverrides(assignments: readonly ModelAssignment[]): Record<string, string> {
-  return Object.fromEntries(
-    assignments.filter((row) => row.overridden).map((row) => [row.tag, row.target]),
-  );
-}
-
 function tierForAssignment(row: ModelAssignment, cloudProvider?: string): Tier {
   return tierOf(row.target, cloudProvider, row.placement, row.location);
-}
-
-function assignmentSource(row: ModelAssignment | undefined): string | null {
-  const source = row?.source;
-  if (source === "override") return "Personal choice";
-  if (source === "deployment") return "Installation default";
-  if (source === "build") return "App default";
-  return null;
 }
 
 function assignmentError(row: ModelAssignment | undefined): string | null {
@@ -152,13 +133,13 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
   if (error || !data) return withEndpoints ? null : <ErrorBanner error={error} />;
 
   const status = data;
-  const routing = backendRouting(status);
-  // A connections-only installation can leave routing disabled, and older
-  // services can omit the extension. Preserve the existing browser-profile
-  // behavior for those responses; routed responses select a profile server-side.
-  const prefs = routing ? null : readPreferences(status);
+  const routing = status.routing ?? null;
+  // Older and connections-only services omit routing. Preserve the browser
+  // profile fallback for those responses; routed services select server-side.
+  const routingManaged = routing !== null;
+  const prefs = routingManaged ? null : readPreferences(status);
   const profile = routing?.selected ?? prefs?.selected ?? "balanced";
-  const overrides = routing ? profileOverrides(status.assignments) : (prefs?.overrides[profile] ?? {});
+  const overrides = prefs?.overrides[profile] ?? {};
 
   const unapplied = prefs ? profileChanges(profile, prefs, status) : [];
 
@@ -294,7 +275,7 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
       <ModelPanel
         onAssign={editJob}
         onReset={(tag) => editJob(tag, null)}
-        isOverridden={(tag) => !!overrides[tag]}
+        isOverridden={routingManaged ? undefined : (tag) => !!overrides[tag]}
       />
     </>
   );
@@ -322,8 +303,8 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
         pendingTag={pendingTag}
         pendingProfile={pendingProfile}
         overrides={overrides}
-        routingManaged={routing !== null}
-        allLocal={data.assignments.every((row) => row.placement === "local") && (!pendingProfile || routing !== null)}
+        routingManaged={routingManaged}
+        allLocal={data.assignments.every((row) => row.placement === "local") && (!pendingProfile || routingManaged)}
         onAssign={editJob}
       />
     </section>
@@ -725,7 +706,7 @@ function JobsRow({
   const busy = useProfileApplying();
   const [failure, setFailure] = useState<string | null>(null);
   const pending = applying;
-  const source = assignmentSource(row);
+  const source = assignmentSource(row?.source)?.label ?? null;
   const serverError = assignmentError(row);
   const savedChoice = pendingModel(row);
   const notice = failure || serverError;

@@ -17,7 +17,8 @@ import type { AvailableModel, ModelAssignment } from "../lib/types";
 interface ModelPanelProps {
   onAssign: (tag: string, model: string) => Promise<void>;
   onReset: (tag: string) => Promise<void>;
-  isOverridden: (tag: string) => boolean;
+  /** Browser-only fallback for services that do not yet persist profiles. */
+  isOverridden?: (tag: string) => boolean;
 }
 
 export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps) {
@@ -50,7 +51,7 @@ export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps)
             )}
             onAssign={onAssign}
             onReset={onReset}
-            overridden={isOverridden(row.tag)}
+            overridden={isOverridden?.(row.tag) ?? row.overridden}
             switching={switching}
             tokens={tokensByTag ? (tokensByTag.get(row.tag) ?? 0) : undefined}
           />
@@ -265,7 +266,7 @@ function AssignmentRow({
   );
 }
 
-function assignmentSource(source: ModelAssignment["source"]): { label: string; title: string } | null {
+export function assignmentSource(source: ModelAssignment["source"] | undefined): { label: string; title: string } | null {
   if (source === "override") return { label: "Personal choice", title: "Personal choice for this profile" };
   if (source === "deployment") return { label: "Installation default", title: "Default supplied with this installation" };
   if (source === "build") return { label: "App default", title: "Default supplied by this app build" };

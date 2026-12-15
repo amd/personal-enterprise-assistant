@@ -13,11 +13,9 @@ const status = {
   assignments: [],
   available: [],
   routing: {
-    enabled: true,
     selected: "balanced",
     default_profile: "balanced",
     browser_imported: false,
-    profiles: {},
   },
 };
 
@@ -27,6 +25,14 @@ afterEach(() => {
 });
 
 describe("RoutingProfileMigration", () => {
+  it("does not create a models query when there is no legacy browser value", () => {
+    const models = vi.spyOn(api, "models");
+    const view = renderWithClient(<RoutingProfileMigration />);
+
+    expect(models).not.toHaveBeenCalled();
+    expect(view.client.getQueryState(keys.models)).toBeUndefined();
+  });
+
   it("imports every legacy profile before any Settings view mounts", async () => {
     localStorage.setItem("cos.routingProfiles.v1", JSON.stringify({
       selected: "turbo",

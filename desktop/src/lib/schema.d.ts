@@ -877,19 +877,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Available Models
-         * @description Just the models a tag could be moved to.
-         *
-         *     The same list ``GET /models`` embeds, on its own. The UI reads the
-         *     embedded copy -- it wants assignments and choices together and should not
-         *     pay for two round trips -- so this exists for looking at the catalogue
-         *     without the assignment table around it, which is awkward to read in a
-         *     docs page or a terminal when that is the only question being asked.
-         *
-         *     Deliberately a second view of one computation rather than a second
-         *     computation: both call ``_available``, so they cannot disagree.
-         */
+        /** List Available Models */
         get: operations["list_available_models_models_available_get"];
         put?: never;
         post?: never;
@@ -907,10 +895,7 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /**
-         * Select Profile
-         * @description Persist and apply the profile that the user confirmed.
-         */
+        /** Select Profile */
         put: operations["select_profile_models_profile_put"];
         post?: never;
         delete?: never;
@@ -928,10 +913,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Import Profile Preferences
-         * @description Atomically bridge the retired browser picker exactly once.
-         */
+        /** Import Profile Preferences */
         post: operations["import_profile_preferences_models_profile_import_post"];
         delete?: never;
         options?: never;
@@ -949,35 +931,13 @@ export interface paths {
         get?: never;
         /**
          * Assign Model
-         * @description Point one task type at a different model, effective on the next call.
-         *
-         *     ``models/assignments.reassign`` owns the sequence: it confirms the model
-         *     is one this Lemonade can actually serve a chat tag with, applies the
-         *     change in place to the running ``Settings``, and persists it -- rolling
-         *     back if persistence fails, so a half-applied change never survives this
-         *     request.
-         *
-         *     **An unreachable Lemonade is a 503, not a partial success.** Every other
-         *     route here degrades when the sidecar is missing, because they are reads
-         *     and a read can be incomplete. This one cannot: a model nobody confirmed is
-         *     assignable is not a choice, it is a guess the UI would otherwise present
-         *     as a success.
-         *
-         *     The response is the same ``ModelStatus`` the panel already renders, so
-         *     the UI's picture of assigned/available is replaced with one computed after
-         *     the change rather than inferred from the request.
+         * @description Validate and persist one choice before applying it to running assignments.
          */
         put: operations["assign_model_models__tag__put"];
         post?: never;
         /**
          * Reset Model
-         * @description Hand one task type back to its selected profile's supplied default.
-         *
-         *     The in-app recovery for a stored assignment that no longer dispatches
-         *     (issue #71). Unlike ``PUT`` it does not need Lemonade: the default is the
-         *     model the deployment/build supplies, and an unreachable sidecar must not
-         *     be what keeps someone on a broken choice. Idempotent -- resetting a tag
-         *     that was never overridden re-applies its default and answers 200.
+         * @description Remove this profile's personal choice without requiring the model service.
          */
         delete: operations["reset_model_models__tag__delete"];
         options?: never;
@@ -2758,11 +2718,6 @@ export interface components {
             /** Routed Correctly */
             routed_correctly: boolean;
         };
-        /** RoutingProfileStatus */
-        RoutingProfileStatus: {
-            /** Assignments */
-            assignments: components["schemas"]["ModelAssignment"][];
-        };
         /** RoutingStatus */
         RoutingStatus: {
             /** Browser Imported */
@@ -2772,12 +2727,6 @@ export interface components {
              * @enum {string}
              */
             default_profile: "private" | "balanced" | "turbo";
-            /** Enabled */
-            enabled: boolean;
-            /** Profiles */
-            profiles: {
-                [key: string]: components["schemas"]["RoutingProfileStatus"];
-            };
             /**
              * Selected
              * @enum {string}

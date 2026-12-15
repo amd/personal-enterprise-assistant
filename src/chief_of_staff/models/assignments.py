@@ -49,12 +49,17 @@ from typing import Any
 import httpx
 
 from ..config import ModelSettings, ModelSpec, Provider, Settings, Tag, WireFormat, load_settings
-from ..deployment import ProfileName
 from ..errors import AssignmentRejected, UpstreamError
 from ..events import emit
 from ..storage.db import guard, transaction
 from ..storage.settings_repo import SettingsRepo
-from .catalogue import CatalogueEntry, available_models, cloud_provider_statuses, target_for
+from .catalogue import (
+    CatalogueEntry,
+    available_models,
+    cloud_provider_statuses,
+    target_for,
+    target_of,
+)
 
 # Newer gateway deployments reject `max_tokens` with HTTP 426 and require
 # `max_completion_tokens` (#8). Which one a deployment wants is not in the
@@ -433,9 +438,117 @@ def _reject_unassignable(
     )
 
 
-def set_host(
-    settings: ModelSettings, conn: sqlite3.Connection, tag: Tag, host: str
+def recover_provider(
+    base_url: str,
+    settings_context: Settings | None,
+    api_key: str | None,
+    provider: str,
+) -> bool:
+    """Re-register one verified gateway provider before rejecting its model.
+
+    Both profile defaults and an ordinary user reassignment take this path.
+    The Settings owner is necessary to find the exact account-bound route; a
+    bare ModelSettings deliberately has no database or deployment authority.
+    """
+    if settings_context is None:
+        return False
+    from .configured_gateways import reconcile
+
+    outcomes = reconcile(base_url, settings_context, api_key, 5.0, only=(provider,))
+    return any(row.provider == provider and row.usable for row in outcomes)
+
+
+def _catalogue_entry(
+    name: str,
+    base_url: str,
+    *,
+    api_key: str | None,
+    settings_context: Settings | None,
+) -> CatalogueEntry:
+    catalogue = choices(base_url, api_key=api_key)
+    if not catalogue:
+        raise UpstreamError(
+            "lemonade", 0, "could not read the model catalogue, so nothing was changed"
+        )
+    try:
+        return _reject_unassignable(
+            name,
+            catalogue.get(name),
+            catalogue,
+            base_url=base_url,
+            api_key=api_key,
+        )
+    except ProviderUnavailable as unavailable:
+        if not recover_provider(base_url, settings_context, api_key, unavailable.provider):
+            raise
+        catalogue = choices(base_url, api_key=api_key)
+        if not catalogue:
+            raise UpstreamError(
+                "lemonade", 0, "could not read the model catalogue, so nothing was changed"
+            ) from unavailable
+        return _reject_unassignable(
+            name,
+            catalogue.get(name),
+            catalogue,
+            base_url=base_url,
+            api_key=api_key,
+        )
+
+
+def _validate_entry(
+    tag: Tag,
+    spec: ModelSpec,
+    target: str,
+    entry: CatalogueEntry,
+    base_url: str,
+    *,
+    api_key: str | None,
 ) -> ModelSpec:
+    """Apply the placement and tool rules shared by defaults and user choices."""
+    if spec.provider is Provider.LEMONADE and entry.placement != "local":
+        raise AssignmentRejected(
+            f"{target!r} is served by a gateway and cannot satisfy a local deployment default."
+        )
+    if spec.provider is Provider.CLOUD and entry.provider_name != spec.provider_name:
+        raise AssignmentRejected(
+            f"{target!r} is not served by the verified gateway route selected for this job."
+        )
+    if tag is Tag.DICTATE:
+        from .dictation import cleanup_parameters
+
+        cleanup_parameters(
+            spec.model, local=spec.provider is Provider.LEMONADE, recipe=entry.recipe
+        )
+    if tag in TOOL_BEARING_TAGS and entry.placement == "cloud":
+        # Never probe local chat: one loaded local model per type slot means a
+        # probe can evict a running model (#23), and a 4096-token default can
+        # refuse a tool-shaped request for context rather than capability (#29).
+        return spec.model_copy(update=probe_tool_support(base_url, spec, target, api_key=api_key))
+    return spec
+
+
+def validate_spec(
+    settings: ModelSettings,
+    tag: Tag,
+    spec: ModelSpec,
+    base_url: str,
+    *,
+    api_key: str | None = None,
+    settings_context: Settings | None = None,
+) -> ModelSpec:
+    """Confirm an already selected spec remains live and dispatches its route."""
+    target = target_of(settings, spec)
+    endpoint = spec.host or base_url
+    entry = _catalogue_entry(
+        target,
+        endpoint,
+        api_key=api_key,
+        settings_context=settings_context,
+    )
+    return _validate_entry(tag, spec, target, entry, endpoint, api_key=api_key)
+
+
+def set_host(settings: ModelSettings, conn: sqlite3.Connection, tag: Tag, host: str) -> ModelSpec:
     """Point ``tag``'s calls at a different Lemonade, without changing its model.
 
     Unlike ``reassign``, no catalogue probe: the whole point of a host
@@ -444,24 +557,31 @@ def set_host(
     it -- same function, since both are just a spec update through the same
     apply-in-place-and-persist pair ``reassign`` already uses.
     """
-    from .profile_routing import routing_lock, store_profile_override
+    from .profile_routing import (
+        active_routing_snapshot,
+        routing_lock,
+        store_profile_override,
+        sync_active_assignment,
+    )
 
     with routing_lock(), guard(conn):
         spec = pinned(settings, settings.assignments[tag].model_copy(update={"host": host}))
-        previous = apply_spec(settings, tag, spec)
-        profile, _owner = _active_profile(settings)
-        try:
-            with transaction(conn):
-                if profile is None:
-                    SettingsRepo(conn).set_assignment_override(
-                        tag.value, spec.model_dump(mode="json")
-                    )
-                else:
-                    store_profile_override(conn, profile, tag.value, spec.model_dump(mode="json"))
-        except Exception:
-            apply_spec(settings, tag, previous)
-            raise
-        _invalidate_routing_validation(settings, tag)
+        runtime = active_routing_snapshot(settings)
+        profile = runtime.selected if runtime is not None and tag in runtime.assignments else None
+        with transaction(conn):
+            if profile is None:
+                SettingsRepo(conn).set_assignment_override(tag.value, spec.model_dump(mode="json"))
+            else:
+                store_profile_override(
+                    conn,
+                    profile,
+                    tag.value,
+                    spec.model_dump(mode="json"),
+                    default_profile=runtime.default_profile if runtime else "balanced",
+                )
+        apply_spec(settings, tag, spec)
+        if profile is not None:
+            sync_active_assignment(settings, tag, spec)
     emit("models.host_set", tag=tag.value, host=host or "(local)")
     return spec
 
@@ -503,40 +623,10 @@ def build_default(tag: Tag) -> ModelSpec:
     return load_settings().models.assignments[tag]
 
 
-def _active_profile(settings: ModelSettings) -> tuple[ProfileName | None, Settings | None]:
-    """The selected deployment profile for CLI paths without an API request."""
-    runtime = settings._routing_runtime
-    selected = runtime.get("selected")
-    owner = runtime.get("settings")
-    return (
-        selected if selected in ("private", "balanced", "turbo") else None,
-        owner if isinstance(owner, Settings) else None,
-    )
-
-
-def _invalidate_routing_validation(settings: ModelSettings, tag: Tag) -> None:
-    """A changed assignment must not reuse an earlier catalogue/tool probe."""
-    runtime = settings._routing_runtime
-    errors = runtime.get("errors")
-    if isinstance(errors, dict):
-        errors.pop(tag.value, None)
-    validated = runtime.get("validated")
-    if isinstance(validated, set):
-        prefix = f"{tag.value}\x00"
-        stale = {
-            signature for signature in validated
-            if isinstance(signature, str) and signature.startswith(prefix)
-        }
-        validated.difference_update(stale)
-
-
 def reset(
     settings: ModelSettings,
     conn: sqlite3.Connection,
     tag: Tag,
-    default: ModelSpec | None = None,
-    *,
-    profile: str | None = None,
 ) -> ModelSpec:
     """Hand ``tag`` back to its profile's supplied default, in place and on disk.
 
@@ -547,26 +637,36 @@ def reset(
     The stored row is deleted rather than overwritten with the default, so a
     later release that moves this tag's default reaches this install.
     """
-    from .profile_routing import clear_profile_override, profile_default, routing_lock
+    from .profile_routing import (
+        active_routing_snapshot,
+        clear_profile_override,
+        restore_active_default,
+        routing_lock,
+    )
 
     with routing_lock(), guard(conn):
-        if profile is None:
-            active, owner = _active_profile(settings)
-            if active and owner is not None:
-                profile = active
-                default = profile_default(owner, conn, active, tag)
-        spec = default if default is not None else build_default(tag)
-        previous = apply_spec(settings, tag, spec)
-        try:
-            with transaction(conn):
-                if profile is None:
-                    SettingsRepo(conn).clear_assignment_override(tag.value)
-                else:
-                    clear_profile_override(conn, profile, tag.value)
-        except Exception:
-            apply_spec(settings, tag, previous)
-            raise
-        _invalidate_routing_validation(settings, tag)
+        runtime = active_routing_snapshot(settings)
+        if runtime is not None and tag in runtime.defaults:
+            profile = runtime.selected
+            spec = runtime.defaults[tag].spec
+        else:
+            profile = None
+            spec = build_default(tag)
+        previous = settings.assignments[tag]
+        with transaction(conn):
+            if profile is None:
+                SettingsRepo(conn).clear_assignment_override(tag.value)
+            else:
+                clear_profile_override(
+                    conn,
+                    profile,
+                    tag.value,
+                    default_profile=runtime.default_profile if runtime else "balanced",
+                    reset_intent=bool(runtime and not runtime.browser_imported),
+                )
+        apply_spec(settings, tag, spec)
+        if profile is not None:
+            restore_active_default(settings, tag)
     emit("models.reset", tag=tag.value, previous=previous.model, model=spec.model)
     return spec
 
@@ -593,6 +693,7 @@ def reassign(
     *,
     api_key: str | None = None,
     profile: str | None = None,
+    settings_context: Settings | None = None,
 ) -> ModelSpec:
     """Move ``tag`` onto the model registered as ``name``, for real.
 
@@ -614,67 +715,52 @@ def reassign(
     That probe carries its own explicit, short timeout rather than inheriting
     the catalogue's; a reassignment of any other tag is as cheap as before.
     """
-    from .profile_routing import routing_lock, store_profile_override
+    from .profile_routing import (
+        active_routing_snapshot,
+        routing_lock,
+        store_profile_override,
+        sync_active_assignment,
+    )
 
     with routing_lock():
-        runtime = settings._routing_runtime
+        runtime = active_routing_snapshot(settings)
         original = settings.assignments[tag]
-        active, _owner = _active_profile(settings)
+        active = runtime.selected if runtime is not None and tag in runtime.assignments else None
+        owner = runtime.owner if runtime is not None else None
         if profile is None:
             profile = active
         elif runtime and profile != active:
             raise AssignmentRejected("The routing profile changed. Retry the selection.")
-    catalogue = choices(base_url, api_key=api_key)
-    if not catalogue:
-        # Empty is "could not ask", not "there are none" -- Lemonade always
-        # holds at least a handful of models. Saying the model is unassignable
-        # here would send the user off to pick a different one, which cannot
-        # help.
-        raise UpstreamError(
-            "lemonade", 0, "could not read the model catalogue, so nothing was changed"
-        )
-    entry = _reject_unassignable(
-        name, catalogue.get(name), catalogue, base_url=base_url, api_key=api_key
-    )
+    context = settings_context or owner
+    entry = _catalogue_entry(name, base_url, api_key=api_key, settings_context=context)
     spec = spec_for(settings, tag, entry)
-    if tag is Tag.DICTATE:
-        from .dictation import cleanup_parameters
-
-        cleanup_parameters(
-            spec.model, local=spec.provider is Provider.LEMONADE, recipe=entry.recipe
-        )
-    if tag in TOOL_BEARING_TAGS and entry.placement == "cloud":
-        # Strictly after the catalogue check, so an unvalidated client-supplied
-        # name never reaches the gateway, and strictly *before* `apply_spec`,
-        # so a model the deployment refuses is never applied in place to the
-        # object `Scheduler` and every live `ModelRouter` are holding.
-        #
-        # Local is excluded deliberately, and not for cost: `max_loaded_models`
-        # is 1 per type slot (#23), so probing local chat model B evicts loaded
-        # local chat model A -- and the rollback below restores `assignments`
-        # only. Config restored, eviction not, and the next briefing stage pays
-        # an unasked-for cold load. A local chat model also loads at llama.cpp's
-        # 4096 default unless `cos lemonade context-setup` ran (#29), so it can
-        # refuse for *context* reasons a tool-shape classifier would misread.
-        spec = spec.model_copy(
-            update=probe_tool_support(base_url, spec, entry.name, api_key=api_key)
-        )
+    spec = _validate_entry(tag, spec, entry.name, entry, base_url, api_key=api_key)
     with routing_lock(), guard(conn):
-        if settings._routing_runtime is not runtime or settings.assignments[tag] is not original:
+        current = active_routing_snapshot(settings)
+        if (
+            settings.assignments[tag] is not original
+            or (runtime is None and current is not None)
+            or (
+                runtime is not None
+                and (current is None or current.selection_token is not runtime.selection_token)
+            )
+        ):
             raise AssignmentRejected("The routing selection changed. Retry the selection.")
+        with transaction(conn):
+            if profile is None:
+                SettingsRepo(conn).set_assignment_override(tag.value, spec.model_dump(mode="json"))
+            else:
+                store_profile_override(
+                    conn,
+                    profile,
+                    tag.value,
+                    spec.model_dump(mode="json"),
+                    default_profile=runtime.default_profile if runtime else "balanced",
+                )
         previous = apply_spec(settings, tag, spec)
-        try:
-            with transaction(conn):
-                if profile is None:
-                    SettingsRepo(conn).set_assignment_override(
-                        tag.value, spec.model_dump(mode="json")
-                    )
-                else:
-                    store_profile_override(conn, profile, tag.value, spec.model_dump(mode="json"))
-        except Exception:
-            apply_spec(settings, tag, previous)
-            raise
-        _invalidate_routing_validation(settings, tag)
+        if profile is not None:
+            signature = f"{spec.host or base_url}\x00{target_of(settings, spec)}"
+            sync_active_assignment(settings, tag, spec, validated_signature=signature)
 
     emit(
         "models.reassigned",

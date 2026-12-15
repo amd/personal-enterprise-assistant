@@ -16,7 +16,7 @@ import httpx
 from .. import config
 from ..auth.secrets import SecretStore
 from ..config import Settings
-from ..deployment import ConnectionSpec, ProfileError, load_deployment
+from ..deployment import ConnectionSpec, DeploymentProfile, ProfileError, load_deployment
 from ..storage.connection_accounts import AccountRepo, ConnectionAccount, binding_for
 from ..storage.db import get_connection, guard
 from .provider import ProviderOutcome, ResolvedKey, _install, clear_cloud_key, resolve_key
@@ -65,9 +65,10 @@ def primary_compatible(spec: ConnectionSpec) -> bool:
 
 def verified_accounts(
     conn: sqlite3.Connection,
+    deployment: DeploymentProfile | None = None,
 ) -> list[tuple[ConnectionSpec, ConnectionAccount]]:
     try:
-        profile = load_deployment()
+        profile = deployment or load_deployment()
         gateways = [s for s in profile.connections if s.type == "gateway"]
     except ProfileError:
         return []
@@ -123,9 +124,13 @@ def legacy_owner(
     return str(row[0]) if row else None
 
 
-def provider_locations(conn: sqlite3.Connection) -> dict[str, Literal["cloud", "onprem"]]:
+def provider_locations(
+    conn: sqlite3.Connection,
+    *,
+    accounts: list[tuple[ConnectionSpec, ConnectionAccount]] | None = None,
+) -> dict[str, Literal["cloud", "onprem"]]:
     """Display locations attached to verified provider identities."""
-    accounts = verified_accounts(conn)
+    accounts = verified_accounts(conn) if accounts is None else accounts
     owner = legacy_owner(conn, accounts)
     locations: dict[str, Literal["cloud", "onprem"]] = {}
     for name, _endpoint, spec, account in routes(accounts, owner):

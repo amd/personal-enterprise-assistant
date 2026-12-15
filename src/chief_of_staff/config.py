@@ -23,12 +23,15 @@ import os
 from enum import StrEnum
 from functools import lru_cache
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import urlsplit
 
 import tzlocal
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+if TYPE_CHECKING:
+    from .models.profile_routing import RoutingRuntime
 
 
 class Tag(StrEnum):
@@ -178,7 +181,7 @@ class ModelSettings(BaseModel):
     # Runtime-only routing validation belongs with the shared, mutable model
     # table. It is never serialized into configuration or an assignment
     # override, and lets long-lived routers observe recovery in place.
-    _routing_runtime: dict[str, object] = PrivateAttr(default_factory=dict)
+    _routing_runtime: RoutingRuntime | None = PrivateAttr(default=None)
 
     # AMD's gateway exposes two surfaces. The OpenAI one serves GPT/DeepSeek/
     # Grok/Phi and is routable; the Anthropic one serves Claude and is not

@@ -5,7 +5,7 @@ import type { ModelAssignment, ModelStatus } from "../../lib/types";
 import { JOB_ORDER, PROFILE_ORDER, type ProfileId } from "./profiles";
 
 const STORAGE_KEY = "cos.routingProfiles.v1";
-type Overrides = Partial<Record<ProfileId, Record<string, string>>>;
+type Overrides = Record<string, Record<string, string>>;
 
 export interface RoutingPreferences {
   selected: ProfileId;

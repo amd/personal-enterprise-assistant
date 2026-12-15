@@ -8,6 +8,7 @@ import hashlib
 import json
 import stat
 from contextlib import contextmanager
+from unittest.mock import Mock
 
 import httpx
 import pytest
@@ -146,31 +147,8 @@ def test_read_only_defaults_survive_user_changes_restart_upgrade_and_reset(
         upgraded.chmod(stat.S_IWRITE | stat.S_IREAD)
 
 
-def test_cli_restores_deployment_profile_before_the_first_completion(
-    tmp_path, monkeypatch, runtime,
-):
-    from chief_of_staff import cli
-
-    path = tmp_path / "deployment.json"
-    before = write_profile(path)
-    monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(path))
-    settings = Settings(data_dir=tmp_path / "data")
-    migrate(connect(settings.db_path))
-    monkeypatch.setattr(cli, "get_settings", lambda: settings)
-    monkeypatch.setattr(cli, "_router", lambda: ModelRouter(BASE, settings.models))
-    try:
-        result = CliRunner().invoke(cli.app, ["models", "ping", "--tag", "classify"])
-        assert result.exit_code == 0, result.output
-        assert runtime[-1] == "private-1"
-        assert "private-1" in result.output
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == before
-    finally:
-        path.chmod(stat.S_IWRITE | stat.S_IREAD)
-
-
-def test_browser_import_preserves_selected_and_inactive_choices_once(
-    tmp_path, monkeypatch, runtime,
-):
+@pytest.fixture
+def installation(tmp_path, monkeypatch, runtime):
     path = tmp_path / "deployment.json"
     before = write_profile(path)
     monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(path))
@@ -178,31 +156,56 @@ def test_browser_import_preserves_selected_and_inactive_choices_once(
     db = connect(settings.db_path)
     migrate(db)
     try:
-        with client_for(settings, db) as client:
-            legacy = {
-                "selected": "turbo",
-                "overrides": {
-                    "turbo": {"classify": "personal-model"},
-                    "balanced": {"rank": "rank-2"},
-                },
-            }
-            imported = client.post("/models/profile/import", json=legacy, headers=AUTH)
-            assert imported.status_code == 200, imported.text
-            assert imported.json()["routing"]["selected"] == "turbo"
-            assert row(imported)["target"] == "personal-model"
-            balanced = client.put("/models/profile", json={"profile": "balanced"}, headers=AUTH)
-            assert row(balanced, "rank")["target"] == "rank-2"
-            assert row(balanced, "rank")["overridden"] is True
-
-            changed = client.put("/models/rank", json={"model": "personal-model"}, headers=AUTH)
-            assert row(changed, "rank")["target"] == "personal-model"
-            repeated = client.post("/models/profile/import", json=legacy, headers=AUTH)
-            assert repeated.status_code == 200, repeated.text
-            assert repeated.json()["routing"]["selected"] == "balanced"
-            assert row(repeated, "rank")["target"] == "personal-model"
-        assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+        yield path, settings, db, before
     finally:
         path.chmod(stat.S_IWRITE | stat.S_IREAD)
+
+
+def test_cli_uses_profile_on_first_completion(installation, monkeypatch, runtime):
+    from chief_of_staff import cli
+
+    path, settings, _, before = installation
+    monkeypatch.setattr(cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(cli, "_router", lambda: ModelRouter(BASE, settings.models))
+    result = CliRunner().invoke(cli.app, ["models", "ping", "--tag", "classify"])
+    assert result.exit_code == 0, result.output
+    assert runtime[-1] == "private-1"
+    assert "private-1" in result.output
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+
+
+@pytest.fixture
+def profile_client(installation):
+    path, settings, db, _ = installation
+    with client_for(settings, db) as client:
+        yield path, settings, db, client
+
+
+def test_browser_import_preserves_selected_and_inactive_choices_once(profile_client, installation):
+    path, _, _, client = profile_client
+    _, _, _, before = installation
+    legacy = {
+        "selected": "turbo",
+        "overrides": {
+            "turbo": {"classify": "personal-model"},
+            "balanced": {"rank": "rank-2"},
+        },
+    }
+    imported = client.post("/models/profile/import", json=legacy, headers=AUTH)
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["routing"]["selected"] == "turbo"
+    assert row(imported)["target"] == "personal-model"
+    balanced = client.put("/models/profile", json={"profile": "balanced"}, headers=AUTH)
+    assert row(balanced, "rank")["target"] == "rank-2"
+    assert row(balanced, "rank")["overridden"] is True
+
+    changed = client.put("/models/rank", json={"model": "personal-model"}, headers=AUTH)
+    assert row(changed, "rank")["target"] == "personal-model"
+    repeated = client.post("/models/profile/import", json=legacy, headers=AUTH)
+    assert repeated.status_code == 200, repeated.text
+    assert repeated.json()["routing"]["selected"] == "balanced"
+    assert row(repeated, "rank")["target"] == "personal-model"
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
 
 
 def test_unverified_gateway_blocks_dispatch_and_preparation(tmp_path, monkeypatch, runtime):
@@ -232,3 +235,65 @@ def test_unverified_gateway_blocks_dispatch_and_preparation(tmp_path, monkeypatc
         shown = row(client.get("/models", headers=AUTH), "chat")
         assert shown["error"]
         assert shown["location"] == "onprem"
+
+
+def test_status_keeps_the_applied_defaults_until_they_are_activated(profile_client):
+    path, settings, _db, client = profile_client
+    router = ModelRouter(BASE, settings.models)
+    assert router.complete(Tag.CLASSIFY, "before update").route_to == "private-1"
+    # Replacing the distributor's file is not an application operation.
+    path.chmod(stat.S_IWRITE | stat.S_IREAD)
+    write_profile(path, 2)
+    visible = row(client.get("/models", headers=AUTH))["target"]
+    dispatched = router.complete(Tag.CLASSIFY, "after update").route_to
+    assert visible == dispatched == "private-1"
+
+
+def test_status_and_warm_dispatch_reuse_the_applied_configuration(
+    profile_client, monkeypatch,
+):
+    from chief_of_staff import config, deployment
+    from chief_of_staff.storage.settings_repo import SettingsRepo
+
+    _path, settings, _db, client = profile_client
+    read = Mock(wraps=deployment.read_deployment)
+    router = ModelRouter(BASE, settings.models)
+    router.complete(Tag.CLASSIFY, "validate once")
+    monkeypatch.setattr(deployment, "read_deployment", read)
+    status = client.get("/models", headers=AUTH)
+    assert status.status_code == 200, status.text
+    read.assert_not_called()
+    assert set(status.json()["routing"]) == {
+        "selected", "default_profile", "browser_imported",
+    }
+    with monkeypatch.context() as warm:
+        warm.setattr(config, "load_settings", lambda: pytest.fail("warm config reload"))
+        warm.setattr(SettingsRepo, "routing_profiles", lambda self: pytest.fail("warm state read"))
+        router.complete(Tag.CLASSIFY, "reuse validation")
+    read.assert_not_called()
+
+
+def test_catalogue_fallback_uses_the_same_active_snapshot_as_assignment_rows(
+    profile_client, monkeypatch,
+):
+    from chief_of_staff.api.routes import models as model_routes
+    from chief_of_staff.models.profile_routing import activate_profile
+
+    _path, settings, db, client = profile_client
+    settings.models.assignments[Tag.DICTATE] = settings.models.assignments[Tag.DICTATE].model_copy(
+        update={"model": "retired-voice-cleanup"},
+    )
+
+    def switch_during_catalogue():
+        activate_profile(settings, db, "balanced")
+        return None
+
+    monkeypatch.setattr(model_routes, "_live_catalogue", switch_during_catalogue)
+    response = client.get("/models", headers=AUTH)
+    assert row(response)["target"] == "private-1"
+    assert response.json()["routing"]["selected"] == "private"
+    available = {item["model"] for item in response.json()["available"]}
+    assert "private-1" in available
+    assert "balanced-model" not in available
+    assert "retired-voice-cleanup" not in available
+    assert settings.models.assignments[Tag.CLASSIFY].model == "balanced-model"

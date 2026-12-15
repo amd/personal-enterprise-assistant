@@ -811,16 +811,10 @@ class ModelProfileImportRequest(BaseModel):
     overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
-class RoutingProfileStatus(BaseModel):
-    assignments: list[ModelAssignment]
-
-
 class RoutingStatus(BaseModel):
-    enabled: bool
     selected: Literal["private", "balanced", "turbo"]
     default_profile: Literal["private", "balanced", "turbo"]
     browser_imported: bool
-    profiles: dict[str, RoutingProfileStatus]
 
 
 class ModelStatus(BaseModel):

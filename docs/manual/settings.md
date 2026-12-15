@@ -21,7 +21,7 @@ Open **Settings → Models** and select a profile. Your installation can supply 
 
 Use the reset control beside a customized job to restore that profile’s default for that job. Dictation uses the speech model selected in **Settings → Voice**.
 
-The app remembers your selected profile after a restart and uses it for scheduled work. Updated installation defaults apply to jobs you have not customized. If a supplied model needs a gateway connection or is unavailable, Models identifies the affected job. Verify the connection in **Settings → Onboarding** or choose an available model, then retry the profile.
+The app remembers your selected profile after a restart and uses it for scheduled work. Updated installation defaults apply to jobs you have not customized when you select the profile again or restart the service. If a supplied model needs a gateway connection or is unavailable, Models identifies the affected job. Verify the connection in **Settings → Onboarding** or choose an available model, then retry the profile.
 
 ## Connect mail accounts
 
