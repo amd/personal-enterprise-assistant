@@ -24,8 +24,7 @@ import type { TaskRow } from "../lib/types";
 interface Props {
   /** The task whose chat is open. */
   activeTaskKey: string | null;
-  /** Open a task's chat, retaining the row when an age filter surfaced it
-   * beyond the unfiltered list's result limit. */
+  /** Open a task's chat with the selected row. */
   onOpenTask: (key: string, task?: TaskRow) => void;
   helpOpen: boolean;
   onOpenHelp: () => void;
@@ -77,14 +76,9 @@ export function TaskNav({
   onQueryChange,
 }: Props) {
   const [ownQuery, setOwnQuery] = useState("");
-  const [ageInput, setAgeInput] = useState("");
   const query = controlledQuery ?? ownQuery;
   const setQuery = onQueryChange ?? setOwnQuery;
   const search = useRef<HTMLInputElement>(null);
-  const ageDays = Number(ageInput);
-  const maxAgeDays =
-    ageInput !== "" && Number.isSafeInteger(ageDays) && ageDays > 0 ? ageDays : undefined;
-  const invalidAge = ageInput !== "" && maxAgeDays === undefined;
 
   return (
     // `aria-label` because the "Tasks" heading below goes away at 56px --
@@ -170,49 +164,9 @@ export function TaskNav({
           )}
         </div>
 
-        <div className="mb-3 flex flex-wrap items-center gap-2 shrink-0">
-          <label htmlFor="task-age-limit" className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-ink-secondary">
-            Maximum age
-            <input
-              id="task-age-limit"
-              type="number"
-              min="1"
-              step="1"
-              inputMode="numeric"
-              value={ageInput}
-              onChange={(event) => setAgeInput(event.target.value)}
-              aria-label="Maximum task age in days"
-              aria-describedby="task-age-status"
-              aria-invalid={invalidAge || undefined}
-              className="w-16 rounded-md border border-control bg-white dark:bg-surface-raised px-1.5 py-1 text-xs text-zinc-800 dark:text-ink-primary outline-none focus:border-accent-ink"
-            />
-            days
-          </label>
-          <button
-            type="button"
-            aria-pressed={maxAgeDays === undefined}
-            onClick={() => setAgeInput("")}
-            className={`rounded-md px-2 py-1 text-xs transition-colors ${
-              maxAgeDays === undefined
-                ? "bg-zinc-200 dark:bg-surface-hover font-medium text-zinc-800 dark:text-ink-heading"
-                : "text-zinc-600 dark:text-ink-secondary hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
-            }`}
-          >
-            All time
-          </button>
-          <span id="task-age-status" aria-live="polite" className="basis-full text-xs text-zinc-500 dark:text-ink-secondary">
-            {invalidAge
-              ? "Enter a positive whole number of days. Showing all time."
-              : maxAgeDays === undefined
-                ? "Showing all time"
-                : `Showing ${maxAgeDays} day${maxAgeDays === 1 ? "" : "s"} or newer`}
-          </span>
-        </div>
-
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain -mx-1 px-1">
           <TaskList
             query={query}
-            maxAgeDays={maxAgeDays}
             activeTaskKey={activeTaskKey}
             onOpenTask={onOpenTask}
           />
@@ -280,16 +234,14 @@ export function TaskNav({
  */
 function TaskList({
   query,
-  maxAgeDays,
   activeTaskKey,
   onOpenTask,
 }: {
   query: string;
-  maxAgeDays?: number;
   activeTaskKey: string | null;
   onOpenTask: (key: string, task?: TaskRow) => void;
 }) {
-  const tasks = useTasks("open", maxAgeDays);
+  const tasks = useTasks("open");
 
   if (tasks.isLoading) return <SkeletonRows count={6} />;
   if (tasks.error) return <ErrorBanner error={tasks.error} />;
@@ -299,10 +251,8 @@ function TaskList({
     return (
       <EmptyState
         icon={CheckCircle}
-        title={maxAgeDays === undefined ? "Nothing open" : "No tasks in this age range"}
-        detail={maxAgeDays === undefined
-          ? "Every task from the last sync has been completed or dismissed."
-          : "Try a larger maximum age or choose All time."}
+        title="Nothing open"
+        detail="Every task from the last sync has been completed or dismissed."
       />
     );
   }

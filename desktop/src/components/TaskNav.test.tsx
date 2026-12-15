@@ -215,41 +215,14 @@ describe("TaskNav: the open task list", () => {
     expect((await row("Undated request")).textContent).toContain("Age unknown");
   });
 
-  it("uses a distinct task query for a selected maximum age and restores All time", async () => {
-    const old = { ...task("k-old", "Older request"), first_seen_at: "2026-12-01T12:00:00Z" } as TaskRow;
-    const recent = { ...task("k-recent", "Recent request"), first_seen_at: "2026-12-12T12:00:00Z" } as TaskRow;
-    vi.mocked(api.tasks).mockImplementation(async (_status, maxAgeDays) =>
-      maxAgeDays === 5 ? [recent] : [old, recent],
-    );
-
-    renderNav();
-    await row("Older request");
-    expect(screen.getByText("Showing all time")).toBeTruthy();
-
-    const age = screen.getByRole("spinbutton", { name: "Maximum task age in days" });
-    fireEvent.change(age, { target: { value: "5" } });
-    await waitFor(() => expect(vi.mocked(api.tasks)).toHaveBeenCalledWith("open", 5));
-    await row("Recent request");
-    await waitFor(() => expect(screen.queryByRole("button", { name: /Older request/ })).toBeNull());
-    expect(screen.getByText("Showing 5 days or newer")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "All time" }));
-    expect((age as HTMLInputElement).value).toBe("");
-    expect(await row("Older request")).toBeTruthy();
-    expect(screen.getByText("Showing all time")).toBeTruthy();
-  });
-
-  it("keeps an invalid age out of the request", async () => {
+  it("shows search without an age filter and loads open tasks of all ages", async () => {
     renderNav();
     await row("Reply to Dana");
-    const age = screen.getByRole<HTMLInputElement>("spinbutton", {
-      name: "Maximum task age in days",
-    });
 
-    fireEvent.change(age, { target: { value: "0" } });
-
-    expect(age.getAttribute("aria-invalid")).toBe("true");
-    expect(screen.getByText("Enter a positive whole number of days. Showing all time.")).toBeTruthy();
+    expect(screen.getByRole("searchbox", { name: "Search tasks" })).toBeTruthy();
+    expect(screen.queryByRole("spinbutton", { name: "Maximum task age in days" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "All time" })).toBeNull();
+    expect(screen.queryByText("Showing all time")).toBeNull();
     expect(vi.mocked(api.tasks)).toHaveBeenCalledWith("open");
   });
 });
