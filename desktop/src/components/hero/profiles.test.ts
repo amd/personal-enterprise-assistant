@@ -26,7 +26,8 @@ describe("local profile defaults", () => {
   it("starts on Balanced with no overrides and leaves every job local in all three profiles", () => {
     const prefs = readPreferences(local);
     expect(prefs).toEqual({ selected: "balanced", overrides: {} });
-    expect(local.assignments).toHaveLength(8);
+    expect(local.assignments).toHaveLength(7);
+    expect(JOB_ORDER).not.toContain("dictate");
     for (const id of PROFILE_ORDER) expect(profileChanges(id, prefs, local)).toEqual([]);
   });
 

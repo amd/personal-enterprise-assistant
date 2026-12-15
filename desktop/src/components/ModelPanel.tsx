@@ -66,7 +66,6 @@ const ACTIVITY: Record<string, string> = {
   associate: "Assigning projects",
   rank: "Ranking sources",
   summarize: "Summarizing",
-  dictate: "Voice",
 };
 
 export function activityLabel(tag: string): string {

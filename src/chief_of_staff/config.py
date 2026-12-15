@@ -45,9 +45,7 @@ class Tag(StrEnum):
     SUMMARIZE = "summarize"
     CODE_REVIEW = "code_review"
     CHAT = "chat"
-    # Cleaning up a raw dictation transcript. An ordinary routable chat call,
-    # so it belongs in this vocabulary -- unlike the ASR model itself, which
-    # cannot be routed at all (see VoiceSettings.asr_model).
+    # Legacy cleanup assignment retained for saved settings and historical usage.
     DICTATE = "dictate"
     # Assigning a task to one of the user's projects. Separate from CLASSIFY:
     # classify is the cheap local actionability gate, this is a judgement over
@@ -347,12 +345,7 @@ class VoiceSettings(BaseModel):
     issue's acceptance criterion, which names the exact JSON a fresh install
     must return, so an extra field here is a contract change.
 
-    **``asr_model`` is deliberately not a ``Tag``.** Transcription is a
-    different endpoint (``/api/v1/transcriptions``, not
-    ``/chat/completions``), with no completion to dispatch -- exactly the
-    reasoning already recorded for ``embedding_model``. The *cleanup* step
-    after transcription is a tag, ``Tag.DICTATE``, because that one is an
-    ordinary chat completion.
+    Speech recognition uses ``/api/v1/audio/transcriptions`` directly, without a chat job.
 
     ``Whisper-Base`` is recipe ``whispercpp``. Note hard constraint #23: on the
     NPU, ``whispercpp`` is mutually exclusive with ``flm`` and ``ryzenai-llm``,

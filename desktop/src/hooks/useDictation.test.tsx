@@ -64,61 +64,61 @@ describe("composer-owned dictation", () => {
     expect(audio.discard).toHaveBeenCalled();
   });
 
-  it("waits without capture and detaches cancellation from shared model preparation", async () => {
+  it("records during preparation and releases the mic before waiting to upload", async () => {
     const ready = deferred<void>();
-    let signal!: AbortSignal;
-    vi.mocked(waitForVoiceModels).mockImplementation((waiting, abort) => {
-      waiting("Waiting for Whisper-Base");
-      signal = abort!;
-      return ready.promise;
-    });
-    const { result } = setup();
+    vi.mocked(waitForVoiceModels).mockReturnValueOnce(ready.promise);
+    const { result, insert } = setup();
     act(() => { void result.current.toggle(); });
-    expect(result.current.message).toBe("Waiting for Whisper-Base");
-    expect(audio.start).not.toHaveBeenCalled();
+    expect(audio.start).toHaveBeenCalledOnce();
+    await act(async () => {});
+    expect(result.current.status).toBe("recording");
+    expect(waitForVoiceModels).toHaveBeenCalledOnce();
+    act(() => { void result.current.toggle(); });
+    expect(audio.stop).toHaveBeenCalledOnce();
+    expect(result.current.status).toBe("waiting");
+    expect(api.transcribe).not.toHaveBeenCalled();
+    await act(async () => { ready.resolve(); });
+    expect(api.transcribe).toHaveBeenCalledOnce();
+    expect(insert).toHaveBeenCalledExactlyOnceWith("Dictated.");
+  });
+
+  it("detaches from shared preparation and never uploads discarded audio", async () => {
+    const ready = deferred<void>();
+    vi.mocked(waitForVoiceModels).mockReturnValueOnce(ready.promise);
+    const { result } = setup();
+    await toggle(result);
+    const signal = vi.mocked(waitForVoiceModels).mock.calls[0][1];
+    act(() => { void result.current.toggle(); });
     await toggle(result);
     expect(signal.aborted).toBe(true);
     await act(async () => { ready.resolve(); });
-    expect(audio.start).not.toHaveBeenCalled();
+    expect(api.transcribe).not.toHaveBeenCalled();
+    expect(audio.discard).toHaveBeenCalled();
   });
 
-  it("reports unavailable model status without opening the microphone", async () => {
-    vi.mocked(waitForVoiceModels).mockRejectedValueOnce(
-      new Error("Model status is temporarily unavailable. Check that Lemonade is running, then try again."),
-    );
-    const { result } = setup();
-
+  it("retains audio across preparation failure and retries without recording again", async () => {
+    vi.mocked(waitForVoiceModels).mockRejectedValueOnce(new Error("Speech model unavailable"));
+    const { result, insert } = setup();
     await toggle(result);
-
-    expect(result.current.status).toBe("error");
-    expect(result.current.message).toBe(
-      "Model status is temporarily unavailable. Check that Lemonade is running, then try again.",
-    );
-    expect(audio.start).not.toHaveBeenCalled();
+    expect(result.current.status).toBe("recording");
+    await toggle(result);
+    expect(result.current.message).toContain("Speech model unavailable");
+    expect(result.current.canRetry).toBe(true);
+    expect(api.transcribe).not.toHaveBeenCalled();
+    await act(async () => { await result.current.retry(); });
+    expect(waitForVoiceModels).toHaveBeenCalledTimes(2);
+    expect(audio.start).toHaveBeenCalledOnce();
+    expect(insert).toHaveBeenCalledExactlyOnceWith("Dictated.");
   });
 
-  it("shows ready instead of starting background capture when preparation finishes", async () => {
-    const ready = deferred<void>();
-    vi.mocked(waitForVoiceModels).mockReturnValue(ready.promise);
+  it.each(["blur", "modal"])("never opens the microphone behind %s", async (reason) => {
     const { result } = setup();
-    act(() => { void result.current.toggle(); });
-    vi.mocked(document.hasFocus).mockReturnValue(false);
-    await act(async () => { ready.resolve(); });
-    expect(result.current.status).toBe("ready");
-    expect(audio.start).not.toHaveBeenCalled();
-  });
-
-  it("does not start behind a modal that has taken the composer out of the foreground", async () => {
-    const ready = deferred<void>();
-    vi.mocked(waitForVoiceModels).mockReturnValue(ready.promise);
-    const { result } = setup();
-    act(() => { void result.current.toggle(); });
     const dialog = document.createElement("div");
     dialog.setAttribute("aria-modal", "true");
-    document.body.append(dialog);
+    if (reason === "modal") document.body.append(dialog);
+    else vi.mocked(document.hasFocus).mockReturnValue(false);
     try {
-      await act(async () => { ready.resolve(); });
-      expect(result.current.status).toBe("ready");
+      await toggle(result);
       expect(audio.start).not.toHaveBeenCalled();
     } finally {
       dialog.remove();

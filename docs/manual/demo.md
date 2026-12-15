@@ -12,6 +12,6 @@ The task navigation collapses. The center panel shows which model handles each j
 
 ## Change how jobs run
 
-Choose **Private**, **Balanced**, or **Turbo**. Every profile starts with the local `Qwen3-8B-GGUF` model for all eight jobs. Use a job’s model picker to save a different model for that profile. Dictation cleanup requires a supported local model. You can also switch profiles in **Settings → Models**.
+Choose **Private**, **Balanced**, or **Turbo**. Every profile starts with the local `Qwen3-8B-GGUF` model for all seven jobs. Use a job’s model picker to save a different model for that profile. You can also switch profiles in **Settings → Models**.
 
 To select a task, mark it done, or move it to a project, turn **Demo** off in **Settings → Appearance** and return to [Tasks, chat, and calendar](workspace.md).

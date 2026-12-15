@@ -1336,14 +1336,7 @@ class VoiceAsrDownload(BaseModel):
 
 
 class VoiceTranscript(BaseModel):
-    """One dictation, both before and after the cleanup pass.
-
-    Only ``text`` is typed into the target window. ``transcript`` is carried
-    anyway because a user told the wrong words were heard cannot otherwise
-    tell a mis-hearing from a cleanup that rewrote a correct transcript, and
-    those have different remedies -- speak more clearly, or change the model
-    ``dictate`` is assigned to.
-    """
+    """Both fields contain the same speech transcript for client compatibility."""
 
     transcript: str
     text: str

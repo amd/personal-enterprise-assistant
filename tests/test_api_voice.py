@@ -41,8 +41,7 @@ from fastapi.testclient import TestClient
 
 from chief_of_staff.api.app import create_app
 from chief_of_staff.api.deps import db_dep, lemonade_base_url, settings_dep
-from chief_of_staff.config import Settings, Tag
-from chief_of_staff.models.catalogue import target_for
+from chief_of_staff.config import Settings
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
 from test_model_reassignment import FakeLemonade
@@ -278,12 +277,7 @@ class TestTranscribe:
         urls = [url for url, _ in lemonade.calls]
         assert f"{BASE_URL}/api/v1/audio/transcriptions" in urls
 
-    def test_it_returns_the_raw_transcript_and_the_cleaned_text(
-        self, client, lemonade
-    ):
-        """Both halves are returned. Only ``text`` is typed, but a user told
-        the wrong words were heard cannot tell a mis-hearing from a cleanup
-        that rewrote a correct transcript."""
+    def test_returns_speech_directly_without_a_completion(self, client, lemonade):
         response = client.post(
             "/voice/transcribe",
             headers=AUTH,
@@ -292,23 +286,10 @@ class TestTranscribe:
         assert response.status_code == 200
         body = response.json()
         assert body["transcript"] == "hello world"
-        assert body["text"] == "pong"  # what the faked cleanup call answers
+        assert body["text"] == body["transcript"]
+        assert calls_to(lemonade, "/api/v1/chat/completions") == []
         assert isinstance(body["ms"], int)
         assert body["ms"] >= 0
-
-    def test_the_cleanup_dispatches_to_the_dictate_tags_model(self, client, lemonade, settings):
-        """Not any chat call: it names the model `Tag.DICTATE` is assigned,
-        directly -- there is no tag metadata to carry anymore, so the model
-        named in the request body is the only evidence of which tag this was."""
-        client.post(
-            "/voice/transcribe",
-            headers=AUTH,
-            files={"file": ("dictation.wav", wav_bytes(), "audio/wav")},
-        )
-        chats = calls_to(lemonade, "/api/v1/chat/completions")
-        assert len(chats) == 1
-        assert (chats[0]["json"] or {}).get("model") == target_for(settings.models, Tag.DICTATE)
-
 
 class TestTheTwoFailuresAreNotReportedAlike:
     """Same symptom, opposite remedies. Collapsing them into one status is
@@ -766,6 +747,7 @@ class TestSharedModelActivities:
         assert [row["id"] for row in first["activities"]] == [
             row["id"] for row in second["activities"]
         ]
+        assert [row["model"] for row in first["activities"]] == ["Whisper-Base"]
         assert first["ready"] is False
         wait_download(client, "downloading")
         assert len(calls_to(downloadable, "/api/v1/pull")) == 1
