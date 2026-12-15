@@ -276,11 +276,31 @@ def _plan(
 ) -> tuple[dict[Tag, ProfileAssignment], dict[Tag, ProfileAssignment], dict[str, Location]]:
     from ..config import load_settings
     from .assignments import pinned
-    from .configured_gateways import provider_locations, verified_accounts
+    from .configured_gateways import (
+        legacy_owner,
+        provider_name,
+        route_locations,
+        routes,
+        verified_accounts,
+    )
 
     build_models = load_settings().models
     accounts = verified_accounts(conn, deployment)
-    locations: dict[str, Location] = dict(provider_locations(conn, accounts=accounts))
+    configured = list(routes(accounts, legacy_owner(conn, accounts)))
+    locations: dict[str, Location] = dict(route_locations(configured))
+    # Only the exact former primary name of the verified alias owner can move.
+    former = next(
+        (provider_name(account) for name, _, _, account in configured if name == "amdoai"), None,
+    )
+    if former:
+        for choices in state.overrides.values():
+            for choice in choices.values():
+                if choice.get("provider_name") == former:
+                    choice["provider_name"] = "amdoai"
+        for imported in state.pending.values():
+            for job, model in imported.items():
+                if model.startswith(former + "."):
+                    imported[job] = "amdoai" + model[len(former):]
     supplied = getattr(deployment.effective_routing_profiles, state.selected).assignments()
     saved = state.overrides.get(state.selected, {})
     pending = state.pending.get(state.selected, {})
@@ -299,6 +319,8 @@ def _plan(
             default = ProfileAssignment(tag, spec, "deployment", False, "local")
         else:
             spec, error = _gateway_default(accounts, state, base, target)
+            if former and spec.provider_name == former:
+                spec = spec.model_copy(update={"provider_name": "amdoai"})
             default = ProfileAssignment(
                 tag, spec, "deployment", False, _target_location(deployment, target), error,
             )
