@@ -127,6 +127,24 @@ describe("ResyncButton", () => {
     expect(hint()).toBe("Ready to sync");
   });
 
+  it("explains when no source is eligible and immediately lets the user retry", async () => {
+    triggerSync.mockRejectedValue(
+      new Error("No connected sync sources. Open Settings > Onboarding to configure or reconnect a source, then sync again."),
+    );
+    renderWithClient(<ResyncButton />);
+
+    fireEvent.click(resyncButton());
+    fireEvent.click(screen.getByRole("button", { name: "Last 8 hours" }));
+    await act(async () => {});
+
+    expect((resyncButton() as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("alert").textContent).toContain("Settings > Onboarding");
+
+    fireEvent.click(resyncButton());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Last 8 hours" })).toBeTruthy();
+  });
+
   // Regression pin for the two states driven straight off `useSyncState()`,
   // unchanged by the optimistic flag added alongside it.
   it("still reflects a polled run and a polled skip the same as before", () => {

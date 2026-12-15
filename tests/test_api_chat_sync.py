@@ -250,6 +250,9 @@ class TestSync:
             "chief_of_staff.api.routes.system.run_sync",
             lambda **kwargs: started.append(kwargs),
         )
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.system.for_collection", lambda _conn: [object()]
+        )
         client, _ = client_for(settings, db, Reply(text="unused"))
 
         response = client.post("/sync")
@@ -260,6 +263,29 @@ class TestSync:
         }
         assert started and started[0]["trigger"] == "manual"
 
+    def test_it_refuses_sync_without_an_eligible_source(self, settings, db, monkeypatch):
+        """A manual request must not claim it began when collection has nowhere to read."""
+        from chief_of_staff.briefing.collect import NO_SOURCES_MESSAGE
+        from chief_of_staff.scheduler.jobs import first_sync_started
+
+        started: list[dict] = []
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.system.run_sync",
+            lambda **kwargs: started.append(kwargs),
+        )
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.system.for_collection",
+            lambda _conn: [],
+        )
+        client, _ = client_for(settings, db, Reply(text="unused"))
+
+        response = client.post("/sync")
+
+        assert response.status_code == 409
+        assert response.json()["detail"] == NO_SOURCES_MESSAGE
+        assert started == []
+        assert first_sync_started(db) is False
+
     def test_the_window_and_extract_flag_are_passed_through(
         self, settings, db, monkeypatch
     ):
@@ -269,6 +295,9 @@ class TestSync:
         monkeypatch.setattr(
             "chief_of_staff.api.routes.system.run_sync",
             lambda **kwargs: started.append(kwargs),
+        )
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.system.for_collection", lambda _conn: [object()]
         )
         client, _ = client_for(settings, db, Reply(text="unused"))
 

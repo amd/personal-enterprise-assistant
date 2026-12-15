@@ -344,6 +344,7 @@ class TestCodeReviewOnSync:
         """A zero-duration row saying "turned off" reads correctly where a gap
         in the stage list reads as "never happened"."""
         from chief_of_staff.briefing.collect import collect
+        from chief_of_staff.connectors.base import FetchResult
         from chief_of_staff.storage.db import connect
         from chief_of_staff.storage.items_repo import ItemsRepo
         from chief_of_staff.storage.migrate import migrate
@@ -355,6 +356,13 @@ class TestCodeReviewOnSync:
 
         conn = connect(tmp_path / "cos.db")
         migrate(conn)
+
+        class Quiet:
+            name = "quiet"
+
+            def fetch(self, _ctx):
+                return FetchResult(source=self.name)
+
         result = collect(
             compute_window("UTC"),
             items_repo=ItemsRepo(conn),
@@ -363,6 +371,7 @@ class TestCodeReviewOnSync:
             stages_repo=StagesRepo(conn),
             run_id="r-off",
             review=False,
+            connectors=[Quiet()],
         )
         rows = {s.stage: s for s in StagesRepo(conn).for_run(result.run_id)}
         assert rows[REVIEW].outcome == "skipped"

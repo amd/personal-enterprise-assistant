@@ -282,7 +282,8 @@ def _collect(
     account_target: tuple[str, str] | None = None,
 ) -> SyncOutcome:
     from .. import connectors  # noqa: F401  -- importing registers them
-    from ..briefing.collect import collect, new_run_id
+    from ..briefing.collect import NO_SOURCES_MESSAGE, collect, new_run_id
+    from ..connectors.account_collection import for_collection
     from ..storage.items_repo import ItemsRepo
     from ..storage.org_chain_repo import OrgChainRepo
     from ..storage.reviews_repo import ReviewsRepo
@@ -317,21 +318,31 @@ def _collect(
     start_progress(run_id)
     log_line(f"sync started · {_window_text(trigger, window, settings.timezone)}", force=True)
 
+    # Select once, before any model work. `collect` receives this exact list so
+    # an intentional empty selection cannot be rebuilt into an expensive pass.
+    selected_connectors = for_collection(conn, account_target)
+
     # One probe for both: the router needs it only when extracting, but the
     # index needs it on every pass -- `extract=False` is the index-only sync,
     # which is precisely when the vectors still have to be brought level.
-    log_line("lemonade: looking for the model server…", force=True)
-    probe_started = utc_now()
-    base_url = _lemonade_url(settings)
-    probe_s = (utc_now() - probe_started).total_seconds()
-    if base_url:
-        where = base_url.split("://", 1)[-1].rstrip("/")
-        log_line(f"lemonade: found at {where} ({probe_s:.1f}s)")
-        _log_cloud_providers(settings, base_url)
+    if selected_connectors:
+        log_line("lemonade: looking for the model server…", force=True)
+        probe_started = utc_now()
+        base_url = _lemonade_url(settings)
+        probe_s = (utc_now() - probe_started).total_seconds()
+        if base_url:
+            where = base_url.split("://", 1)[-1].rstrip("/")
+            log_line(f"lemonade: found at {where} ({probe_s:.1f}s)")
+            _log_cloud_providers(settings, base_url)
+        else:
+            log_line("lemonade: not running, no tasks will be extracted this time", level="error")
+        _log_model_plan(
+            settings, base_url=base_url, extract=extract, narrate=narrate, review=review
+        )
+        router = _router(settings, conn, base_url, run_id) if extract else None
     else:
-        log_line("lemonade: not running, no tasks will be extracted this time", level="error")
-    _log_model_plan(settings, base_url=base_url, extract=extract, narrate=narrate, review=review)
-    router = _router(settings, conn, base_url, run_id) if extract else None
+        base_url = ""
+        router = None
 
     # Deliberately NOT wrapped in one transaction. SQLite allows one writer,
     # and this pass spends six-plus minutes in model calls; holding the write
@@ -359,6 +370,7 @@ def _collect(
         narrate=narrate,
         review=review,
         account_target=account_target,
+        connectors=selected_connectors,
         initial_lookback_days=settings.initial_lookback_days,
         initial_max_items=settings.initial_max_items,
     )
@@ -370,13 +382,18 @@ def _collect(
     # leaves the detail intact in `token_usage`, which is the record anyway
     # (constraint #28). The summary being briefly behind beats chat being
     # down for six minutes.
-    TokenUsageRepo(conn).roll_up_into_run(run_id)
+    if selected_connectors:
+        TokenUsageRepo(conn).roll_up_into_run(run_id)
 
     # After `collect`, so the items this run fetched are what gets embedded
     # rather than next run's problem. It was moved out of the pass-wide
     # transaction first and for the same reason that transaction is now gone
     # entirely -- minutes of model time under the write lock.
-    embedded = 0 if account_target else index_pass(settings, conn, base_url)
+    embedded = (
+        0
+        if account_target or not selected_connectors
+        else index_pass(settings, conn, base_url)
+    )
 
     # `sync.finished` is deliberately NOT emitted here. It belongs to
     # `run_sync`, after the lock is released -- see the comment there.
@@ -392,6 +409,7 @@ def _collect(
         embedded=embedded,
         reviews_written=result.reviews.reviewed,
         failed_sources=result.failed,
+        reason=NO_SOURCES_MESSAGE if not selected_connectors else "",
     )
 
 

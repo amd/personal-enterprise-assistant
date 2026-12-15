@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { keys, useServiceStatus } from "../hooks/useApi";
 import { api } from "../lib/api";
 import { Button } from "./ui/Button";
+import { ErrorBanner } from "./ui/ErrorBanner";
 
 const FIRST_SYNC_HOURS = 8;
 
@@ -36,6 +37,7 @@ export function StartFirstSync({ onStarted }: { onStarted?: () => void }) {
   const pending = useFirstSyncPending();
   const client = useQueryClient();
   const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<unknown | null>(null);
 
   if (!pending) return null;
 
@@ -47,15 +49,18 @@ export function StartFirstSync({ onStarted }: { onStarted?: () => void }) {
         disabled={starting}
         onClick={() => {
           setStarting(true);
-          // Not a `useMutation` callback: `onStarted` usually closes whatever
-          // holds this button, and per-call mutation callbacks are dropped once
-          // the component has unmounted -- which would leave `/status` saying
-          // "pending" until its next poll, a minute later.
+          setError(null);
+          // A rejection leaves onboarding open, which gives the source setup
+          // guidance somewhere to be read. On success this may close the host,
+          // and the promise callback still invalidates the shared status cache.
           void api
             .triggerSync(FIRST_SYNC_HOURS)
-            .catch(() => setStarting(false))
+            .then(() => onStarted?.())
+            .catch((failure: unknown) => {
+              setStarting(false);
+              setError(failure);
+            })
             .finally(() => void client.invalidateQueries({ queryKey: keys.status }));
-          onStarted?.();
         }}
       >
         <span className="inline-flex items-center gap-1.5">
@@ -66,6 +71,11 @@ export function StartFirstSync({ onStarted }: { onStarted?: () => void }) {
       <p id={descriptionId} className="text-xs text-zinc-600 dark:text-ink-secondary">
         Syncs the last {FIRST_SYNC_HOURS} hours.
       </p>
+      {error !== null && (
+        <div role="alert" className="w-full">
+          <ErrorBanner error={error} />
+        </div>
+      )}
     </div>
   );
 }

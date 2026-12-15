@@ -74,6 +74,11 @@ from .rank import SYSTEM as RANK_SYSTEM
 from .rank import apply_model_ranking, baseline_score, build_rank_prompt
 from .review import ReviewOutcome, review_pull_requests
 
+NO_SOURCES_MESSAGE = (
+    "No connected sync sources. Open Settings > Onboarding to configure or reconnect a source, "
+    "then sync again."
+)
+
 
 def new_run_id() -> str:
     """An opaque per-run identifier.
@@ -790,6 +795,7 @@ def collect(
     initial_lookback_days: int = 0,
     initial_max_items: int = 0,
     account_target: tuple[str, str] | None = None,
+    connectors: list[Connector] | None = None,
 ) -> CollectResult:
     """One full pass: identity, fetch, cluster, persist, record."""
     run_id = run_id or new_run_id()
@@ -797,14 +803,46 @@ def collect(
     stages = StageLog(run_id=run_id)
     emit("collect.start", run_id=run_id, window_hours=window.lookback_hours)
 
-    # Listed before fetching starts, so the log says what is coming.
-    connectors = for_collection(items_repo.connection, account_target)
+    # Callers that need to decide whether model work is useful select once and
+    # pass the exact list through. An empty list is meaningful: rebuilding it
+    # here would turn the no-source fast path back into a full sync.
+    if connectors is None:
+        connectors = for_collection(items_repo.connection, account_target)
     if account_target and not connectors:
         raise ValueError("Account has no connected sync sources.")
 
     # The run row must exist before source_status, which references it.
     if runs_repo is not None:
         runs_repo.start(run_id, window, trigger=trigger)
+
+    if not connectors:
+        log_line(NO_SOURCES_MESSAGE, level="error", force=True)
+        with stages.span(FETCH) as fetch_span:
+            fetch_span.outcome = "failed"
+            fetch_span.error = NO_SOURCES_MESSAGE
+            fetch_span.detail["reason"] = "no_connected_sources"
+        outcome = run_outcome((), stages.spans)
+        latency_ms = int((time.monotonic() - started) * 1000)
+        if runs_repo is not None:
+            runs_repo.finish(run_id, outcome=outcome, latency_ms=latency_ms)
+        if stages_repo is not None:
+            stages.publish(force=True)
+            stages.flush(stages_repo, run_id=run_id)
+        emit(
+            "collect.done",
+            run_id=run_id,
+            items=0,
+            inserted=0,
+            updated=0,
+            clusters=0,
+            outcome=outcome,
+        )
+        return CollectResult(
+            run_id=run_id,
+            window=window,
+            outcome=outcome,
+            latency_ms=latency_ms,
+        )
 
     log_line("identity: looking up you and your org chain…", force=True)
     with stages.span(IDENTITY) as identity_span:

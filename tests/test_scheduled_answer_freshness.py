@@ -120,7 +120,9 @@ class EvidenceModel(BaseChatModel):
 def test_scheduled_refresh_brings_new_message_into_existing_chat(tmp_path, monkeypatch, source):
     inbox = InboxSnapshot(source)
     inbox.deliver("Cedar", NOW - timedelta(minutes=2))
-    monkeypatch.setattr(collect, "for_collection", lambda *_: [inbox])
+    monkeypatch.setattr(
+        "chief_of_staff.connectors.account_collection.for_collection", lambda *_: [inbox]
+    )
     monkeypatch.setattr(collect, "GraphClient", Mock)
     monkeypatch.setattr(collect, "resolve_identity", lambda *_a, **_k: collect.Identity(me="me"))
     monkeypatch.setattr(jobs, "_lemonade_url", lambda _settings: "http://fake-lemonade")

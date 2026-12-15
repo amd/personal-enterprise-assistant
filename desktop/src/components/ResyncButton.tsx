@@ -6,6 +6,7 @@ import { ArrowsClockwise } from "@phosphor-icons/react";
 import { useTriggerSync } from "../hooks/useApi";
 import { useProfileApplying } from "../hooks/useProfileApply";
 import { useSyncState } from "./SyncListener";
+import { ErrorBanner } from "./ui/ErrorBanner";
 
 // The scheduled 7am run uses the standard window (24h, 72h on Mondays). A
 // mid-day resync is a different question -- "what has landed since I last
@@ -81,6 +82,7 @@ export function ResyncButton() {
   const hintId = useId();
   const [open, setOpen] = useState(false);
   const [requested, setRequested] = useState(false);
+  const [error, setError] = useState<unknown | null>(null);
   // One timer, re-armed rather than stacked. A `setTimeout` per click lets an
   // older timer clear a newer flag -- click at t=0 and again at t=25, and the
   // first fires at t=90 against a 65-second-old request -- and fires after
@@ -112,13 +114,15 @@ export function ResyncButton() {
   function start(hours: number): void {
     setOpen(false);
     setRequested(true);
+    setError(null);
     disarm();
     ceiling.current = setTimeout(() => setRequested(false), CEILING_MS);
     trigger.mutate(hours, {
       // Rule 2: the request never landed, so no run will ever confirm it.
-      onError: () => {
+      onError: (failure) => {
         disarm();
         setRequested(false);
+        setError(failure);
       },
     });
   }
@@ -142,7 +146,10 @@ export function ResyncButton() {
     // unreadable in exactly the two states worth explaining.
     <div className="relative" title={hint}>
       <button
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          setError(null);
+          setOpen((v) => !v);
+        }}
         disabled={busy}
         // Every state is announced here rather than in the label, because the
         // label never changes (see below) and a disabled button with no
@@ -168,6 +175,14 @@ export function ResyncButton() {
       <span id={hintId} className="sr-only">
         {hint}
       </span>
+      {error !== null && (
+        <div
+          role="alert"
+          className="absolute right-0 top-full z-30 mt-2 w-80 rounded-md border border-zinc-200 bg-white p-2 shadow-lg dark:border-separator dark:bg-surface-raised"
+        >
+          <ErrorBanner error={error} />
+        </div>
+      )}
 
       {/* Also closed by a profile apply that begins while the menu is open --
           otherwise the lookback entries stay clickable behind a disabled

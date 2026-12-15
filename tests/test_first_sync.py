@@ -221,6 +221,9 @@ class TestManualSyncStartsIt:
             record_run(db, kwargs["trigger"])
 
         monkeypatch.setattr("chief_of_staff.api.routes.system.run_sync", run_sync)
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.system.for_collection", lambda _conn: [object()]
+        )
 
         assert client.post("/sync").status_code == 200
 
@@ -233,6 +236,9 @@ class TestManualSyncStartsIt:
         self, client, settings, db, scheduler_conn, fake_collect, monkeypatch
     ):
         monkeypatch.setattr("chief_of_staff.api.routes.system.run_sync", lambda **kw: None)
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.system.for_collection", lambda _conn: [object()]
+        )
         client.post("/sync")
 
         assert JOBS["task-refresh"](build_scheduler(settings)).ran is True

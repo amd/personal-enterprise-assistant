@@ -51,6 +51,13 @@ def an_item(key: str = "outlook_mail:message:m1") -> Item:
     )
 
 
+class QuietConnector:
+    name = "quiet"
+
+    def fetch(self, _ctx):
+        return FetchResult(source=self.name)
+
+
 class TestPersistIsAtomicOnItsOwn:
     """The one invariant the pass-wide transaction existed for: items stored
     against cluster keys whose aliases never landed split a cluster, and a
@@ -112,6 +119,7 @@ class TestTheSyncDoesNotHoldTheWriteLock:
             runs_repo=RunsRepo(db),
             tasks_repo=TasksRepo(db),
             run_id="r-lock",
+            connectors=[QuietConnector()],
             with_chain=False,
         )
         assert not locked, f"a concurrent write was locked out mid-pass: {locked}"
@@ -150,6 +158,7 @@ class TestAContentlessPassIsNotABriefing:
                 tasks_repo=TasksRepo(db),
                 run_id="r-brief",
                 with_chain=False,
+                connectors=[QuietConnector()],
             )
         finally:
             mod.fetch_all_sources = orig
