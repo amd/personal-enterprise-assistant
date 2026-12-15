@@ -9,8 +9,7 @@ about tasks using local models or a model gateway configured for your deployment
 ## Install
 
 1. Run the Chief of Staff MSI on Windows 11.
-2. Open **Settings → Onboarding**. Connect the sources you use. A standard installation
-   offers Microsoft work or school accounts, personal Gmail, GitHub, Jira Cloud and Hacker News.
+2. Open **Settings → Onboarding**. A standard installation supports Gmail, GitHub, Jira Cloud and Hacker News. Outlook.com appears in the list, but personal sign-in is unavailable. Your organization can enable Microsoft work or school accounts through a [deployment profile](docs/deployment_profiles.md).
 3. Select **Start first sync**. If your organization supplies a gateway, its onboarding
    screen shows how to connect it. For local model setup, see the [getting started guide](docs/manual/start.md).
 
@@ -42,6 +41,8 @@ The full steps, including updates and uninstalling, are in
 - [All documentation](docs/README.md)
 
 ## For developers
+
+Read [Contributing](CONTRIBUTING.md) to design a change, test it and open a pull request.
 
 Building from source, the `cos` command line, model routing and the cloud provider
 setup are covered in the [developer documentation](docs/README.md#for-developers),
