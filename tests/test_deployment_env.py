@@ -37,3 +37,41 @@ def test_installed_profile_precedes_machine_default(tmp_path, monkeypatch):
         profile.parent.mkdir(parents=True)
         profile.write_text(f"COS_TIMEZONE={zone}", encoding="utf-8")
     assert load_settings().timezone == "America/New_York"
+
+
+def test_system_zone_is_used_when_no_override_is_configured(tmp_path, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    import tzlocal
+
+    profile = tmp_path / "deployment.env"
+    profile.write_text("", encoding="utf-8")
+    monkeypatch.setenv("COS_DEPLOYMENT_FILE", str(profile))
+    monkeypatch.delenv("COS_TIMEZONE", raising=False)
+    monkeypatch.setattr(tzlocal, "get_localzone", lambda: ZoneInfo("Asia/Kathmandu"))
+    assert load_settings().timezone == "Asia/Kathmandu"
+
+    def missing_zone():
+        raise LookupError("unknown OS zone")
+
+    monkeypatch.setattr(tzlocal, "get_localzone", missing_zone)
+    assert load_settings().timezone == "UTC"
+
+
+def test_briefing_trigger_uses_same_zone_as_settings(tmp_path):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from chief_of_staff.scheduler.service import Scheduler
+
+    for zone in ("Asia/Kathmandu", "America/New_York"):
+        settings = Settings(data_dir=tmp_path, timezone=zone, briefing_hour=7)
+        scheduler = Scheduler(settings)
+        scheduler.start(catch_up_now=False)
+        try:
+            scheduled = datetime.fromisoformat(scheduler.next_run())
+            assert scheduled.tzinfo is not None
+            local = scheduled.astimezone(ZoneInfo(zone))
+            assert (local.hour, local.minute) == (7, 0)
+        finally:
+            scheduler.stop()

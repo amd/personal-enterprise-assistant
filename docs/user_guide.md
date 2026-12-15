@@ -59,3 +59,13 @@ Mail, Calendar and Teams need no setup beyond signing in.
 [Create a project](projects.md) · [Move tasks between projects](task_projects.md) · [Improve automatic matching](project_instructions.md)
 
 For the alternate, at-a-glance layout, see [Demo mode](demo_mode.md).
+
+## Export weekly token usage
+
+Open **Tokens** beneath **Jobs** and select **Export to Excel** at the right of the heading. From the keyboard, focus Tokens and press Tab to reach the icon. File Explorer selects the saved Excel workbook in Downloads.
+
+Each sheet contains a filterable Excel table. **By task** follows the Tokens panel. Each task has one row per location with recorded usage, in the same order as the panel. Filter **Location** to Cloud or Local to compare the sums with **Token records**. **Tokens** is Input plus Output. Cached input is already included in Input.
+
+The **Timed calls** sheet lists Inference and Tools separately. The table is empty when there are no measurements. Count includes failures. Total time is the sum of invocation durations in milliseconds. Some requests lack token records or timing measurements, so the two sheets can have different counts.
+
+Both sheets cover the seven calendar days shown in Tokens through the time of export. Start and end dates are inclusive. Exported at is in UTC. The code immediately after the start date in the filename identifies the same database and reporting period across repeated exports. Keep the latest workbook for each code and avoid summing overlapping periods from the same source.

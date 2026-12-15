@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import ClassVar
 from urllib.parse import urlsplit
 
+import tzlocal
 from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -426,6 +427,14 @@ class VoiceSettings(BaseModel):
         return value
 
 
+def _system_timezone() -> str:
+    """Use the OS zone name so future briefing times follow daylight saving."""
+    try:
+        return tzlocal.get_localzone().key or "UTC"
+    except (LookupError, OSError, ValueError):
+        return "UTC"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="COS_",
@@ -439,7 +448,7 @@ class Settings(BaseSettings):
         )
         / "ChiefOfStaff"
     )
-    timezone: str = "America/Los_Angeles"
+    timezone: str = Field(default_factory=_system_timezone)
     api_host: str = "127.0.0.1"
     api_port: int = 8765
     briefing_hour: int = 7

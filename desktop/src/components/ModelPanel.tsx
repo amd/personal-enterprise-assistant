@@ -3,6 +3,7 @@
 
 import { useMutation } from "@tanstack/react-query";
 import { Cloud, Desktop, HardDrives, Warning } from "@phosphor-icons/react";
+import activityLabels from "../../../src/chief_of_staff/activity_labels.json";
 import { useModels, useUsage } from "../hooks/useApi";
 import { useProfileApplying } from "../hooks/useProfileApply";
 import { compact } from "./UsageBar";
@@ -60,13 +61,7 @@ export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps)
  * Sentence case throughout, including the fallback, so a tag that is not in
  * the map reads like the ones that are instead of announcing itself as the
  * unhandled case. */
-const ACTIVITY: Record<string, string> = {
-  classify: "Data ingestion",
-  extract: "Searching",
-  associate: "Assigning projects",
-  rank: "Ranking sources",
-  summarize: "Summarizing",
-};
+const ACTIVITY: Record<string, string> = activityLabels;
 
 export function activityLabel(tag: string): string {
   const mapped = ACTIVITY[tag];
