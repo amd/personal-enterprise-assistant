@@ -52,14 +52,33 @@ function Move-DataToRecycleBin($items, [string]$target) {
     $null = New-Item -ItemType Directory -Path $archive
     try {
         foreach ($item in $items) { Move-Item -LiteralPath $item.FullName -Destination $archive }
-        $bin = (New-Object -ComObject Shell.Application).Namespace(10)
-        $bin.MoveHere($archive, 20)
+        $recycle = $env:COS_MSI_ACTIONS
+        if (-not $recycle) {
+            throw 'The reset recycle helper is unavailable.'
+        }
+        $start = New-Object Diagnostics.ProcessStartInfo
+        $start.FileName = $recycle
+        # The generated archive name cannot contain a quote or end in a backslash.
+        $start.Arguments = 'recycle "' + $archive + '"'
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($start)
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $diagnostics = $stdout.Result + $stderr.Result
+        if ($diagnostics) { Write-Output ('reset recycle: ' + $diagnostics.Trim()) }
+        if ($process.ExitCode -ne 0) { throw 'Windows could not recycle the previous data.' }
         if (Test-Path -LiteralPath $archive) { throw 'Windows could not recycle the previous data.' }
     } catch {
-        foreach ($item in Get-ChildItem -LiteralPath $archive -Force) {
-            Move-Item -LiteralPath $item.FullName -Destination $target
+        if (Test-Path -LiteralPath $archive) {
+            foreach ($item in Get-ChildItem -LiteralPath $archive -Force) {
+                Move-Item -LiteralPath $item.FullName -Destination $target
+            }
+            [IO.Directory]::Delete($archive)
         }
-        [IO.Directory]::Delete($archive)
         throw
     }
 }

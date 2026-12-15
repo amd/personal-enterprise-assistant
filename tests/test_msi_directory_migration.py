@@ -22,6 +22,9 @@ import pytest
 from chief_of_staff.auth.secrets import KEYRING_MAX_CHARS, SecretStore
 from chief_of_staff.integrations.github import client as github
 from chief_of_staff.integrations.jira import mcp_client as jira
+from chief_of_staff.storage.db import connect
+from chief_of_staff.storage.migrate import migrate
+from chief_of_staff.storage.settings_repo import FIRST_SYNC_KEY, VOICE_KEY, SettingsRepo
 
 ROOT = Path(__file__).resolve().parents[1]
 WIX = Path(os.environ.get("LOCALAPPDATA", "")) / "tauri/WixTools314"
@@ -434,16 +437,27 @@ def skip_fixture_dialogs(msi):
     del view, db
 
 
-@pytest.mark.parametrize("checked", [False, True])
-@pytest.mark.parametrize("reinstall", [False, True], ids=["upgrade", "reinstall"])
-def test_manual_setup_honors_reset_for_credentials(
-    migration_fixture, isolated_msi_lifecycle, monkeypatch, checked, reinstall
+@pytest.mark.parametrize(
+    ("scenario", "checked"),
+    [
+        ("fresh", False),
+        ("fresh", True),
+        ("upgrade", False),
+        ("upgrade", True),
+        ("maintenance", False),
+        ("maintenance", True),
+        ("updater", False),
+        ("updater", True),
+    ],
+)
+def test_manual_setup_honors_reset_for_user_data_and_credentials(
+    migration_fixture, isolated_msi_lifecycle, monkeypatch, scenario, checked
 ):
     profile, build, install = migration_fixture
-    old = build("1.0.0")
-    new = old if reinstall else build("1.0.1")
+    new = build("1.0.1")
     skip_fixture_dialogs(new)
-    install(old)
+    if scenario != "fresh":
+        install(new if scenario == "maintenance" else build("1.0.0"))
 
     monkeypatch.setenv("LOCALAPPDATA", str(profile))
     monkeypatch.delenv("GITHUB_TOKEN", raising=False)
@@ -453,7 +467,21 @@ def test_manual_setup_honors_reset_for_credentials(
     data = profile / "ChiefOfStaff"
     data.mkdir()
     database = data / "cos-v2.db"
-    database.write_bytes(b"test database")
+    connection = connect(database)
+    migrate(connection)
+    settings = SettingsRepo(connection)
+    settings.set(FIRST_SYNC_KEY, "2026-01-01T00:00:00Z")
+    settings.set(VOICE_KEY, {"hotkey": "Ctrl+Shift+Space"})
+    connection.close()
+    onboarding = (FIRST_SYNC_KEY, "2026-01-01T00:00:00Z")
+    user_settings = (VOICE_KEY, {"hotkey": "Ctrl+Shift+Space"})
+    # Deployment metadata must survive reset.
+    deployment = data / "deployment.env"
+    deployment_bytes = b"COS_TIMEZONE=Pacific/Guam\n"
+    deployment.write_bytes(deployment_bytes)
+    metadata = data / "deployment.json"
+    metadata_bytes = b'{"schemaVersion":1,"connections":[]}\n'
+    metadata.write_bytes(metadata_bytes)
     fixtures = {
         github.CREDENTIAL_NAME: "fixture-github-token",
         jira.CREDENTIAL_NAME: "Basic " + "x" * KEYRING_MAX_CHARS,
@@ -467,23 +495,43 @@ def test_manual_setup_honors_reset_for_credentials(
         assert (data / "vault/jira.mcp_authorization.dpapi").is_file()
 
         properties = []
-        if reinstall:
+        if scenario == "maintenance":
             properties.extend(["REINSTALL=ALL", "REINSTALLMODE=amus", "COS_MANUAL_REINSTALL=1"])
         if checked:
-            properties.append("COS_CLEAR_MAINTENANCE=1" if reinstall else "COS_CLEAR_DATA=1")
-        install(new, *properties, ui="/qf")
+            properties.append(
+                "COS_CLEAR_MAINTENANCE=1" if scenario == "maintenance" else "COS_CLEAR_DATA=1"
+            )
+        if scenario == "updater":
+            properties.append("AUTOLAUNCHAPP=True")
+        ui = "/passive" if scenario == "updater" and not checked else "/qf"
+        log = install(new, *properties, ui=ui)
+        reset = checked and scenario != "updater"
+        if reset:
+            assert "Doing action: CosClearData" in log
+        else:
+            assert "Skipping action: CosClearData (condition is false)" in log
 
-        assert database.exists() is not checked
+        assert database.exists() is not reset
+        assert deployment.read_bytes() == deployment_bytes
+        assert metadata.read_bytes() == metadata_bytes
+        if not reset:
+            connection = connect(database)
+            try:
+                settings = SettingsRepo(connection)
+                assert settings.get(onboarding[0]) == onboarding[1]
+                assert settings.get(user_settings[0]) == user_settings[1]
+            finally:
+                connection.close()
         assert github.GitHubClient(store).token() == (
-            "" if checked else fixtures[github.CREDENTIAL_NAME]
+            "" if reset else fixtures[github.CREDENTIAL_NAME]
         )
         jira_client = jira.JiraMCPClient(store)
-        assert jira_client.authorization() == ("" if checked else fixtures[jira.CREDENTIAL_NAME])
+        assert jira_client.authorization() == ("" if reset else fixtures[jira.CREDENTIAL_NAME])
         assert jira_client.url() == (
-            jira.legacy_default_url() if checked else fixtures[jira.URL_NAME]
+            jira.legacy_default_url() if reset else fixtures[jira.URL_NAME]
         )
         for key in ("graph.token", "cloud.amd-gateway.key"):
-            assert store.get(key) == (None if checked else fixtures[key])
+            assert store.get(key) == (None if reset else fixtures[key])
     finally:
         for key in fixtures:
             store.delete(key)
