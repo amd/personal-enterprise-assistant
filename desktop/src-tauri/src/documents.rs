@@ -186,6 +186,19 @@ pub async fn reveal_document(
     reveal(&canonical)
 }
 
+/// Only the service's own log can be selected. Never take a path from the webview.
+#[tauri::command]
+pub async fn reveal_service_log() -> Result<bool, String> {
+    let Some(path) = service_log_path() else {
+        return Ok(false);
+    };
+    if path.contains('"') {
+        return Err("Invalid log path".into());
+    }
+    reveal(Path::new(&path))?;
+    Ok(true)
+}
+
 /// Launch the editor directly. Explorer can hang even opening the folder.
 #[tauri::command]
 pub async fn open_service_log() -> Result<bool, String> {

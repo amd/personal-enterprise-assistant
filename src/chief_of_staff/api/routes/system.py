@@ -78,7 +78,7 @@ def export_support_logs(settings: Config) -> SupportLogExport:
 
 class DesktopAction(BaseModel):
     action: Literal[
-        "open_log", "onboarding", "settings_open", "settings_section",
+        "open_log", "reveal_log", "onboarding", "settings_open", "settings_section",
         "theme_changed", "zoom_changed",
     ]
     section: Literal[

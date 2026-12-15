@@ -49,7 +49,7 @@ describe("SettingsView", () => {
   it("opens the live log directly without exporting a copy", async () => {
     vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce(true);
     render(<AboutSection />);
-    expect(screen.queryByRole("button", { name: /Export support logs|Show in File Explorer/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Export support logs/ })).toBeNull();
     expect(screen.getByDisplayValue(/cos\.log/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open log file" }));
     expect(invoke).toHaveBeenCalledWith("open_service_log");
@@ -59,6 +59,59 @@ describe("SettingsView", () => {
     expect(report.mock.calls.at(-2)).toEqual([
       "open_log", report.mock.calls.at(-1)?.[1], "started", expect.any(Number),
     ]);
+  });
+
+  it("selects the live log in Explorer while keeping the editor available", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce(true);
+    render(<AboutSection />);
+    fireEvent.click(screen.getByRole("button", { name: "Show in File Explorer" }));
+    expect(invoke).toHaveBeenCalledWith("reveal_service_log");
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Open log file" }).disabled).toBe(false);
+    await waitFor(() => expect(report).toHaveBeenLastCalledWith(
+      "reveal_log", expect.any(String), "launched", expect.any(Number),
+    ));
+  });
+
+  it.each([
+    ["Open log file", "Show in File Explorer"],
+    ["Show in File Explorer", "Open log file"],
+  ])("disables only %s for one second without changing its label", async (label, other) => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce(true);
+      render(<AboutSection />);
+      const button = screen.getByRole<HTMLButtonElement>("button", { name: label });
+      fireEvent.click(button);
+      expect(button.textContent).toBe(label);
+      await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+      expect(button.disabled).toBe(true);
+      expect(screen.getByRole<HTMLButtonElement>("button", { name: other }).disabled).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(button.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows retry at one second and ignores an older launch failure", async () => {
+    vi.useFakeTimers();
+    try {
+      let finish!: (found: boolean) => void;
+      vi.mocked(invoke).mockResolvedValueOnce(null)
+        .mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }))
+        .mockResolvedValueOnce(true);
+      render(<AboutSection />);
+      const button = screen.getByRole<HTMLButtonElement>("button", { name: "Show in File Explorer" });
+      fireEvent.click(button);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(button.disabled).toBe(false);
+      await act(async () => { fireEvent.click(button); });
+      await act(async () => { finish(false); });
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(button.disabled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("allows retry after a stalled launch and ignores its late result", async () => {
@@ -77,6 +130,8 @@ describe("SettingsView", () => {
       await act(async () => { fireEvent.click(show); });
       await act(async () => { finish(false); });
       expect(screen.queryByRole("alert")).toBeNull();
+      expect(show.disabled).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
       expect(show.disabled).toBe(false);
     } finally {
       vi.useRealTimers();
