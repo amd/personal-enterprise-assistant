@@ -7,7 +7,7 @@ from __future__ import annotations
 import hashlib
 import sqlite3
 import threading
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 import httpx
 
@@ -142,14 +142,31 @@ def recovery_target(
 
 
 def reconcile(
-    lemonade_url: str, settings: Settings, lemonade_key: str | None, timeout: float
+    lemonade_url: str,
+    settings: Settings,
+    lemonade_key: str | None,
+    timeout: float,
+    *,
+    only: Sequence[str] | None = None,
 ) -> list[ProviderOutcome]:
+    """Reassert verified cloud routes, optionally only the named routes.
+
+    A targeted repair never clears a route that is no longer configured.  If
+    the account that owned an old alias has gone away, it is safer to leave
+    that runtime state alone than to select another account or remove state
+    that this request cannot identify as ours.
+    """
+    wanted = None if only is None else frozenset(only)
     with _reconcile_lock:
-        return _reconcile(lemonade_url, settings, lemonade_key, timeout)
+        return _reconcile(lemonade_url, settings, lemonade_key, timeout, wanted)
 
 
 def _reconcile(
-    lemonade_url: str, settings: Settings, lemonade_key: str | None, timeout: float
+    lemonade_url: str,
+    settings: Settings,
+    lemonade_key: str | None,
+    timeout: float,
+    only: frozenset[str] | None = None,
 ) -> list[ProviderOutcome]:
     if not settings.db_path.is_file():
         return []
@@ -162,18 +179,21 @@ def _reconcile(
         return []
     accounts = verified_accounts(db)
     owner = legacy_owner(db, accounts)
-    configured = list(routes(accounts, owner))
+    configured = [
+        route for route in routes(accounts, owner) if only is None or route[0] in only
+    ]
     names = {route[0] for route in configured}
-    with guard(db):
-        previous = [row[0] for row in db.execute("SELECT provider FROM gateway_runtime_routes")]
-    for name in previous:
-        if name not in names:
-            cleared = clear_cloud_key(
-                lemonade_url, name, lemonade_key=lemonade_key, timeout=timeout
-            )
-            if cleared.cleared or not cleared.detail:
-                with guard(db):
-                    db.execute("DELETE FROM gateway_runtime_routes WHERE provider=?", (name,))
+    if only is None:
+        with guard(db):
+            previous = [row[0] for row in db.execute("SELECT provider FROM gateway_runtime_routes")]
+        for name in previous:
+            if name not in names:
+                cleared = clear_cloud_key(
+                    lemonade_url, name, lemonade_key=lemonade_key, timeout=timeout
+                )
+                if cleared.cleared or not cleared.detail:
+                    with guard(db):
+                        db.execute("DELETE FROM gateway_runtime_routes WHERE provider=?", (name,))
     outcomes = []
     for name, endpoint, spec, account in configured:
         key = account.store().get("gateway.key")

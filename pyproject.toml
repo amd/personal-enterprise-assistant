@@ -103,6 +103,10 @@ packages = ["src/chief_of_staff"]
 asyncio_mode = "auto"
 addopts = "-q --strict-markers"
 testpaths = ["tests"]
+markers = [
+  "expects_lemonade_write_block: verifies that the local Lemonade write guard rejects a request",
+  "live_lemonade: permits a deliberate mutation of a running local Lemonade server",
+]
 
 [tool.ruff]
 line-length = 100

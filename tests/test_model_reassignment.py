@@ -27,6 +27,7 @@ model it was told to".
 
 from __future__ import annotations
 
+import json
 from typing import Any, ClassVar
 
 import httpx
@@ -41,6 +42,7 @@ from chief_of_staff.config import (
     Tag,
     WireFormat,
 )
+from chief_of_staff.deployment import load_deployment
 from chief_of_staff.errors import AssignmentRejected
 from chief_of_staff.models.assignments import hydrate, reassign, reset
 from chief_of_staff.models.catalogue import (
@@ -49,6 +51,7 @@ from chief_of_staff.models.catalogue import (
     target_for,
 )
 from chief_of_staff.models.router import ModelRouter
+from chief_of_staff.storage.connection_accounts import AccountRepo
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
 from chief_of_staff.storage.settings_repo import SettingsRepo
@@ -199,7 +202,13 @@ PROVIDERS = [
     {"name": "amdoai", "wire_format": "openai"},
     # Not registered here; see above.
     {"name": "instinct-coder", "wire_format": "openai"},
-    {"name": "amdgw", "wire_format": "anthropic"},
+    {
+        "name": "amdgw",
+        "wire_format": "anthropic",
+        "models_discovered": 0,
+        "runtime_key_set": False,
+        "env_var_set": False,
+    },
 ]
 
 
@@ -1474,6 +1483,202 @@ class TestOverHttp:
     def auth(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.TOKEN}"}
 
+    @pytest.mark.parametrize(
+        ("initial_status", "diagnostic"),
+        [
+            pytest.param(
+                {
+                    "name": "amdoai",
+                    "wire_format": "openai",
+                    "models_discovered": 0,
+                    "runtime_key_set": False,
+                    "env_var_set": False,
+                },
+                "no runtime or environment key",
+                id="keyless-zero-discovery",
+            ),
+            pytest.param(
+                {
+                    "name": "amdoai",
+                    "wire_format": "openai",
+                    "models_discovered": 0,
+                    "runtime_key_set": True,
+                    "env_var_set": False,
+                },
+                "registered key",
+                id="key-present-zero-discovery",
+            ),
+            pytest.param(None, "no registration", id="absent-registration"),
+        ],
+    )
+    def test_profile_retry_restores_the_original_verified_provider(
+        self, client, lemonade, db, monkeypatch, initial_status, diagnostic
+    ):
+        """Two local jobs recover together when the original route discovers models."""
+        from chief_of_staff.auth.secrets import SecretStore
+
+        profile = client.settings.data_dir / "deployment.json"
+        profile.write_text(
+            json.dumps(
+                {
+                    "schemaVersion": 1,
+                    "connections": [
+                        {
+                            "id": "gateway",
+                            "type": "gateway",
+                            "label": "Example",
+                            "authMethod": "api-key",
+                            "endpoint": "https://llm-api.example.test/OpenAI",
+                        }
+                    ],
+                }
+            )
+        )
+        monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(profile))
+        vault: dict[str, str] = {}
+        monkeypatch.setattr(SecretStore, "get", lambda _self, key: vault.get(key))
+        monkeypatch.setattr(
+            SecretStore, "set", lambda _self, key, value: vault.__setitem__(key, value)
+        )
+        monkeypatch.setattr(SecretStore, "delete", lambda _self, key: vault.pop(key, None))
+
+        gateway_db = connect(client.settings.db_path)
+        migrate(gateway_db)
+        repo = AccountRepo(gateway_db)
+        spec = load_deployment().connections[0]
+        original, sibling = repo.create(spec), repo.create(spec)
+        for account, key in ((original, "synthetic-original"), (sibling, "synthetic-sibling")):
+            account.store().set("gateway.key", key)
+            repo.activate(account, account, key)
+
+        target = "amdoai.gpt-5-nano"
+        recovered = next(dict(row) for row in CATALOGUE if row["id"] == target)
+        lemonade.catalogue = [
+            row for row in lemonade.catalogue if row.get("cloud_provider") != "amdoai"
+        ]
+        statuses = [] if initial_status is None else [dict(initial_status)]
+        plans = [[], [], [recovered]]
+        installs: list[dict[str, Any]] = []
+        get, post = lemonade.get, lemonade.post
+
+        def gateway_get(url, **kwargs):
+            if url.endswith("/api/v1/system-info"):
+                return httpx.Response(
+                    200, json={"cloud": {"providers": statuses}}, request=httpx.Request("GET", url)
+                )
+            return get(url, **kwargs)
+
+        def gateway_post(url, *, json=None, **kwargs):
+            if url.endswith("/api/v1/install"):
+                body = dict(json or {})
+                installs.append(body)
+                rows = plans.pop(0)
+                state = {
+                    "name": body["provider"],
+                    "wire_format": "openai",
+                    "models_discovered": len(rows),
+                    "runtime_key_set": True,
+                    "env_var_set": False,
+                }
+                if statuses:
+                    statuses[0].update(state)
+                else:
+                    statuses.append(state)
+                lemonade.catalogue.extend(rows)
+                return httpx.Response(
+                    200,
+                    json={
+                        "provider": body["provider"],
+                        "base_url": body["base_url"],
+                        "models_discovered": len(rows),
+                        "auth_state": {"runtime_key_set": True},
+                    },
+                    request=httpx.Request("POST", url),
+                )
+            return post(url, json=json, **kwargs)
+
+        monkeypatch.setattr(httpx, "get", gateway_get)
+        monkeypatch.setattr(httpx, "post", gateway_post)
+
+        for index, tag in enumerate(("summarize", "chat")):
+            response = client.put(f"/models/{tag}", json={"model": target}, headers=self.auth())
+            assert response.status_code == 422
+            expected = diagnostic if index == 0 else "registered key"
+            assert expected in response.json()["detail"]
+        assert all(
+            client.settings.models.assignments[Tag(tag)].model == DEFAULT_LOCAL_MODEL
+            for tag in ("summarize", "chat")
+        )
+        assert SettingsRepo(db).assignment_overrides() == {}
+        assert [body["api_key"] for body in installs] == ["synthetic-original"] * 2
+
+        for tag in ("summarize", "chat"):
+            response = client.put(f"/models/{tag}", json={"model": target}, headers=self.auth())
+            assert response.status_code == 200
+        assert all(
+            client.settings.models.assignments[Tag(tag)].provider_name == "amdoai"
+            for tag in ("summarize", "chat")
+        )
+        assert [body["api_key"] for body in installs] == ["synthetic-original"] * 3
+
+    @pytest.mark.parametrize(
+        "metadata",
+        [
+            pytest.param({"cloud": {}}, id="providers-missing"),
+            pytest.param(
+                {
+                    "cloud": {
+                        "providers": [
+                            {"name": "unrelated", "wire_format": "openai"},
+                            {},
+                        ]
+                    }
+                },
+                id="provider-list-incomplete",
+            ),
+            pytest.param(
+                {
+                    "cloud": {
+                        "providers": [
+                            {
+                                "name": "amdoai",
+                                "wire_format": "openai",
+                                "models_discovered": 0,
+                            }
+                        ]
+                    }
+                },
+                id="key-state-missing",
+            ),
+        ],
+    )
+    def test_incomplete_provider_metadata_does_not_mutate_assignments(
+        self, client, lemonade, db, monkeypatch, metadata
+    ):
+        """An incomplete provider response is not evidence that a route can be repaired."""
+        target = "amdoai.gpt-5-nano"
+        lemonade.catalogue = [
+            row for row in lemonade.catalogue if row.get("cloud_provider") != "amdoai"
+        ]
+        get = lemonade.get
+
+        def incomplete_get(url, **kwargs):
+            if url.endswith("/api/v1/system-info"):
+                return httpx.Response(200, json=metadata, request=httpx.Request("GET", url))
+            return get(url, **kwargs)
+
+        monkeypatch.setattr(httpx, "get", incomplete_get)
+        monkeypatch.setattr(
+            "chief_of_staff.api.routes.models._repair_provider_once",
+            lambda *_args: pytest.fail("incomplete metadata must not repair a provider"),
+        )
+        response = client.put("/models/rank", json={"model": target}, headers=self.auth())
+
+        assert response.status_code == 502
+        assert "provider status" in response.json()["detail"]
+        assert client.settings.models.assignments[Tag.RANK].model == DEFAULT_LOCAL_MODEL
+        assert SettingsRepo(db).assignment_overrides() == {}
+
     def test_a_put_changes_the_target_and_says_so(self, client, lemonade, db):
         response = client.put(
             "/models/rank", json={"model": "amdoai.gpt-5-nano"}, headers=self.auth()
@@ -1559,6 +1764,7 @@ class TestOverHttp:
 
 
 @requires_lemonade
+@pytest.mark.live_lemonade
 def test_live_a_real_completion_reports_which_model_served_it():
     """The thing this feature is verified by, taken off a real call: a direct
     request naming the tag's assigned model reaches it, and the model named in

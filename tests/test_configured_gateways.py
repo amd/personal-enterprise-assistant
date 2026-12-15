@@ -156,3 +156,67 @@ def test_web_search_and_legacy_assignments_keep_one_account(tmp_path, monkeypatc
         gateways.provider_name(surviving[0][1])
     ]
     assert not web_search._target(None)[1]
+
+
+def test_targeted_recovery_keeps_the_original_legacy_owner(tmp_path, monkeypatch):
+    profile = tmp_path / "deployment.json"
+    profile.write_text(
+        json.dumps(
+            {
+                "schemaVersion": 1,
+                "connections": [
+                    {
+                        "id": "gateway",
+                        "type": "gateway",
+                        "label": "Example",
+                        "authMethod": "api-key",
+                        "endpoint": "https://llm-api.example.test/OpenAI",
+                    }
+                ],
+            }
+        )
+    )
+    monkeypatch.setenv("COS_DEPLOYMENT_JSON", str(profile))
+    settings = Settings(data_dir=tmp_path)
+    db = get_connection(settings.db_path)
+    migrate(db)
+    repo = AccountRepo(db)
+    spec = load_deployment().connections[0]
+    first, second = repo.create(spec), repo.create(spec)
+    for account, key in ((first, "synthetic-first"), (second, "synthetic-second")):
+        account.store().set("gateway.key", key)
+        repo.activate(account, account, key)
+
+    installed = []
+    cleared = []
+
+    def install(_url, **payload):
+        installed.append(payload)
+        return Registration(payload["provider"], payload["base_url"], 2)
+
+    monkeypatch.setattr(gateways, "_install", install)
+    monkeypatch.setattr(
+        gateways,
+        "clear_cloud_key",
+        lambda _url, provider, **_kwargs: cleared.append(provider) or Cleared(provider, True),
+    )
+
+    gateways.reconcile("http://127.0.0.1:13305", settings, None, 1.0, only=("amdoai",))
+
+    assert [payload["provider"] for payload in installed] == ["amdoai"]
+    assert [payload["api_key"] for payload in installed] == ["synthetic-first"]
+    assert cleared == []
+
+    installed.clear()
+    scoped = gateways.provider_name(second)
+    gateways.reconcile("http://127.0.0.1:13305", settings, None, 1.0, only=(scoped,))
+
+    assert [payload["provider"] for payload in installed] == [scoped]
+    assert [payload["api_key"] for payload in installed] == ["synthetic-second"]
+
+    repo.remove(first)
+    installed.clear()
+    gateways.reconcile("http://127.0.0.1:13305", settings, None, 1.0, only=("amdoai",))
+
+    assert installed == []
+    assert cleared == []

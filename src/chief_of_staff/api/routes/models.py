@@ -59,6 +59,26 @@ from ..schemas import AvailableModel, ModelAssignmentRequest, ModelStatus
 router = APIRouter(tags=["models"])
 
 
+def _repair_provider_once(
+    settings: Config,
+    base_url: str,
+    provider: str,
+    lemonade_key: str | None,
+) -> bool:
+    """Restore one unavailable provider from its original verified account.
+
+    ``configured_gateways.routes`` binds aliases to their first verified
+    owner.  Its targeted reconcile path keeps that binding, so a provider
+    whose owner was disconnected cannot be silently replaced by a sibling.
+    """
+    from ...models.configured_gateways import reconcile
+
+    outcomes = reconcile(
+        base_url, settings, lemonade_key, 5.0, only=(provider,)
+    )
+    return any(outcome.provider == provider and outcome.usable for outcome in outcomes)
+
+
 def _available(settings: Settings) -> list[dict[str, Any]]:
     """Every model a tag could be moved to, local and cloud together.
 
@@ -194,7 +214,7 @@ def assign_model(
     the UI's picture of assigned/available is replaced with one computed after
     the change rather than inferred from the request.
     """
-    from ...models.assignments import reassign
+    from ...models.assignments import ProviderUnavailable, reassign
 
     chosen = _tag(tag)
 
@@ -202,15 +222,18 @@ def assign_model(
     from ..deps import lemonade_base_url
 
     base_url = lemonade_base_url()
+    lemonade_key = SecretStore().get("lemonade.api_key")
     try:
-        reassign(
-            conn,
-            settings.models,
-            base_url,
-            chosen,
-            body.model,
-            api_key=SecretStore().get("lemonade.api_key"),
-        )
+        try:
+            reassign(
+                conn, settings.models, base_url, chosen, body.model, api_key=lemonade_key
+            )
+        except ProviderUnavailable as unavailable:
+            if not _repair_provider_once(settings, base_url, unavailable.provider, lemonade_key):
+                raise
+            reassign(
+                conn, settings.models, base_url, chosen, body.model, api_key=lemonade_key
+            )
     except AssignmentRejected as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
     except (CosError, httpx.HTTPError, ValueError) as exc:

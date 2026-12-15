@@ -21,7 +21,12 @@ import pytest
 
 from chief_of_staff.config import ModelSettings, ModelSpec, Provider, Tag, WireFormat
 from chief_of_staff.models.assignments import spec_for
-from chief_of_staff.models.catalogue import CatalogueEntry, is_dispatchable, target_for
+from chief_of_staff.models.catalogue import (
+    CatalogueEntry,
+    available_models,
+    is_dispatchable,
+    target_for,
+)
 
 LIVE_URL = "http://127.0.0.1:13305"
 
@@ -92,6 +97,43 @@ def test_newer_gateway_models_use_max_completion_tokens(settings):
     assert spec_for(settings, Tag.RANK, entry).budget_param == "max_completion_tokens"
 
 
+def test_an_unrelated_malformed_provider_does_not_hide_valid_cloud_models(monkeypatch):
+    def response(url: str, **_kwargs) -> httpx.Response:
+        if url.endswith("/api/v1/system-info"):
+            return httpx.Response(
+                200,
+                json={
+                    "cloud": {
+                        "providers": [
+                            {"name": "valid", "wire_format": "openai"},
+                            {},
+                        ]
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "valid.example-model",
+                        "labels": ["chat"],
+                        "recipe": "cloud",
+                        "downloaded": True,
+                        "cloud_provider": "valid",
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx, "get", response)
+
+    assert [entry.name for entry in available_models("http://lemonade")] == [
+        "valid.example-model"
+    ]
+
+
+@pytest.mark.live_lemonade
 @requires_lemonade
 def test_live_a_direct_call_to_an_anthropic_wire_model_fails_at_the_endpoint(settings):
     """Locks in *why* an Anthropic-wire provider is refused at assignment

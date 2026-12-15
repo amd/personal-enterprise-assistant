@@ -52,7 +52,7 @@ from ..config import ModelSettings, ModelSpec, Provider, Settings, Tag, WireForm
 from ..errors import AssignmentRejected, UpstreamError
 from ..events import emit
 from ..storage.settings_repo import SettingsRepo
-from .catalogue import CatalogueEntry, available_models, target_for
+from .catalogue import CatalogueEntry, available_models, cloud_provider_statuses, target_for
 
 # Newer gateway deployments reject `max_tokens` with HTTP 426 and require
 # `max_completion_tokens` (#8). Which one a deployment wants is not in the
@@ -110,6 +110,40 @@ PROBE_TOOL: dict[str, Any] = {
         "parameters": {"type": "object", "properties": {}},
     },
 }
+
+
+class ProviderUnavailable(AssignmentRejected):
+    """A named cloud provider is absent or has no discovered models.
+
+    This is raised only after the provider metadata is complete enough for the
+    API route to retry its original verified route once.
+    """
+
+    def __init__(
+        self,
+        name: str,
+        provider: str,
+        *,
+        registered: bool,
+        has_key: bool = False,
+    ) -> None:
+        self.provider = provider
+        if not registered:
+            detail = f"Lemonade has no registration for provider {provider!r}."
+        elif has_key:
+            detail = (
+                f"Lemonade has a registered key for provider {provider!r}, "
+                "but discovered no models."
+            )
+        else:
+            detail = (
+                f"Lemonade has no runtime or environment key for provider {provider!r}, "
+                "and discovered no models."
+            )
+        super().__init__(
+            f"{name!r} cannot be assigned: {detail} Run `cos lemonade provider`, "
+            "or connect the original gateway account and retry."
+        )
 
 
 def choices(base_url: str, *, api_key: str | None = None) -> dict[str, CatalogueEntry]:
@@ -342,22 +376,17 @@ def probe_tool_support(
 
 
 def _reject_unassignable(
-    name: str, entry: CatalogueEntry | None, catalogue: dict[str, CatalogueEntry]
+    name: str,
+    entry: CatalogueEntry | None,
+    catalogue: dict[str, CatalogueEntry],
+    *,
+    base_url: str,
+    api_key: str | None,
 ) -> CatalogueEntry:
     """Refuse a model this Lemonade cannot serve, saying which kind of wrong.
 
-    The generic sentence lists three reasons, and for a whole *provider* that
-    discovered nothing, all three are false: the model is installed on the
-    gateway, it carries ``chat``, and its wire format is fine. The one real
-    cause -- nobody gave that provider a key, so it registered and discovered
-    zero models -- was the one thing it did not say, and the user went looking
-    at the model name. Measured: with ``amdonprem`` keyless, every on-prem
-    assignment was refused with a message blaming ``GLM-5.3-Flash``.
-
-    Distinguished from the catalogue already in hand, so this costs no extra
-    round trip: a prefix that contributes no row at all is a provider
-    problem, while a missing model under a provider that *did* contribute
-    rows is genuinely about the model.
+    A provider with no rows needs its reported state before the UI can say
+    whether the registration, discovery, or model itself is unavailable.
     """
     if entry is not None:
         return entry
@@ -365,12 +394,34 @@ def _reject_unassignable(
     provider, _, _ = name.partition(".")
     known = {row.provider_name for row in catalogue.values() if row.provider_name}
     if provider and provider not in known and "." in name:
-        raise AssignmentRejected(
-            f"{name!r} cannot be assigned: Lemonade discovered no models at all "
-            f"from the provider {provider!r}, so its key is probably not "
-            f"registered. Run `cos lemonade provider`, or add the key in the "
-            f"gateway step of onboarding."
-        )
+        states = cloud_provider_statuses(base_url, api_key=api_key)
+        if states is None:
+            raise UpstreamError(
+                "lemonade", 0,
+                "could not read cloud-provider status, so nothing was changed",
+            )
+        state = states.get(provider)
+        if state is None:
+            raise ProviderUnavailable(name, provider, registered=False)
+        if state.models_discovered is None:
+            raise UpstreamError(
+                "lemonade",
+                0,
+                "cloud-provider status did not include its discovery result, "
+                "so nothing was changed",
+            )
+        if state.models_discovered == 0:
+            if state.runtime_key_set is None or state.env_var_set is None:
+                raise UpstreamError(
+                    "lemonade", 0,
+                    "cloud-provider status did not include its key state, so nothing was changed",
+                )
+            raise ProviderUnavailable(
+                name,
+                provider,
+                registered=True,
+                has_key=bool(state.runtime_key_set or state.env_var_set),
+            )
 
     raise AssignmentRejected(
         f"{name!r} is not a model this Lemonade can serve a chat tag with. "
@@ -512,7 +563,9 @@ def reassign(
         raise UpstreamError(
             "lemonade", 0, "could not read the model catalogue, so nothing was changed"
         )
-    entry = _reject_unassignable(name, catalogue.get(name), catalogue)
+    entry = _reject_unassignable(
+        name, catalogue.get(name), catalogue, base_url=base_url, api_key=api_key
+    )
     spec = spec_for(settings, tag, entry)
     if tag is Tag.DICTATE:
         from .dictation import cleanup_parameters

@@ -30,10 +30,130 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import threading
 import uuid
+from contextvars import ContextVar
 from pathlib import Path
 
+import httpx
 import pytest
+
+_live_lemonade_writer = ContextVar("live_lemonade_writer", default=None)
+_LOCAL_LEMONADE_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_LOCAL_LEMONADE_PORTS = frozenset({13305, 13306})
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+_blocked_lemonade_writes: list[tuple[int, str, str]] = []
+_acknowledged_lemonade_writes: set[int] = set()
+_lemonade_write_lock = threading.Lock()
+_next_blocked_lemonade_write = 0
+
+
+def _record_blocked_lemonade_write(request: httpx.Request) -> int:
+    global _next_blocked_lemonade_write
+    with _lemonade_write_lock:
+        _next_blocked_lemonade_write += 1
+        record = (_next_blocked_lemonade_write, request.method, request.url.path)
+        _blocked_lemonade_writes.append(record)
+        return record[0]
+
+
+def _blocked_lemonade_writes_after(sequence: int) -> list[tuple[int, str, str]]:
+    with _lemonade_write_lock:
+        return [record for record in _blocked_lemonade_writes if record[0] > sequence]
+
+
+def _acknowledge_lemonade_writes(records: list[tuple[int, str, str]]) -> None:
+    with _lemonade_write_lock:
+        _acknowledged_lemonade_writes.update(record[0] for record in records)
+
+
+@pytest.fixture(autouse=True)
+def allow_marked_live_lemonade_writes(request):
+    """Permit a marked live test to write only from its initiating thread."""
+    if request.node.get_closest_marker("live_lemonade") is None:
+        yield
+        return
+
+    token = _live_lemonade_writer.set(threading.get_ident())
+    try:
+        yield
+    finally:
+        _live_lemonade_writer.reset(token)
+
+
+@pytest.fixture(autouse=True)
+def fail_on_unexpected_blocked_lemonade_writes(request):
+    """Turn a write caught inside application error handling into a test failure."""
+    sequence = _next_blocked_lemonade_write
+    yield
+    blocked = _blocked_lemonade_writes_after(sequence)
+    if not blocked:
+        return
+    if request.node.get_closest_marker("expects_lemonade_write_block") is not None:
+        return
+    _acknowledge_lemonade_writes(blocked)
+    methods_and_paths = ", ".join(f"{method} {path}" for _, method, path in blocked)
+    raise AssertionError(f"A test attempted a blocked local Lemonade write: {methods_and_paths}")
+
+
+@pytest.fixture
+def blocked_local_lemonade_writes():
+    """Expose explicitly expected blocked writes to the guard's regression tests."""
+    sequence = _next_blocked_lemonade_write
+
+    def recorded() -> list[tuple[int, str, str]]:
+        return _blocked_lemonade_writes_after(sequence)
+
+    yield recorded
+    _acknowledge_lemonade_writes(recorded())
+
+
+@pytest.fixture(scope="session", autouse=True)
+def never_mutate_a_running_lemonade():
+    """Reject unmarked writes to a user's local Lemonade server.
+
+    Unit fakes commonly use Lemonade's normal loopback URLs. Guarding its
+    transport keeps a missed fake from changing a server that happens to be
+    running. The marker is checked against the caller's thread ID because a
+    daemon launched by an earlier test must remain blocked after that test's
+    fixtures have torn down.
+    """
+    original = httpx.HTTPTransport.handle_request
+
+    def guarded(self, request):
+        is_local_lemonade = (
+            request.method in _MUTATING_METHODS
+            and request.url.host in _LOCAL_LEMONADE_HOSTS
+            and request.url.port in _LOCAL_LEMONADE_PORTS
+        )
+        permitted = _live_lemonade_writer.get() == threading.get_ident()
+        if is_local_lemonade and not permitted:
+            _record_blocked_lemonade_write(request)
+            raise AssertionError(
+                "A test tried to modify local Lemonade. Stub the request, or mark an "
+                "intentional live test with @pytest.mark.live_lemonade."
+            )
+        return original(self, request)
+
+    httpx.HTTPTransport.handle_request = guarded
+    try:
+        yield
+    finally:
+        httpx.HTTPTransport.handle_request = original
+        with _lemonade_write_lock:
+            unacknowledged = [
+                record
+                for record in _blocked_lemonade_writes
+                if record[0] not in _acknowledged_lemonade_writes
+            ]
+        if unacknowledged:
+            methods_and_paths = ", ".join(
+                f"{method} {path}" for _, method, path in unacknowledged
+            )
+            raise AssertionError(
+                f"A background worker attempted a blocked local Lemonade write: "
+                f"{methods_and_paths}"
+            )
 
 
 @pytest.fixture(autouse=True)
@@ -103,7 +223,11 @@ def never_touch_the_real_installation(tmp_path_factory):
     """
     home = tmp_path_factory.mktemp("cos-test-home")
     previous = os.environ.get("COS_DATA_DIR")
+    previous_deployment_file = os.environ.get("COS_DEPLOYMENT_FILE")
     os.environ["COS_DATA_DIR"] = str(home)
+    deployment_file = home / "deployment.env"
+    deployment_file.touch()
+    os.environ["COS_DEPLOYMENT_FILE"] = str(deployment_file)
 
     # An *empty but valid* installation, not merely an empty directory. Routes
     # resolve their connection through `api.deps.db_dep`, which reads global
@@ -126,6 +250,10 @@ def never_touch_the_real_installation(tmp_path_factory):
         os.environ.pop("COS_DATA_DIR", None)
     else:
         os.environ["COS_DATA_DIR"] = previous
+    if previous_deployment_file is None:
+        os.environ.pop("COS_DEPLOYMENT_FILE", None)
+    else:
+        os.environ["COS_DEPLOYMENT_FILE"] = previous_deployment_file
 
 
 @pytest.fixture(autouse=True)
