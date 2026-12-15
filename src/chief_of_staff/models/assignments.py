@@ -49,8 +49,10 @@ from typing import Any
 import httpx
 
 from ..config import ModelSettings, ModelSpec, Provider, Settings, Tag, WireFormat, load_settings
+from ..deployment import ProfileName
 from ..errors import AssignmentRejected, UpstreamError
 from ..events import emit
+from ..storage.db import guard, transaction
 from ..storage.settings_repo import SettingsRepo
 from .catalogue import CatalogueEntry, available_models, cloud_provider_statuses, target_for
 
@@ -442,9 +444,24 @@ def set_host(
     it -- same function, since both are just a spec update through the same
     apply-in-place-and-persist pair ``reassign`` already uses.
     """
-    spec = pinned(settings, settings.assignments[tag].model_copy(update={"host": host}))
-    apply_spec(settings, tag, spec)
-    SettingsRepo(conn).set_assignment_override(tag.value, spec.model_dump(mode="json"))
+    from .profile_routing import routing_lock, store_profile_override
+
+    with routing_lock(), guard(conn):
+        spec = pinned(settings, settings.assignments[tag].model_copy(update={"host": host}))
+        previous = apply_spec(settings, tag, spec)
+        profile, _owner = _active_profile(settings)
+        try:
+            with transaction(conn):
+                if profile is None:
+                    SettingsRepo(conn).set_assignment_override(
+                        tag.value, spec.model_dump(mode="json")
+                    )
+                else:
+                    store_profile_override(conn, profile, tag.value, spec.model_dump(mode="json"))
+        except Exception:
+            apply_spec(settings, tag, previous)
+            raise
+        _invalidate_routing_validation(settings, tag)
     emit("models.host_set", tag=tag.value, host=host or "(local)")
     return spec
 
@@ -486,13 +503,42 @@ def build_default(tag: Tag) -> ModelSpec:
     return load_settings().models.assignments[tag]
 
 
+def _active_profile(settings: ModelSettings) -> tuple[ProfileName | None, Settings | None]:
+    """The selected deployment profile for CLI paths without an API request."""
+    runtime = settings._routing_runtime
+    selected = runtime.get("selected")
+    owner = runtime.get("settings")
+    return (
+        selected if selected in ("private", "balanced", "turbo") else None,
+        owner if isinstance(owner, Settings) else None,
+    )
+
+
+def _invalidate_routing_validation(settings: ModelSettings, tag: Tag) -> None:
+    """A changed assignment must not reuse an earlier catalogue/tool probe."""
+    runtime = settings._routing_runtime
+    errors = runtime.get("errors")
+    if isinstance(errors, dict):
+        errors.pop(tag.value, None)
+    validated = runtime.get("validated")
+    if isinstance(validated, set):
+        prefix = f"{tag.value}\x00"
+        stale = {
+            signature for signature in validated
+            if isinstance(signature, str) and signature.startswith(prefix)
+        }
+        validated.difference_update(stale)
+
+
 def reset(
     settings: ModelSettings,
     conn: sqlite3.Connection,
     tag: Tag,
     default: ModelSpec | None = None,
+    *,
+    profile: str | None = None,
 ) -> ModelSpec:
-    """Hand ``tag`` back to the build's default, in place and on disk.
+    """Hand ``tag`` back to its profile's supplied default, in place and on disk.
 
     The recovery path for a stored assignment that no longer works -- the one
     thing issue #71 found no surface could do. No catalogue check, unlike
@@ -501,13 +547,26 @@ def reset(
     The stored row is deleted rather than overwritten with the default, so a
     later release that moves this tag's default reaches this install.
     """
-    spec = default if default is not None else build_default(tag)
-    previous = apply_spec(settings, tag, spec)
-    try:
-        SettingsRepo(conn).clear_assignment_override(tag.value)
-    except Exception:
-        apply_spec(settings, tag, previous)
-        raise
+    from .profile_routing import clear_profile_override, profile_default, routing_lock
+
+    with routing_lock(), guard(conn):
+        if profile is None:
+            active, owner = _active_profile(settings)
+            if active and owner is not None:
+                profile = active
+                default = profile_default(owner, conn, active, tag)
+        spec = default if default is not None else build_default(tag)
+        previous = apply_spec(settings, tag, spec)
+        try:
+            with transaction(conn):
+                if profile is None:
+                    SettingsRepo(conn).clear_assignment_override(tag.value)
+                else:
+                    clear_profile_override(conn, profile, tag.value)
+        except Exception:
+            apply_spec(settings, tag, previous)
+            raise
+        _invalidate_routing_validation(settings, tag)
     emit("models.reset", tag=tag.value, previous=previous.model, model=spec.model)
     return spec
 
@@ -533,6 +592,7 @@ def reassign(
     name: str,
     *,
     api_key: str | None = None,
+    profile: str | None = None,
 ) -> ModelSpec:
     """Move ``tag`` onto the model registered as ``name``, for real.
 
@@ -554,6 +614,16 @@ def reassign(
     That probe carries its own explicit, short timeout rather than inheriting
     the catalogue's; a reassignment of any other tag is as cheap as before.
     """
+    from .profile_routing import routing_lock, store_profile_override
+
+    with routing_lock():
+        runtime = settings._routing_runtime
+        original = settings.assignments[tag]
+        active, _owner = _active_profile(settings)
+        if profile is None:
+            profile = active
+        elif runtime and profile != active:
+            raise AssignmentRejected("The routing profile changed. Retry the selection.")
     catalogue = choices(base_url, api_key=api_key)
     if not catalogue:
         # Empty is "could not ask", not "there are none" -- Lemonade always
@@ -589,13 +659,22 @@ def reassign(
         spec = spec.model_copy(
             update=probe_tool_support(base_url, spec, entry.name, api_key=api_key)
         )
-    previous = apply_spec(settings, tag, spec)
-
-    try:
-        SettingsRepo(conn).set_assignment_override(tag.value, spec.model_dump(mode="json"))
-    except Exception:
-        apply_spec(settings, tag, previous)
-        raise
+    with routing_lock(), guard(conn):
+        if settings._routing_runtime is not runtime or settings.assignments[tag] is not original:
+            raise AssignmentRejected("The routing selection changed. Retry the selection.")
+        previous = apply_spec(settings, tag, spec)
+        try:
+            with transaction(conn):
+                if profile is None:
+                    SettingsRepo(conn).set_assignment_override(
+                        tag.value, spec.model_dump(mode="json")
+                    )
+                else:
+                    store_profile_override(conn, profile, tag.value, spec.model_dump(mode="json"))
+        except Exception:
+            apply_spec(settings, tag, previous)
+            raise
+        _invalidate_routing_validation(settings, tag)
 
     emit(
         "models.reassigned",
@@ -661,13 +740,16 @@ def hydrate(settings: Settings, conn: sqlite3.Connection) -> list[Tag]:
     if moved:
         emit("models.overrides_applied", tags=",".join(t.value for t in moved))
 
-    # Not a `Tag`, so it rides outside the loop above -- same reason it has
-    # its own key in `settings_repo.py` rather than living in a `ModelSpec`.
-    stored_embedding_host = repo.embedding_host_override()
+    hydrate_embedding_host(settings, conn)
+    return moved
+
+
+def hydrate_embedding_host(settings: Settings, conn: sqlite3.Connection) -> None:
+    """Restore the independent embedding-host choice without model overrides."""
+    stored_embedding_host = SettingsRepo(conn).embedding_host_override()
     if settings.models.embedding_host != stored_embedding_host:
         settings.models.embedding_host = stored_embedding_host
         emit("models.embedding_host_applied", host=stored_embedding_host or "(local)")
-    return moved
 
 
 def hydrate_from_disk(settings: Settings) -> list[Tag]:
@@ -679,12 +761,28 @@ def hydrate_from_disk(settings: Settings) -> list[Tag]:
     pointed at a fresh data directory has no overrides, which is not a failure.
     """
     path = Path(settings.db_path)
-    if not path.exists():
-        return []
     from ..storage.db import get_connection
 
     try:
-        return hydrate(settings, get_connection(path))
+        if not path.exists():
+            # A supplied profile must take effect before a freshly installed
+            # service starts its scheduler. Create the normal local store only
+            # for that case; generic installs retain the old zero-I/O path.
+            from .profile_routing import deployment_with_routing
+
+            if deployment_with_routing() is None:
+                return []
+            from ..storage.migrate import migrate
+
+            settings.ensure_dirs()
+            conn = get_connection(path)
+            migrate(conn)
+        else:
+            conn = get_connection(path)
+        from .profile_routing import hydrate_if_configured
+
+        configured, moved = hydrate_if_configured(settings, conn)
+        return moved if configured else hydrate(settings, conn)
     except sqlite3.Error as exc:
         # An unmigrated or locked database costs the overrides, not the
         # process. The build's defaults are a working configuration.

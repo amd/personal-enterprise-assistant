@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import ClassVar
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -141,7 +141,10 @@ def validate_cloud_base_url(value: str) -> str:
     # This legacy destination is pinned independently of administrator-editable
     # metadata. Old global credentials may never be used with a newly supplied host.
     authority = parsed.netloc.lower().removesuffix(":443")
-    if parsed.scheme != "https" or hashlib.sha256(authority.encode()).hexdigest() != LEGACY_GATEWAY_HOST_SHA256:
+    if (
+        parsed.scheme != "https"
+        or hashlib.sha256(authority.encode()).hexdigest() != LEGACY_GATEWAY_HOST_SHA256
+    ):
         raise ValueError(error)
     return value
 
@@ -171,6 +174,11 @@ DEFAULT_LOCAL_MODEL = "Qwen3-8B-GGUF"
 
 
 class ModelSettings(BaseModel):
+    # Runtime-only routing validation belongs with the shared, mutable model
+    # table. It is never serialized into configuration or an assignment
+    # override, and lets long-lived routers observe recovery in place.
+    _routing_runtime: dict[str, object] = PrivateAttr(default_factory=dict)
+
     # AMD's gateway exposes two surfaces. The OpenAI one serves GPT/DeepSeek/
     # Grok/Phi and is routable; the Anthropic one serves Claude and is not
     # (Claude 500s on the OpenAI surface, so it cannot simply be moved).

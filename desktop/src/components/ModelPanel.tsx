@@ -6,8 +6,10 @@ import { Cloud, Desktop, HardDrives, Warning } from "@phosphor-icons/react";
 import { useModels, useUsage } from "../hooks/useApi";
 import { useProfileApplying } from "../hooks/useProfileApply";
 import { compact } from "./UsageBar";
+import { modelLabel } from "./modelLabel";
 import { Select, type SelectOption } from "./ui/Select";
 import { tierOf, TIER_META } from "./hero/tiers";
+import { needsChange } from "./hero/routingPreferences";
 import { SkeletonLines } from "./ui/Skeleton";
 import type { AvailableModel, ModelAssignment } from "../lib/types";
 
@@ -16,6 +18,18 @@ interface ModelPanelProps {
   onReset: (tag: string) => Promise<void>;
   isOverridden: (tag: string) => boolean;
 }
+
+type RoutedAssignment = ModelAssignment & {
+  source?: "override" | "deployment" | "build";
+  location?: "local" | "onprem" | "cloud";
+  available?: boolean;
+  error?: string | null;
+  pending_model?: string | null;
+};
+
+type RoutedAvailableModel = AvailableModel & {
+  location?: "local" | "onprem" | "cloud";
+};
 
 export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps) {
   const { data, isLoading, error } = useModels();
@@ -39,7 +53,12 @@ export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps)
             key={row.tag}
             row={row}
             choices={choices}
-            destination={modelDestination(row.target, row.placement, data.cloud_provider)}
+            destination={modelDestination(
+              row.target,
+              row.placement,
+              data.cloud_provider,
+              (row as RoutedAssignment).location,
+            )}
             onAssign={onAssign}
             onReset={onReset}
             overridden={isOverridden(row.tag)}
@@ -87,8 +106,8 @@ export function activityLabel(tag: string): string {
 export { PLACEMENT_TEXT, PLACEMENT_FILL } from "../lib/tone";
 import { PLACEMENT_TEXT } from "../lib/tone";
 
-function modelDestination(target: string, placement: string, cloudProvider?: string) {
-  const tier = tierOf(target, cloudProvider, placement);
+function modelDestination(target: string, placement: string, cloudProvider?: string, location?: string) {
+  const tier = tierOf(target, cloudProvider, placement, location);
   if (tier === "onprem") return { label: TIER_META.onprem.name, Icon: HardDrives, color: PLACEMENT_TEXT.cloud };
   if (tier === "cloud") return { label: TIER_META.cloud.name, Icon: Cloud, color: PLACEMENT_TEXT.cloud };
   return { label: "Local", Icon: Desktop, color: PLACEMENT_TEXT.local };
@@ -127,9 +146,17 @@ function modelOptions(
   // before cloud, so this is one comparison against the previous row rather
   // than a grouping pass -- the API owns the order, the UI only draws it.
   return rows.map((row, index) => {
-    const { label, Icon, color } = modelDestination(row.model, row.placement, cloudProvider);
+    const { label, Icon, color } = modelDestination(
+      row.model,
+      row.placement,
+      cloudProvider,
+      (row as RoutedAvailableModel).location,
+    );
     return {
       value: row.model,
+      label: modelLabel(row.model),
+      ariaLabel: row.model,
+      title: row.model,
       icon: <Icon size={11} className={`${color} shrink-0`} aria-label={label} />,
       hint: label,
       dividedAbove: index > 0 && row.placement !== rows[index - 1].placement,
@@ -162,6 +189,7 @@ function AssignmentRow({
   overridden: boolean;
   switching: boolean;
 }) {
+  const routed = row as RoutedAssignment;
   const edit = useMutation({
     mutationFn: (model: string | null) =>
       model === null ? onReset(row.tag) : onAssign(row.tag, model),
@@ -170,6 +198,9 @@ function AssignmentRow({
   const failure = edit.isError
     ? (edit.variables === null ? resetReason : refusalReason)(edit.error, row.tag)
     : null;
+  const persistentError = routed.error?.trim() || null;
+  const pendingModel = routed.pending_model?.trim() || null;
+  const source = assignmentSource(routed.source);
   return (
     <li className="space-y-2 py-3 text-xs">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
@@ -182,7 +213,18 @@ function AssignmentRow({
           </span>
         )}
         <span className={destination.color}>{destination.label}</span>
-        {failure && (
+        {source && (
+          <span className="text-zinc-500 dark:text-ink-secondary" title={source.title}>{source.label}</span>
+        )}
+        {pendingModel && (
+          <span
+            className="font-mono text-warn"
+            title={`Saved choice awaiting verification: ${pendingModel}`}
+          >
+            Saved choice: {modelLabel(pendingModel)}
+          </span>
+        )}
+        {(failure || persistentError) && (
           // The span carries the reason, not the glyph: phosphor's `IconProps`
           // has no `title`, and the same wrapper is what `ActivityView` uses
           // for its warn indicator. The gateway's own sentence, not a
@@ -192,8 +234,8 @@ function AssignmentRow({
           <span
             role="img"
             className="shrink-0 text-warn"
-            aria-label={failure}
-            title={failure}
+            aria-label={failure || persistentError || undefined}
+            title={failure || persistentError || undefined}
           >
             <Warning size={12} aria-hidden="true" />
           </span>
@@ -215,19 +257,33 @@ function AssignmentRow({
         <Select
           bordered
           value={row.target}
+          display={pendingModel ? (
+            <span className="truncate font-mono text-warn" title={`Saved choice awaiting verification: ${pendingModel}`}>
+              {modelLabel(pendingModel)}
+            </span>
+          ) : undefined}
           options={choices}
           onChange={(model) => {
-            if (model !== row.target) {
+            if (needsChange(row, model)) {
               edit.mutate(model);
             }
           }}
           disabled={pending}
           ariaLabel={`Model assigned to ${row.tag}`}
+          ariaDescription={`Full model ID: ${row.target}`}
+          title={row.target}
           className="min-w-0 flex-1 font-mono text-xs text-zinc-600 dark:text-ink-secondary"
         />
       </div>
     </li>
   );
+}
+
+function assignmentSource(source: RoutedAssignment["source"]): { label: string; title: string } | null {
+  if (source === "override") return { label: "Personal choice", title: "Personal choice for this profile" };
+  if (source === "deployment") return { label: "Installation default", title: "Default supplied with this installation" };
+  if (source === "build") return { label: "App default", title: "Default supplied by this app build" };
+  return null;
 }
 
 /** Why an assignment was refused, in one line, for a tooltip.

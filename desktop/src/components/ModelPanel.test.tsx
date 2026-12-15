@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithClient } from "../test/renderWithClient";
 import { activityLabel, ModelPanel } from "./ModelPanel";
+import { modelLabel } from "./modelLabel";
 import { ApiError, api } from "../lib/api";
 
 const onPremModel = `${ON_PREM_PROVIDER}.summarizer`;
@@ -97,11 +98,34 @@ describe("ModelPanel", () => {
     renderWithClient(panel());
     expect(await screen.findByText("On-prem server")).toBeTruthy();
     const picker = screen.getByRole("button", { name: "Model assigned to summarize" });
+    expect(picker.getAttribute("title")).toBe(target);
     expect(within(picker).getByLabelText("On-prem server")).toBeTruthy();
     fireEvent.click(picker);
     const option = screen.getByRole("option", { name: new RegExp(onPremModel) });
     expect(within(option).getByText("On-prem server")).toBeTruthy();
     expect(within(option).getByLabelText("On-prem server")).toBeTruthy();
+  });
+
+  it("keeps duplicate model names distinct by gateway account in the picker", async () => {
+    const first = "gateway-a.gpt-6.1-sol";
+    const second = "gateway-b.gpt-6.1-sol";
+    models.mockResolvedValue({
+      ...STATUS,
+      assignments: [{ ...STATUS.assignments[0], target: first }],
+      available: [
+        { model: first, placement: "cloud" },
+        { model: second, placement: "cloud" },
+      ],
+    } as never);
+
+    renderWithClient(panel());
+    fireEvent.click(await screen.findByRole("button", { name: "Model assigned to chat" }));
+
+    const menu = within(screen.getByRole("listbox", { name: "Model assigned to chat" }));
+    expect(menu.getByText(modelLabel(first))).toBeTruthy();
+    expect(menu.getByText(modelLabel(second))).toBeTruthy();
+    expect(menu.getByRole("option", { name: first })).toBeTruthy();
+    expect(menu.getByRole("option", { name: second })).toBeTruthy();
   });
 
   it("shows why an assignment was refused, in the gateway's own words", async () => {
@@ -126,6 +150,26 @@ describe("ModelPanel", () => {
     expect(screen.queryByLabelText(/cannot serve/)).toBeNull();
   });
 
+  it("keeps a saved choice visible while the catalogue verifies it", async () => {
+    const reason = "Reconnect the original gateway account to verify this saved choice.";
+    models.mockResolvedValue({
+      ...STATUS,
+      assignments: [{
+        ...STATUS.assignments[0],
+        pending_model: "legacy-gateway.model",
+        error: reason,
+      }],
+    } as never);
+
+    renderWithClient(panel());
+
+    expect(await screen.findByText(`Saved choice: ${modelLabel("legacy-gateway.model")}`)).toBeTruthy();
+    const picker = screen.getByRole("button", { name: "Model assigned to chat" });
+    expect(within(picker).getByText(modelLabel("legacy-gateway.model"))).toBeTruthy();
+    expect(screen.getByTitle(reason)).toBeTruthy();
+    expect(screen.getByText("Cloud")).toBeTruthy();
+  });
+
   it("clears the indicator when another model is chosen", async () => {
     assignModel.mockRejectedValueOnce(new ApiError(422, REFUSAL));
     renderWithClient(panel());
@@ -141,9 +185,9 @@ describe("ModelPanel", () => {
     //
     // It has to be a *different* model. The refusal left the cache untouched,
     // so the row still reads `example.chat-model` and re-picking that one is
-    // caught by the `model !== row.target` guard -- no mutation, nothing
-    // reset, indicator still there. That is the honest behaviour rather than
-    // the one this test first assumed.
+    // caught when it is already healthy, so no mutation runs and the old
+    // refusal remains. A pending saved choice is different: that corrective
+    // same-target selection is intentionally sent to clear it.
     await waitFor(() => expect(screen.queryByLabelText(REFUSAL)).toBeNull());
   });
 });

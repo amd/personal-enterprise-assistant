@@ -111,8 +111,9 @@ def conversation_dep(
     except ConfigError as exc:  # pragma: no cover -- surfaced as 503 above
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
 
-    from .routes.model_activities import coordinator, grouped_requirements
+    from .routes.model_activities import coordinator, ensure_purpose_ready, grouped_requirements
 
+    ensure_purpose_ready(settings, "chat", base_url)
     pending = [
         row for host, required in grouped_requirements(settings, "chat", base_url).items()
         for row in coordinator(host).prepare(required)

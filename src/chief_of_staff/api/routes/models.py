@@ -44,17 +44,24 @@ the page.
 
 from __future__ import annotations
 
-from typing import Any
+import sqlite3
+from typing import Any, cast
 
 import httpx
 from fastapi import APIRouter, HTTPException, status
 
-from ...config import Provider, Settings, Tag
+from ...config import ModelSpec, Provider, Settings, Tag
 from ...errors import AssignmentRejected, CosError
-from ...models.catalogue import target_for
+from ...models.catalogue import target_for, target_of
 from ...storage.model_routes_repo import RouteUse
 from ..deps import Config, Db
-from ..schemas import AvailableModel, ModelAssignmentRequest, ModelStatus
+from ..schemas import (
+    AvailableModel,
+    ModelAssignmentRequest,
+    ModelProfileImportRequest,
+    ModelProfileRequest,
+    ModelStatus,
+)
 
 router = APIRouter(tags=["models"])
 
@@ -79,7 +86,27 @@ def _repair_provider_once(
     return any(outcome.provider == provider and outcome.usable for outcome in outcomes)
 
 
-def _available(settings: Settings) -> list[dict[str, Any]]:
+def _live_catalogue(settings: Settings) -> list[Any] | None:
+    """Read selectable entries once for a status response, without probes."""
+    from ...auth.secrets import SecretStore
+    from ...models.catalogue import available_models
+    from ..deps import lemonade_base_url
+
+    try:
+        entries = available_models(
+            lemonade_base_url(), api_key=SecretStore().get("lemonade.api_key")
+        )
+    except (HTTPException, httpx.HTTPError, CosError, ValueError):
+        return None
+    # ``available_models`` returns an empty list for an unreadable sidecar as
+    # well as an empty catalogue. Do not label every selected model missing in
+    # that ambiguous case; a nonempty catalogue is affirmative evidence.
+    return entries or None
+
+
+def _available_from_entries(
+    settings: Settings, entries: list[Any] | None,
+) -> list[dict[str, Any]]:
     """Every model a tag could be moved to, local and cloud together.
 
     ``model`` is the *registry* name -- already namespaced for a cloud model,
@@ -103,26 +130,28 @@ def _available(settings: Settings) -> list[dict[str, Any]]:
     once at the source means none of them re-implements it, and a second
     consumer cannot quietly disagree with the first about what the order is.
     """
-    from ...auth.secrets import SecretStore
-    from ...models.catalogue import available_models
-    from ..deps import lemonade_base_url
+    from ...models.configured_gateways import provider_locations
+    from ...storage.db import get_connection
 
     try:
-        entries = available_models(
-            lemonade_base_url(), api_key=SecretStore().get("lemonade.api_key")
-        )
-    except (HTTPException, httpx.HTTPError, CosError):
-        entries = []
+        locations = provider_locations(get_connection(settings.db_path))
+    except (OSError, RuntimeError, ValueError, sqlite3.Error):
+        locations = {}
 
     rows = [
         {
             "model": entry.name,
             "placement": entry.placement,
+            "location": (
+                "local"
+                if entry.placement == "local"
+                else locations.get(entry.provider_name, "cloud")
+            ),
             "recipe": entry.recipe,
             "downloaded": entry.downloaded,
         }
         for entry in entries
-    ]
+    ] if entries is not None else []
     seen = {row["model"] for row in rows}
     for tag in Tag:
         target = target_for(settings.models, tag)
@@ -137,6 +166,13 @@ def _available(settings: Settings) -> list[dict[str, Any]]:
                     if settings.models.assignments[tag].provider is Provider.LEMONADE
                     else "cloud"
                 ),
+                "location": (
+                    "local"
+                    if settings.models.assignments[tag].provider is Provider.LEMONADE
+                    else locations.get(
+                        settings.models.assignments[tag].provider_name, "cloud"
+                    )
+                ),
                 # Lemonade's word for how a local model is executed; a model
                 # reached through the gateway is not executed by us at all.
                 "recipe": "",
@@ -148,6 +184,10 @@ def _available(settings: Settings) -> list[dict[str, Any]]:
     return sorted(
         rows, key=lambda row: (row["placement"] != "local", row["model"].lower())
     )
+
+
+def _available(settings: Settings) -> list[dict[str, Any]]:
+    return _available_from_entries(settings, _live_catalogue(settings))
 
 
 def _last_used(use: RouteUse | None) -> dict[str, Any] | None:
@@ -162,6 +202,155 @@ def _last_used(use: RouteUse | None) -> dict[str, Any] | None:
     }
 
 
+def _locations(conn: sqlite3.Connection) -> dict[str, str]:
+    """Known physical gateway locations, without probing a model service."""
+    from ...models.configured_gateways import provider_locations
+
+    try:
+        return dict(provider_locations(conn))
+    except (OSError, RuntimeError, ValueError, sqlite3.Error):
+        return {}
+
+
+def _assignment_row(
+    settings: Settings,
+    tag: Tag,
+    spec: ModelSpec,
+    *,
+    last_used: RouteUse | None,
+    overridden: bool,
+    source: str,
+    locations: dict[str, str],
+    error: str | None = None,
+    pending_model: str | None = None,
+    location: str | None = None,
+) -> dict[str, Any]:
+    """One assignment view, including profile-only state when present."""
+    if spec.provider is Provider.LEMONADE:
+        resolved_location = "local"
+    else:
+        # A stored profile override may target a declared named route. Its
+        # model spec is intentionally independent of deployment defaults, so
+        # recover the physical location from its verified provider identity.
+        provider = spec.provider_name or settings.models.cloud_provider_name
+        resolved_location = locations.get(provider, location or "cloud")
+    return {
+        "tag": tag.value,
+        "model": spec.model,
+        "target": target_of(settings.models, spec),
+        "placement": "local" if spec.provider is Provider.LEMONADE else "cloud",
+        "location": resolved_location,
+        "last_used": _last_used(last_used),
+        "overridden": overridden,
+        "source": source,
+        "error": error,
+        "pending_model": pending_model,
+    }
+
+
+def _routing_status(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    recorded: dict[str, RouteUse],
+    live_targets: set[str] | None,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]] | None]:
+    """Profile rows are a local-state snapshot and never run probes."""
+    from ...deployment import ProfileError
+    from ...models.profile_routing import (
+        deployment_with_routing,
+        plan_profile,
+        routing_errors,
+        routing_state,
+    )
+
+    try:
+        deployment = deployment_with_routing()
+    except ProfileError:
+        # Startup has already attached the actionable configuration error to a
+        # previously configured runtime. Do not reinterpret it as no routing.
+        runtime = settings.models._routing_runtime
+        selected = runtime.get("selected") if isinstance(runtime, dict) else None
+        if isinstance(selected, str):
+            return (
+                {
+                    "enabled": True,
+                    "selected": selected,
+                    "default_profile": "balanced",
+                    "browser_imported": False,
+                    "profiles": {},
+                },
+                None,
+            )
+        return None, None
+    if deployment is None:
+        return None, None
+
+    state = routing_state(conn, deployment.default_profile)
+    locations = _locations(conn)
+    current_errors = routing_errors(settings.models)
+    profiles: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    active_rows: list[dict[str, Any]] | None = None
+    for profile in ("private", "balanced", "turbo"):
+        plan = plan_profile(settings, conn, profile, pin_owners=False)
+        rows = [
+            _assignment_row(
+                settings,
+                assignment.tag,
+                assignment.spec,
+                last_used=(
+                    recorded.get(assignment.tag.value)
+                    if profile == state.selected and not state.legacy_pending
+                    else None
+                ),
+                overridden=assignment.overridden,
+                source=assignment.source,
+                locations=locations,
+                error=_row_error(
+                    assignment.error,
+                    (
+                        current_errors.get(assignment.tag.value)
+                        if profile == state.selected
+                        else None
+                    ),
+                    target_of(settings.models, assignment.spec),
+                    live_targets,
+                ),
+                pending_model=assignment.pending_model,
+                location=assignment.location,
+            )
+            for assignment in plan
+        ]
+        profiles[profile] = {"assignments": rows}
+        if profile == state.selected and not state.legacy_pending:
+            active_rows = rows
+    return (
+        {
+            "enabled": True,
+            "selected": state.selected,
+            "default_profile": deployment.default_profile,
+            "browser_imported": state.browser_imported,
+            "profiles": profiles,
+        },
+        active_rows,
+    )
+
+
+def _row_error(
+    declared: str | None,
+    runtime: str | None,
+    target: str,
+    live_targets: set[str] | None,
+) -> str | None:
+    """Keep a deployment/account error ahead of a catalogue availability hint."""
+    if runtime:
+        return runtime
+    if declared:
+        return declared
+    if live_targets is not None and target not in live_targets:
+        return f"{target!r} is not currently available from Lemonade."
+    return None
+
+
 @router.get("/models", response_model=ModelStatus)
 def list_models(conn: Db, settings: Config) -> dict[str, Any]:
     from ...storage.model_routes_repo import ModelRoutesRepo
@@ -170,26 +359,113 @@ def list_models(conn: Db, settings: Config) -> dict[str, Any]:
     models = settings.models
     recorded = ModelRoutesRepo(conn).latest()
     stored = SettingsRepo(conn).assignment_overrides()
+    catalogue = _live_catalogue(settings)
+    live_targets = {entry.name for entry in catalogue} if catalogue is not None else None
+    routing, assignments = _routing_status(conn, settings, recorded, live_targets)
+    if assignments is None:
+        locations = _locations(conn)
+        from ...models.profile_routing import routing_errors
 
-    assignments: list[dict[str, Any]] = []
-    for tag in Tag:
-        spec = models.assignments[tag]
-        assignments.append(
-            {
-                "tag": tag.value,
-                "model": spec.model,
-                "target": target_for(models, tag),
-                "placement": "local" if spec.provider is Provider.LEMONADE else "cloud",
-                "last_used": _last_used(recorded.get(tag.value)),
-                "overridden": tag.value in stored,
-            }
-        )
+        errors = routing_errors(models)
+        assignments = [
+            _assignment_row(
+                settings,
+                tag,
+                models.assignments[tag],
+                last_used=recorded.get(tag.value),
+                overridden=tag.value in stored,
+                source="override" if tag.value in stored else "build",
+                locations=locations,
+                error=_row_error(
+                    None,
+                    errors.get(tag.value),
+                    target_for(models, tag),
+                    live_targets,
+                ),
+            )
+            for tag in Tag
+        ]
 
     return {
         "cloud_provider": models.cloud_provider_name,
         "assignments": assignments,
-        "available": _available(settings),
+        "available": _available_from_entries(settings, catalogue),
+        "routing": routing,
     }
+
+
+def _resolve_pending_profile(
+    conn: sqlite3.Connection, settings: Settings, profile: str,
+) -> None:
+    """Attempt imported choices only after that profile is active."""
+    from ...auth.secrets import SecretStore
+    from ...models.profile_routing import (
+        ProfileId,
+        pending_models,
+        record_pending_error,
+        resolve_pending_assignment,
+    )
+    from ..deps import lemonade_base_url
+
+    active = cast(ProfileId, profile)
+    pending = pending_models(conn, active)
+    if not pending:
+        return
+    try:
+        base_url = lemonade_base_url()
+    except HTTPException as exc:
+        message = f"Saved browser choice could not be verified: {exc.detail}"
+        for tag in pending:
+            record_pending_error(conn, active, tag, message)
+        return
+    lemonade_key = SecretStore().get("lemonade.api_key")
+    for name in pending:
+        resolve_pending_assignment(
+            settings,
+            conn,
+            active,
+            Tag(name),
+            base_url,
+            api_key=lemonade_key,
+        )
+
+
+@router.put("/models/profile", response_model=ModelStatus)
+def select_profile(
+    body: ModelProfileRequest, conn: Db, settings: Config,
+) -> dict[str, Any]:
+    """Persist and apply the profile that the user confirmed."""
+    from ...models.profile_routing import activate_profile
+
+    try:
+        activate_profile(settings, conn, body.profile)
+        _resolve_pending_profile(conn, settings, body.profile)
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    return list_models(conn, settings)
+
+
+@router.post("/models/profile/import", response_model=ModelStatus)
+def import_profile_preferences(
+    body: ModelProfileImportRequest, conn: Db, settings: Config,
+) -> dict[str, Any]:
+    """Atomically bridge the retired browser picker exactly once."""
+    from ...models.profile_routing import (
+        deployment_with_routing,
+        import_browser_preferences,
+        routing_state,
+    )
+
+    try:
+        import_browser_preferences(settings, conn, body.selected, body.overrides)
+        deployment = deployment_with_routing()
+        if deployment is not None:
+            _resolve_pending_profile(
+                conn, settings, routing_state(conn, deployment.default_profile).selected
+            )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    return list_models(conn, settings)
 
 
 @router.put("/models/{tag}", response_model=ModelStatus)
@@ -259,13 +535,13 @@ def _tag(tag: str) -> Tag:
 
 @router.delete("/models/{tag}", response_model=ModelStatus)
 def reset_model(tag: str, conn: Db, settings: Config) -> dict[str, Any]:
-    """Hand one task type back to the build's default model.
+    """Hand one task type back to its selected profile's supplied default.
 
     The in-app recovery for a stored assignment that no longer dispatches
     (issue #71). Unlike ``PUT`` it does not need Lemonade: the default is the
-    model the build ships with, and an unreachable sidecar must not be what
-    keeps someone on a broken choice. Idempotent -- resetting a tag that was
-    never overridden re-applies its default and answers 200.
+    model the deployment/build supplies, and an unreachable sidecar must not
+    be what keeps someone on a broken choice. Idempotent -- resetting a tag
+    that was never overridden re-applies its default and answers 200.
     """
     from ...models.assignments import reset
 

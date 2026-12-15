@@ -259,6 +259,33 @@ export function useResetModel() {
   });
 }
 
+/** Activate one persisted routing profile without replaying seven browser-side writes. */
+export function useSelectRoutingProfile() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (profile: string) => api.selectRoutingProfile(profile),
+    onSuccess: (status) => client.setQueryData(keys.models, status),
+    onError: (error, profile) => console.error("routing profile refused", profile, error),
+  });
+}
+
+/**
+ * Move legacy browser-only routing choices into the backend once.
+ *
+ * The backend records whether it has already imported them. Keeping that
+ * marker server-side means an old browser value cannot overwrite a selection
+ * a person makes after upgrading or on another desktop surface.
+ */
+export function useImportRoutingProfiles() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (preferences: { selected: string; overrides: Record<string, Record<string, string>> }) =>
+      api.importRoutingProfiles(preferences),
+    onSuccess: (status) => client.setQueryData(keys.models, status),
+    onError: (error) => console.error("routing profile import refused", error),
+  });
+}
+
 /** Token spend over the last `days` local days.
  *
  * Polled rather than invalidated on sync, because the expensive events are

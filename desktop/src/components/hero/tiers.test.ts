@@ -91,6 +91,11 @@ describe("tierOf with dots inside the model name", () => {
     expect(tierOf("amdonprem.GLM-5.3-Flash", "amdoai", "cloud")).toBe("onprem");
     expect(tierOf("amdoai.gpt-6-sol", "amdoai", "cloud")).toBe("cloud");
   });
+
+  it("uses a configured route location instead of provider-name inference", () => {
+    expect(tierOf("cos-gateway-abc.gpt-6.1-sol", "cos-gateway-abc", "cloud", "onprem")).toBe("onprem");
+    expect(tierOf("amdonprem.gpt-6.1-sol", "amdonprem", "cloud", "cloud")).toBe("cloud");
+  });
 });
 
 /**

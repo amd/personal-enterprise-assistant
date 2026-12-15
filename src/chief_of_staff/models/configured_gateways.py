@@ -283,6 +283,9 @@ def _reconcile(
 def refresh_running(settings: Settings) -> None:
     """Apply a local account change immediately when the managed sidecar is available."""
     from ..sidecar import build_supervisor
+    from .profile_routing import refresh_from_disk
+
+    refresh_from_disk(settings)
 
     try:
         active = build_supervisor(settings).find_existing()

@@ -165,13 +165,15 @@ class ModelRouter:
         max_tokens: int | None = None,
     ) -> Completion:
         """One completion, dispatched directly to the tag's assigned model."""
+        from .profile_routing import ensure_ready
+
+        spec = ensure_ready(self._settings, tag, self._base_url, api_key=self._api_key)
         # One read of the assignment table, not two. A reassignment landing
         # between reading the spec and deriving the target would send the new
         # model with the old `budget_param` and `tool_params` -- a 426, or the
         # tool-shape 400 issue #69 is about. The window was always narrow;
         # `reassign` now asks the deployment a question on the way through,
         # which makes it wider.
-        spec = self._settings.assignments[tag]
         target = target_of(self._settings, spec)
         base = (spec.host or self._base_url).rstrip("/")
         messages: list[dict[str, str]] = []

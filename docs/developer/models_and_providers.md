@@ -16,14 +16,15 @@ installation and use the model picker to select a model available to that instal
 Search embeddings are not a tag; they use `ModelSettings.embedding_model`
 (`nomic-embed-text-v1-GGUF` by default) on `/api/v1/embeddings`.
 
-All seven jobs start with the local `Qwen3-8B-GGUF` model. Private, Balanced and
-Turbo each remember their own per-job choices on this device.
+The build defaults all seven jobs to the local `Qwen3-8B-GGUF` model. A [deployment profile](../deployment_profiles.md#supply-routing-defaults) can supply different starting models for Private, Balanced and Turbo. Each profile remembers its own personal choices in the backend database. A personal choice takes precedence over the supplied default, which takes precedence over the build default. Startup restores the selected profile before scheduled work or CLI model calls begin.
 
 Assignments can be changed in **Settings → Models**, in Demo mode, or via
 `PUT /models/{tag}`. A change is checked against Lemonade's catalogue before it is
 stored, and is refused (`AssignmentRejected`) for a model that cannot serve the tag.
 `cos lemonade policy` prints the current table and confirms each model is still in
-the catalogue.
+the catalogue. Reset removes the selected profile's personal override and resolves its current supplied default. The app never writes to `deployment.json`.
+
+Each CLI process restores the saved routing choices when it starts. If a separate CLI process changes them while the desktop service is running, restart that service to apply the changes there too.
 
 ### Which cloud models can be called
 

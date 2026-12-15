@@ -3,10 +3,17 @@
 
 import { useState } from "react";
 import { ArrowsClockwise, Lightning, Lock, Scales, Warning } from "@phosphor-icons/react";
-import { useAssignModel, useModels, useResetModel, useUsage } from "../../hooks/useApi";
+import {
+  useAssignModel,
+  useModels,
+  useResetModel,
+  useSelectRoutingProfile,
+  useUsage,
+} from "../../hooks/useApi";
 import { beginProfileChange, setProfileApplying, useProfileApplying } from "../../hooks/useProfileApply";
 import { useSyncState } from "../SyncListener";
 import { activityLabel, ModelPanel } from "../ModelPanel";
+import { modelLabel } from "../modelLabel";
 import { Select, type SelectOption } from "../ui/Select";
 import { SkeletonLines } from "../ui/Skeleton";
 import { ErrorBanner } from "../ui/ErrorBanner";
@@ -14,7 +21,12 @@ import { ActivityLights } from "./ActivityLights";
 import { TokenBar } from "./TokenBar";
 import { useFlicker } from "./useFlicker";
 import { MachineArt } from "./art/MachineArt";
-import { needsChange, profileChanges, readPreferences, savePreferences } from "./routingPreferences";
+import {
+  needsChange,
+  profileChanges,
+  readPreferences,
+  savePreferences,
+} from "./routingPreferences";
 import {
   isFallbackOnly,
   JOB_ORDER,
@@ -52,6 +64,59 @@ const PROFILE_ICON: Record<ProfileId, typeof Lock> = {
   balanced: Scales,
   turbo: Lightning,
 };
+
+/** The optional extension served by a backend that owns routing profiles. */
+interface BackendRouting {
+  enabled: boolean;
+  selected: ProfileId;
+  default_profile: ProfileId;
+  /** True after the service has considered the browser-only preferences once. */
+  browser_imported?: boolean;
+}
+
+type RoutedAssignment = ModelAssignment & {
+  source?: "override" | "deployment" | "build";
+  available?: boolean;
+  error?: string | null;
+  location?: "local" | "onprem" | "cloud";
+  pending_model?: string | null;
+};
+
+type RoutedAvailableModel = AvailableModel & {
+  location?: "local" | "onprem" | "cloud";
+};
+
+function backendRouting(status: ModelStatus): BackendRouting | null {
+  const routing = (status as ModelStatus & { routing?: BackendRouting }).routing;
+  return routing?.enabled ? routing : null;
+}
+
+function profileOverrides(assignments: readonly ModelAssignment[]): Record<string, string> {
+  return Object.fromEntries(
+    assignments.filter((row) => row.overridden).map((row) => [row.tag, row.target]),
+  );
+}
+
+function tierForAssignment(row: ModelAssignment, cloudProvider?: string): Tier {
+  const routed = row as RoutedAssignment;
+  return tierOf(row.target, cloudProvider, row.placement, routed.location);
+}
+
+function assignmentSource(row: ModelAssignment | undefined): string | null {
+  const source = (row as RoutedAssignment | undefined)?.source;
+  if (source === "override") return "Personal choice";
+  if (source === "deployment") return "Installation default";
+  if (source === "build") return "App default";
+  return null;
+}
+
+function assignmentError(row: ModelAssignment | undefined): string | null {
+  return (row as RoutedAssignment | undefined)?.error?.trim() || null;
+}
+
+function pendingModel(row: ModelAssignment | undefined): string | null {
+  return (row as RoutedAssignment | undefined)?.pending_model?.trim() || null;
+}
 
 /** Keep empty endpoints visible while grouping jobs by their serving machine. */
 function groupByDisplayTier(
@@ -98,6 +163,7 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
   const { data, isLoading, error } = useModels();
   const assign = useAssignModel();
   const reset = useResetModel();
+  const selectProfile = useSelectRoutingProfile();
   const switchInProgress = useProfileApplying();
   const [pendingProfile, setPendingProfile] = useState<ProfileId | null>(null);
   const [pendingTag, setPendingTag] = useState<string | null>(null);
@@ -108,11 +174,15 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
   if (error || !data) return withEndpoints ? null : <ErrorBanner error={error} />;
 
   const status = data;
-  const prefs = readPreferences(status);
-  const profile = prefs.selected;
-  const overrides = prefs.overrides[profile] ?? {};
+  const routing = backendRouting(status);
+  // A connections-only installation can leave routing disabled, and older
+  // services can omit the extension. Preserve the existing browser-profile
+  // behavior for those responses; routed responses select a profile server-side.
+  const prefs = routing ? null : readPreferences(status);
+  const profile = routing?.selected ?? prefs?.selected ?? "balanced";
+  const overrides = routing ? profileOverrides(status.assignments) : (prefs?.overrides[profile] ?? {});
 
-  const unapplied = profileChanges(profile, prefs, status);
+  const unapplied = prefs ? profileChanges(profile, prefs, status) : [];
 
   async function writeTarget(tag: string, target: string | null) {
     const row = status.assignments.find((item) => item.tag === tag);
@@ -127,6 +197,20 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
   async function editJob(tag: string, model: string | null): Promise<void> {
     if (!beginProfileChange()) throw new Error("A model assignment is already in progress.");
     setPendingTag(tag);
+    if (routing) {
+      try {
+        await writeTarget(tag, model);
+        setApplyFailures((failures) => failures.filter((failure) => failure.tag !== tag));
+      } finally {
+        setPendingTag(null);
+        setProfileApplying(false);
+      }
+      return;
+    }
+    // The fallback path is only for an earlier service that does not yet own
+    // profiles. Its preferences remain browser-local until that service is
+    // upgraded and imports them through the one-time endpoint above.
+    if (!prefs) return;
     const next = { ...overrides };
     if (model === null) delete next[tag];
     else next[tag] = model;
@@ -151,6 +235,23 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
     setPendingProfile(id);
     setApplyFailures([]);
     setStorageError(null);
+    if (routing) {
+      try {
+        await selectProfile.mutateAsync(id);
+      } catch (error) {
+        setStorageError(error);
+      } finally {
+        setPendingTag(null);
+        setPendingProfile(null);
+        setProfileApplying(false);
+      }
+      return;
+    }
+    if (!prefs) {
+      setPendingProfile(null);
+      setProfileApplying(false);
+      return;
+    }
     const failures: ApplyFailure[] = [];
     try {
       savePreferences({ ...prefs, selected: id });
@@ -177,16 +278,22 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
     <div className={`flex flex-wrap items-center gap-1.5 ${withEndpoints ? "justify-center px-6 pt-4" : ""}`}>
       <ProfileRow
         active={profile}
+        defaultProfile={routing?.default_profile}
         applying={switchInProgress}
         pending={pendingProfile}
         onChoose={applyProfile}
       />
       {switchInProgress && (
         <span role="status" className="text-xs text-zinc-600 dark:text-ink-secondary">
-          {pendingTag ? `Updating ${activityLabel(pendingTag)}…` : "Updating model assignments…"}
+          {pendingTag ? `Updating ${activityLabel(pendingTag)}…` : pendingProfile ? `Switching to ${PROFILES[pendingProfile].label}…` : "Updating model assignments…"}
         </span>
       )}
       {storageError != null && <ErrorBanner error={storageError} />}
+      {routing && !switchInProgress && (
+        <span className="text-xs text-zinc-500 dark:text-ink-secondary">
+          {PROFILES[routing.default_profile].label} is the installation default.
+        </span>
+      )}
       {!switchInProgress && (unapplied.length > 0 || applyFailures.length > 0) && (
         <span role="status" className="flex items-center gap-1 text-xs text-warn">
           <Warning size={12} aria-hidden="true" />
@@ -237,16 +344,18 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
         pendingTag={pendingTag}
         pendingProfile={pendingProfile}
         overrides={overrides}
-        allLocal={data.assignments.every((row) => row.placement === "local") && !pendingProfile}
+        routingManaged={routing !== null}
+        allLocal={data.assignments.every((row) => row.placement === "local") && (!pendingProfile || routing !== null)}
         onAssign={editJob}
       />
     </section>
   );
 }
 
-function EndpointDetails({ data, profile, pendingTag, pendingProfile, overrides, allLocal, onAssign }: {
+function EndpointDetails({ data, profile, pendingTag, pendingProfile, overrides, routingManaged, allLocal, onAssign }: {
   allLocal: boolean;
   overrides: Record<string, string>;
+  routingManaged: boolean;
   onAssign: (tag: string, model: string) => Promise<void>;
   data: ModelStatus;
   profile: ProfileId;
@@ -256,6 +365,10 @@ function EndpointDetails({ data, profile, pendingTag, pendingProfile, overrides,
   const usage = useUsage(USAGE_DAYS);
   const sync = useSyncState();
   function tierFor(tag: string) {
+    if (routingManaged) {
+      const row = data.assignments.find((item) => item.tag === tag);
+      return row ? tierForAssignment(row, data.cloud_provider) : undefined;
+    }
     const custom = overrides[tag];
     if (custom && pendingProfile) {
       const placement = data.available?.find((model) => model.model === custom)?.placement;
@@ -263,7 +376,7 @@ function EndpointDetails({ data, profile, pendingTag, pendingProfile, overrides,
     }
     if (pendingProfile) return "local";
     const row = data.assignments.find((item) => item.tag === tag);
-    return row ? tierOf(row.target, data.cloud_provider, row.placement) : undefined;
+    return row ? tierForAssignment(row, data.cloud_provider) : undefined;
   }
   const groups = groupByDisplayTier(data.assignments, tierFor);
   const running = runningTags(sync.live?.stages);
@@ -332,6 +445,7 @@ function EndpointDetails({ data, profile, pendingTag, pendingProfile, overrides,
  * Turbo, exactly one pressed when the live assignments match its table. */
 function ProfileRow({
   active,
+  defaultProfile,
   applying,
   pending,
   onChoose,
@@ -340,6 +454,7 @@ function ProfileRow({
   // for, seeded to the shipped default, so exactly one segment is always
   // pressed.
   active: ProfileId;
+  defaultProfile?: ProfileId;
   applying: boolean;
   /**
    * The profile being applied right now, or null -- which segment spins.
@@ -380,6 +495,7 @@ function ProfileRow({
             aria-pressed={pressed}
             disabled={applying}
             onClick={() => onChoose(id)}
+            title={defaultProfile === id ? "Installation default" : undefined}
             // Light keeps the inverted chip; dark uses a softer fill and an
             // accessible ring so selection stays distinct from pointer hover.
             className={`flex items-center gap-2 rounded-lg px-4 py-1.5 text-sm font-semibold transition-colors disabled:pointer-events-none disabled:opacity-60 ${
@@ -394,6 +510,7 @@ function ProfileRow({
               className={pending === id ? "animate-spin" : ""}
             />
             {PROFILES[id].label}
+            {defaultProfile === id && <span className="sr-only"> installation default</span>}
           </button>
         );
       })}
@@ -630,6 +747,10 @@ function JobsRow({
   const busy = useProfileApplying();
   const [failure, setFailure] = useState<string | null>(null);
   const pending = applying;
+  const source = assignmentSource(row);
+  const serverError = assignmentError(row);
+  const savedChoice = pendingModel(row);
+  const notice = failure || serverError;
 
   // `className="contents"` rather than a real box: the `<li>` still carries
   // list semantics (so `.closest("li")` keeps working, and `role="list"`/
@@ -665,12 +786,17 @@ function JobsRow({
         >
           {activityLabel(tag)}
         </span>
-        {failure && (
+        {source && (
+          <span className="shrink-0 text-xs text-zinc-500 dark:text-ink-secondary" title={source}>
+            {source}
+          </span>
+        )}
+        {notice && (
           <span
             role="img"
             className="shrink-0 text-warn"
-            aria-label={failure}
-            title={failure}
+            aria-label={notice}
+            title={notice}
           >
             <Warning size={12} aria-hidden="true" />
           </span>
@@ -710,8 +836,14 @@ function JobsRow({
           <Select
             value={row.target}
             options={choices}
+            display={savedChoice ? (
+              <span className="flex min-w-0 items-center gap-1 text-warn" title={`Saved choice awaiting verification: ${savedChoice}`}>
+                <span className="truncate font-mono">{modelLabel(savedChoice)}</span>
+                <Warning size={11} aria-hidden="true" className="shrink-0" />
+              </span>
+            ) : undefined}
             onChange={(model) => {
-              if (model !== row.target) {
+              if (needsChange(row, model)) {
                 setFailure(null);
                 void onAssign(tag, model).catch((error) => setFailure(refusalReason(error, tag)));
               }
@@ -721,6 +853,8 @@ function JobsRow({
             // one's rollback would store an assignment nobody made.
             disabled={busy}
             ariaLabel={`Model assigned to ${tag}`}
+            ariaDescription={`Full model ID: ${row.target}`}
+            title={row.target}
             className="min-w-0 flex-1 font-mono text-xs text-zinc-500 dark:text-ink-secondary"
           />
         </span>
@@ -781,12 +915,18 @@ function modelOptions(
   cloudProvider?: string,
 ): SelectOption[] {
   // An assignment can outlive its catalogue entry. Keep its registry name selectable.
-  const placements = new Map(assignments.map((row) => [row.target, row.placement]));
-  for (const row of available ?? []) placements.set(row.model, row.placement);
+  const placements = new Map(assignments.map((row) => [row.target, {
+    placement: row.placement,
+    location: (row as RoutedAssignment).location,
+  }]));
+  for (const row of available ?? []) placements.set(row.model, {
+    placement: row.placement,
+    location: (row as RoutedAvailableModel).location,
+  });
 
-  const rows = Array.from(placements, ([model, placement]) => ({
+  const rows = Array.from(placements, ([model, details]) => ({
     model,
-    tier: tierOf(model, cloudProvider, placement),
+    tier: tierOf(model, cloudProvider, details.placement, details.location),
   }))
     .sort((a, b) => {
       const byTier = TIER_ORDER.indexOf(a.tier) - TIER_ORDER.indexOf(b.tier);
@@ -794,6 +934,9 @@ function modelOptions(
     });
   return rows.map((row, index) => ({
     value: row.model,
+    label: modelLabel(row.model),
+    ariaLabel: row.model,
+    title: row.model,
     hint: TIER_META[row.tier].name,
     dividedAbove: index > 0 && row.tier !== rows[index - 1].tier,
   }));

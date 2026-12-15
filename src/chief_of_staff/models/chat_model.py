@@ -41,7 +41,7 @@ from langchain_openai import ChatOpenAI
 from ..config import ModelSettings, Tag, get_settings
 from ..errors import ConfigError
 from ..events import emit
-from .catalogue import target_for
+from .catalogue import target_of
 
 # What `route_of` reports instead of a matched rule, now that there is no rule
 # to match -- just confirmation that a model answered at all. `DEFAULT_RULE`
@@ -66,14 +66,17 @@ def build_chat_model(
     """A chat model for ``tag``, dispatched directly and safe to bind tools to."""
     if not base_url:
         raise ConfigError("No Lemonade base URL. Is the sidecar running?")
-    spec = settings.assignments[tag]
+    from .profile_routing import ensure_ready
+
+    spec = ensure_ready(settings, tag, base_url, api_key=api_key)
+    target = target_of(settings, spec)
     base_url = spec.host or base_url
     if prepare_models:
         from .activities import activities_for, job_requirement
 
         activities_for(base_url, api_key=api_key).wait(
             job_requirement(
-                target_for(settings, tag), spec, settings.assignments[Tag.CHAT], tag,
+                target, spec, settings.assignments[Tag.CHAT], tag,
                 get_settings().lemonade.chat_context_size,
             ),
             timeout=timeout,
@@ -86,7 +89,7 @@ def build_chat_model(
     return ChatOpenAI(
         base_url=f"{base_url.rstrip('/')}/api/v1",
         api_key=api_key or "not-required",  # type: ignore[arg-type]
-        model=target_for(settings, tag),
+        model=target,
         temperature=temperature,
         timeout=timeout,
         extra_body=extra,

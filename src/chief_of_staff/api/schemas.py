@@ -736,12 +736,23 @@ class ModelAssignment(BaseModel):
     # ``api/routes/models.py``).
     target: str
     placement: Literal["local", "cloud"]
+    # Physical location is richer than placement. Cloud placement can point
+    # at a declared on-prem gateway route; unknown providers remain cloud.
+    # Older API producers did not attach physical location. Keep that
+    # absence distinct from a proven local model so clients can retain their
+    # established placement fallback during an upgrade.
+    location: Literal["local", "cloud", "onprem"] | None = None
     last_used: RouteUse | None
     # Whether a stored choice exists for this tag, i.e. whether
     # ``DELETE /models/{tag}`` would change anything. True also for a stored
     # row ``hydrate`` refused (issue #71) -- the tag already runs on the build
     # default then, and the reset is what clears the dead row.
     overridden: bool = False
+    source: Literal["build", "deployment", "override"] = "build"
+    error: str | None = None
+    # A one-time browser import keeps old names until the normal assignment
+    # path can validate them. The active target stays fail-safe meanwhile.
+    pending_model: str | None = None
 
 class AvailableModel(BaseModel):
     """A model a tag could be moved to, as opposed to one already assigned.
@@ -766,6 +777,7 @@ class AvailableModel(BaseModel):
 
     model: str
     placement: Literal["local", "cloud"]
+    location: Literal["local", "cloud", "onprem"] | None = None
     recipe: str
     downloaded: bool
 
@@ -785,6 +797,31 @@ class ModelAssignmentRequest(BaseModel):
     model: str
 
 
+class ModelProfileRequest(BaseModel):
+    """The server-owned profile that schedules and dispatches work."""
+
+    profile: Literal["private", "balanced", "turbo"]
+
+
+class ModelProfileImportRequest(BaseModel):
+    """One-time transfer of the prior browser-only profile preferences."""
+
+    selected: Literal["private", "balanced", "turbo"]
+    overrides: dict[str, dict[str, str]] = Field(default_factory=dict)
+
+
+class RoutingProfileStatus(BaseModel):
+    assignments: list[ModelAssignment]
+
+
+class RoutingStatus(BaseModel):
+    enabled: bool
+    selected: Literal["private", "balanced", "turbo"]
+    default_profile: Literal["private", "balanced", "turbo"]
+    browser_imported: bool
+    profiles: dict[str, RoutingProfileStatus]
+
+
 class ModelStatus(BaseModel):
     cloud_provider: str
     assignments: list[ModelAssignment]
@@ -792,6 +829,7 @@ class ModelStatus(BaseModel):
     # "there are none", and the UI is expected to fall back rather than
     # present an empty picker as the truth.
     available: list[AvailableModel]
+    routing: RoutingStatus | None = None
 
 
 # System -------------------------------------------------------------------

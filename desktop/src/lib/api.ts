@@ -481,6 +481,24 @@ export const api = {
   // it was stored; the reply is the whole status, same as `assignModel`.
   resetModel: (tag: string) =>
     request<ModelStatus>(`/models/${tag}`, { method: "DELETE" }),
+  // Activating a profile is one server-side operation. The service applies
+  // the saved choices before answering, so scheduled work and the desktop
+  // always see the same assignment table.
+  selectRoutingProfile: (profile: string) =>
+    request<ModelStatus>("/models/profile", {
+      method: "PUT",
+      body: JSON.stringify({ profile }),
+    }),
+  // Older desktop builds kept these choices in browser storage. The endpoint
+  // owns the one-time marker and leaves the browser copy in place until it
+  // has accepted the complete set.
+  importRoutingProfiles: (preferences: {
+    selected: string;
+    overrides: Record<string, Record<string, string>>;
+  }) => request<ModelStatus>("/models/profile/import", {
+    method: "POST",
+    body: JSON.stringify(preferences),
+  }),
   usage: (days = 7) => request<UsageReport>(`/usage?days=${days}`, undefined, USAGE_TIMEOUT_MS),
   // Sync runs and chat turns in one list, newest first, each with its stage
   // breakdown. One endpoint rather than two because "what has this been doing"
