@@ -1,12 +1,13 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { formatDuration } from "../lib/time";
 import { useModels, useUsage } from "../hooks/useApi";
+import { api } from "../lib/api";
 import { PLACEMENT_FILL, activityLabel } from "./ModelPanel";
 import { HoverCard } from "./ui/HoverCard";
-import type { UsageByTag, UsageReport, UsageTotals } from "../lib/types";
+import type { UsageByTag, UsageExport, UsageReport, UsageTotals } from "../lib/types";
 
 /**
  * How the window's token spend split between the cloud and this machine.
@@ -43,6 +44,26 @@ import type { UsageByTag, UsageReport, UsageTotals } from "../lib/types";
  */
 export function UsageBar() {
   const { data, isLoading, isError, refetch, isFetching } = useUsage();
+  // The hover card unmounts when it closes. Keep a completed export visible
+  // when someone reopens the card to copy its saved path.
+  const [exportResult, setExportResult] = useState<ExportResult>("idle");
+  // `aria-disabled` keeps the focused button in the card. A ref closes the
+  // small gap before React renders its pending state, when a second click can
+  // otherwise start a second file export.
+  const exportInFlight = useRef(false);
+
+  async function exportCsv(): Promise<void> {
+    if (exportInFlight.current) return;
+    exportInFlight.current = true;
+    setExportResult("saving");
+    try {
+      setExportResult(await api.exportUsage());
+    } catch {
+      setExportResult("failed");
+    } finally {
+      exportInFlight.current = false;
+    }
+  }
 
   // Three rows exactly as tall as each other, whatever the state, so nothing
   // below the strip moves when it loads, fails, or recovers.
@@ -93,15 +114,23 @@ export function UsageBar() {
       title={`Token usage -- ${data.days} day${data.days === 1 ? "" : "s"}`}
       width={380}
       className="block"
-      trigger={
-        <Frame>
-          <Header window={label} />
-          <Track cloudPct={cloudPct} localPct={localPct} />
-          <Caption cloudPct={cloudPct} localPct={localPct} />
-        </Frame>
-      }
+      stickyOnClick
+      trigger={(disclosure) => (
+        <button
+          type="button"
+          {...disclosure}
+          aria-label={`Token usage for ${label}. Open details and weekly CSV export.`}
+          className="block w-full rounded-md border-0 bg-transparent p-0 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-700 dark:focus-visible:outline-control"
+        >
+          <Frame>
+            <Header window={label} />
+            <Track cloudPct={cloudPct} localPct={localPct} />
+            <Caption cloudPct={cloudPct} localPct={localPct} />
+          </Frame>
+        </button>
+      )}
     >
-      <UsageDetail report={data} />
+      <UsageDetail report={data} exportResult={exportResult} onExport={exportCsv} />
     </HoverCard>
   );
 }
@@ -227,7 +256,17 @@ const missingTiming = "No call timings are available for this period.";
 const missingTask = "No token records for this task during this period.";
 const timingHistory = `Versions before ${timingSince} didn't record call durations.`;
 
-function UsageDetail({ report }: { report: UsageReport }) {
+function UsageDetail({
+  report,
+  exportResult,
+  onExport,
+}: {
+  report: UsageReport;
+  exportResult: ExportResult;
+  onExport: () => Promise<void>;
+}) {
+  const saving = exportResult === "saving";
+
   return (
     <div className="text-xs">
       <Section title="Token records" description="Model calls and tokens grouped by where the model ran. Each call also appears under By task.">
@@ -247,9 +286,49 @@ function UsageDetail({ report }: { report: UsageReport }) {
       >
         <TagTable report={report} />
       </Section>
+      <Section
+        title="Weekly CSV"
+        description="Save last week's token records by task and location to Downloads."
+        className="border-t border-zinc-100 dark:border-separator"
+      >
+        <p className="text-zinc-500 dark:text-ink-secondary">
+          Last completed week · Monday–Sunday (UTC)
+        </p>
+        <button
+          type="button"
+          aria-disabled={saving}
+          onClick={() => void onExport()}
+          className={`mt-2 rounded-md border border-zinc-500 px-3 py-1.5 font-medium text-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-700 dark:border-control dark:text-ink-primary dark:focus-visible:outline-control ${
+            saving ? "cursor-default opacity-50" : "hover:text-accent-ink"
+          }`}
+        >
+          {saving ? "Exporting…" : "Export CSV"}
+        </button>
+        {typeof exportResult === "object" && (
+          <p role="status" className="mt-2 text-zinc-600 dark:text-ink-secondary">
+            Saved weekly export for {exportResult.week_start} through {previousUtcDay(exportResult.week_end)}.
+            <span className="mt-1 block select-text break-all font-mono">{exportResult.path}</span>
+          </p>
+        )}
+        {exportResult === "failed" && (
+          <p role="alert" className="mt-2 text-rose-700 dark:text-rose-400">
+            Could not export the weekly CSV. Check Downloads before trying again.
+          </p>
+        )}
+      </Section>
     </div>
   );
 }
+
+/** The server returns a half-open UTC interval. Keep the subtraction in UTC so
+ * a browser west of UTC cannot label the saved Sunday as Saturday. */
+function previousUtcDay(exclusiveEnd: string): string {
+  const date = new Date(`${exclusiveEnd}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() - 1);
+  return date.toISOString().slice(0, 10);
+}
+
+type ExportResult = "idle" | "saving" | "failed" | UsageExport;
 
 function Section({
   title,

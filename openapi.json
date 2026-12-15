@@ -330,6 +330,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -3583,6 +3584,38 @@
           "local"
         ],
         "title": "UsageDay",
+        "type": "object"
+      },
+      "UsageExport": {
+        "description": "A completed UTC-week ledger snapshot saved into Downloads.",
+        "properties": {
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "report_id": {
+            "title": "Report Id",
+            "type": "string"
+          },
+          "week_end": {
+            "description": "Exclusive end of the Monday-to-Monday UTC week.",
+            "format": "date",
+            "title": "Week End",
+            "type": "string"
+          },
+          "week_start": {
+            "format": "date",
+            "title": "Week Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "week_start",
+          "week_end",
+          "report_id"
+        ],
+        "title": "UsageExport",
         "type": "object"
       },
       "UsageModel": {
@@ -7086,6 +7119,33 @@
           }
         ],
         "summary": "Usage",
+        "tags": [
+          "usage"
+        ]
+      }
+    },
+    "/usage/export": {
+      "post": {
+        "description": "Save the most recently completed UTC-week ledger snapshot as CSV.",
+        "operationId": "export_weekly_usage_usage_export_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsageExport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Export Weekly Usage",
         "tags": [
           "usage"
         ]

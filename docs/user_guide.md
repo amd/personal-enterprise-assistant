@@ -61,3 +61,24 @@ Mail, Calendar and Teams need no setup beyond signing in.
 [Create a project](projects.md) · [Move tasks between projects](task_projects.md) · [Improve automatic matching](project_instructions.md)
 
 For the alternate, at-a-glance layout, see [Demo mode](demo_mode.md).
+
+## Export weekly token usage
+
+Open the **Tokens** hover beneath **Jobs**, then select **Export CSV**. You can also reach Tokens with the keyboard and press Tab to reach the export button. The app saves the file in your Downloads folder and shows its path.
+
+Each export covers the most recently completed Monday–Sunday week in UTC. The CSV records the inclusive `week_start` and exclusive `week_end_exclusive`, so exports from different time zones use the same reporting period. The hover's figures keep their displayed local date range.
+
+The CSV contains exact counts from this app's usage ledger, grouped by job and recorded local or cloud placement. Each row carries the following measures.
+
+| Column | Meaning |
+| --- | --- |
+| `units` | Recorded units of work. A chat turn is one unit even when it makes several calls. |
+| `calls` | Recorded model calls. |
+| `input_tokens` | All input tokens, including any cached input. |
+| `cached_input_tokens` | The cached portion of input reported by the model. Zero can also mean the model did not report it. |
+| `output_tokens` | Output tokens. |
+| `total_tokens` | Input plus output. Cached input is already included. |
+
+A week with no recorded usage has one row with empty job and placement fields and zero counts. Exports contain no account names, source text, or conversation IDs. The `source_id` identifies the local app database and stays the same across exports.
+
+To combine files in a spreadsheet, keep one complete file for each `report_id`. Repeated exports of the same database and week share that ID. If their contents differ, keep the file with the latest `exported_at` value and replace all rows from the earlier file. Then combine the retained rows and sum the numeric columns by week, source, job, or placement. Keep `source_id` when matching a shared file to its sender. Resetting the app database creates a new source ID.

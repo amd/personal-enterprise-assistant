@@ -21,6 +21,7 @@ import type {
   SupportLogExport,
   TaskDetail,
   TaskRow,
+  UsageExport,
   UsageReport,
   VoiceAsrDownload,
   VoiceAsrModels,
@@ -379,6 +380,9 @@ export const api = {
   // A dropped response may still have created a file in Downloads.
   exportSupportLogs: () =>
     request<SupportLogExport>("/support/logs/export", { method: "POST" }, 30_000, false),
+  // A dropped response may still have created a CSV in Downloads.
+  exportUsage: () =>
+    request<UsageExport>("/usage/export", { method: "POST" }, 30_000, false),
   sources: () => request<{ sources: SourceState[]; timezone: string; briefing_hour: number }>("/sources"),
 
   briefing: () => request<Briefing>("/briefing"),

@@ -45,15 +45,17 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import ValidationError
 
 from ...config import Settings
+from ...downloads import downloads_dir as _downloads
 from ...models.usage_log import LogReport
 from ...storage.token_usage_repo import UsageUnit
 from ...time_utils import isoformat, utc_now
+from ...usage_export import export_usage
 from ..deps import Config, Db
-from ..schemas import CallMetrics, UsageReport
+from ..schemas import CallMetrics, UsageExport, UsageReport
 
 router = APIRouter(tags=["usage"])
 
@@ -305,6 +307,21 @@ def _cross_check(log: LogReport, ledger_cloud_input: int) -> dict[str, Any]:
         # would assert an equality that was never true.
         "cloud_input_token_delta": log.cloud.input_tokens - ledger_cloud_input,
     }
+
+
+@router.post("/usage/export", response_model=UsageExport)
+def export_weekly_usage(conn: Db) -> UsageExport:
+    """Save the most recently completed UTC-week ledger snapshot as CSV."""
+    try:
+        exported = export_usage(conn, _downloads())
+    except OSError as exc:
+        raise HTTPException(500, "Could not save usage export to Downloads.") from exc
+    return UsageExport(
+        path=str(exported.path),
+        week_start=exported.week_start,
+        week_end=exported.week_end,
+        report_id=exported.report_id,
+    )
 
 
 @router.get("/usage", response_model=UsageReport)
