@@ -316,7 +316,6 @@ def test_every_warning_site_resolves_through_the_tone_token() -> None:
         # Moved out of ChatPanel by #112: the panel is the composer now, and
         # the bubble that carries this warning is a stream entry.
         "components/stream/ChatExchangeEntry.tsx": ("reply may not have used the assigned model"),
-        "components/UsageBar.tsx": "fell-through counter",
         "components/views/SettingsView.tsx": "ASR model-state notices",
     }
     missing = []
