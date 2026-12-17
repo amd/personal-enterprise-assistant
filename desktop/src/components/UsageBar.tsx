@@ -280,9 +280,7 @@ function windowLabel(report: UsageReport): string {
 const timingSince = "0.3.7";
 const recordHelp = `Model calls in token records, including calls from versions before ${timingSince}. Tools are counted separately.`;
 const durationHelp = "Each call contributes its full duration, even when calls overlap. Time between calls is excluded.";
-const missingTiming = "No call timings are available for this period.";
 const missingTask = "No token records for this task during this period.";
-const timingHistory = `Versions before ${timingSince} didn't record call durations.`;
 
 function UsageDetail({ report }: { report: UsageReport }) {
   return (
@@ -292,7 +290,6 @@ function UsageDetail({ report }: { report: UsageReport }) {
       </Section>
       <Section
         title="Timed calls"
-        description={`${report.call_metrics ? "Time spent on model and tool calls." : missingTiming} ${timingHistory}`}
         className="border-t border-zinc-100 dark:border-separator"
       >
         <CallMetrics metrics={report.call_metrics} />
@@ -315,7 +312,7 @@ function Section({
   children,
 }: {
   title: string;
-  description: string;
+  description?: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -385,47 +382,34 @@ function Totals({ report }: { report: UsageReport }) {
  * is intentionally excluded.
  */
 function CallMetrics({ metrics: measured }: { metrics: UsageReport["call_metrics"] }) {
-  const failures: Array<[string, number]> = [];
-  if (measured && measured.inference_calls.failed > 0) failures.push(["inference", measured.inference_calls.failed]);
-  if (measured && measured.tool_calls.failed > 0) failures.push(["tool", measured.tool_calls.failed]);
-
   return (
-    <div>
-      <table className="w-full">
-        <thead>
-          <tr className="border-b border-zinc-100 dark:border-separator text-zinc-500 dark:text-ink-secondary">
-            <th title="Inference means a model request. Tools are actions the agent runs." scope="col" className="py-1 text-left font-medium">
-              Kind
-            </th>
-            <th title="Each timed call counts once, including failed calls. One chat turn can make several calls." scope="col" className="py-1 pl-3 text-right font-medium">
-              Count
-            </th>
-            <th title={durationHelp} scope="col" className="py-1 pl-3 text-right font-medium">
-              Total time
-            </th>
-          </tr>
-        </thead>
-        <tbody className="text-zinc-600 dark:text-ink-secondary">
-          <CallMetricRow
-            label="Inference"
-            description="Timed model requests, including failures and requests without token records. A retry inside one request stays part of that request."
-            metric={measured?.inference_calls}
-          />
-          <CallMetricRow
-            label="Tools"
-            description="Timed tool executions. Running the same tool twice counts twice. Tool calls are separate from model calls."
-            metric={measured?.tool_calls}
-          />
-        </tbody>
-      </table>
-      {failures.length > 0 && (
-        <p className="mt-1 text-warn">
-          {failures
-            .map(([kind, count]) => `${count} failed ${kind} call${count === 1 ? "" : "s"}`)
-            .join(", ")} included.
-        </p>
-      )}
-    </div>
+    <table className="w-full">
+      <thead>
+        <tr className="border-b border-zinc-100 dark:border-separator text-zinc-500 dark:text-ink-secondary">
+          <th title="Inference means a model request. Tools are actions the agent runs." scope="col" className="py-1 text-left font-medium">
+            Kind
+          </th>
+          <th scope="col" className="py-1 pl-3 text-right font-medium">
+            Count
+          </th>
+          <th title={durationHelp} scope="col" className="py-1 pl-3 text-right font-medium">
+            Total time
+          </th>
+        </tr>
+      </thead>
+      <tbody className="text-zinc-600 dark:text-ink-secondary">
+        <CallMetricRow
+          label="Inference"
+          description="Timed model requests."
+          metric={measured?.inference_calls}
+        />
+        <CallMetricRow
+          label="Tools"
+          description="Timed tool executions. Running the same tool twice counts twice. Tool calls are separate from model calls."
+          metric={measured?.tool_calls}
+        />
+      </tbody>
+    </table>
   );
 }
 
@@ -438,23 +422,18 @@ function CallMetricRow({
   description: string;
   metric?: NonNullable<UsageReport["call_metrics"]>["inference_calls"];
 }) {
-  const kind = label === "Inference" ? "model" : "tool";
   const ms = metric?.duration_ms;
-  const calls = metric && `${metric.count.toLocaleString()} ${kind} call${metric.count === 1 ? "" : "s"}`;
   return (
     <tr>
       <th scope="row" title={description} className="py-0.5 text-left font-normal text-zinc-500 dark:text-ink-secondary">
         {label}
       </th>
-      <td
-        className="py-0.5 pl-3 text-right tabular-nums"
-        title={metric ? `${calls} timed, ${metric.failed.toLocaleString()} failed.` : missingTiming}
-      >
+      <td className="py-0.5 pl-3 text-right tabular-nums">
         {metric?.count.toLocaleString() ?? "\u2014"}
       </td>
       <td
         className="py-0.5 pl-3 text-right tabular-nums"
-        title={metric ? `${metric.duration_ms.toLocaleString()} ms across ${calls}.` : missingTiming}
+        title={ms === undefined ? undefined : `${ms.toLocaleString()} ms`}
       >
         {ms === undefined ? "\u2014" : ms < 1_000 ? `${ms}ms` : formatDuration(ms)}
       </td>
@@ -537,71 +516,54 @@ function TagTable({ report }: { report: UsageReport }) {
   const extra = report.by_tag.filter((row) => !assigned.includes(row.tag));
 
   return (
-    <div>
-      <table className="w-full">
-        {/* The same answer the totals table gives: name each column once in a
-            header rather than per row. It also names the last one -- the token
-            figure was a bare number with nothing saying what it counted -- and
-            lets the calls column drop the word "calls" it was repeating on
-            every row, so this is less ink on screen, not more. */}
-        <thead>
-          <tr className="border-b border-zinc-100 dark:border-separator text-zinc-500 dark:text-ink-secondary">
-            <th title="The activity the model performed." scope="col" className="py-1 text-left font-medium">
-              Task
-            </th>
-            <th title="Where the model ran. A task that used both locations has two rows." scope="col" className="py-1 pl-3 text-left font-medium">
-              Location
-            </th>
-            <th title="Model calls in token records for this task and location. These add up to the Model calls above." scope="col" className="py-1 pl-3 text-right font-medium">
-              Model calls
-            </th>
-            <th title="Input plus output tokens. Cached input is already included." scope="col" className="py-1 pl-3 text-right font-medium">
-              Tokens
-            </th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-zinc-100 dark:divide-separator">
-          {assigned.map((tag) => {
-            const rows = report.by_tag.filter((row) => row.tag === tag);
-            return rows.length
-              ? rows.map((row) => <TagRow key={`${tag}:${row.placement}`} tag={tag} row={row} />)
-              : <TagRow key={tag} tag={tag} row={undefined} />;
-          })}
-          {extra.map((row) => (
-            <TagRow key={`${row.tag}:${row.placement}`} tag={row.tag} row={row} unassigned={assigned.length > 0} />
-          ))}
-        </tbody>
-      </table>
-      {/* The assignments are what names the tags; with `GET /models` down
-          there is no list to lay the rows against, so say that rather than
-          presenting `by_tag` alone as if it were the whole set. */}
-      {assigned.length === 0 && (
-        <p className="mt-1 text-zinc-500 dark:text-ink-secondary">
-          Showing tasks with token records. Model assignments are unavailable.
-        </p>
-      )}
-    </div>
+    <table className="w-full">
+      {/* The same answer the totals table gives: name each column once in a
+          header rather than per row. It also names the last one -- the token
+          figure was a bare number with nothing saying what it counted -- and
+          lets the calls column drop the word "calls" it was repeating on
+          every row, so this is less ink on screen, not more. */}
+      <thead>
+        <tr className="border-b border-zinc-100 dark:border-separator text-zinc-500 dark:text-ink-secondary">
+          <th title="The activity the model performed." scope="col" className="py-1 text-left font-medium">
+            Task
+          </th>
+          <th title="Where the model ran. A task that used both locations has two rows." scope="col" className="py-1 pl-3 text-left font-medium">
+            Location
+          </th>
+          <th title="Model calls in token records for this task and location. These add up to the Model calls above." scope="col" className="py-1 pl-3 text-right font-medium">
+            Model calls
+          </th>
+          <th title="Input plus output tokens. Cached input is already included." scope="col" className="py-1 pl-3 text-right font-medium">
+            Tokens
+          </th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-zinc-100 dark:divide-separator">
+        {assigned.map((tag) => {
+          const rows = report.by_tag.filter((row) => row.tag === tag);
+          return rows.length
+            ? rows.map((row) => <TagRow key={`${tag}:${row.placement}`} tag={tag} row={row} />)
+            : <TagRow key={tag} tag={tag} row={undefined} />;
+        })}
+        {extra.map((row) => (
+          <TagRow key={`${row.tag}:${row.placement}`} tag={row.tag} row={row} />
+        ))}
+      </tbody>
+    </table>
   );
 }
 
 function TagRow({
   tag,
   row,
-  unassigned = false,
 }: {
   tag: string;
   row: UsageByTag | undefined;
-  unassigned?: boolean;
 }) {
   return (
     <tr className="align-baseline" title={row ? undefined : missingTask}>
       <th scope="row" className="py-0.5 text-left font-normal text-zinc-600 dark:text-ink-secondary">
         {activityLabel(tag)}
-        {unassigned && (
-          <span className="ml-1 text-zinc-400 dark:text-ink-secondary" title="No model assignment for this task">
-            (unassigned)
-          </span>
-        )}
       </th>
       {row ? (
         <>
@@ -627,17 +589,6 @@ function TagRow({
             title={`${row.input_tokens.toLocaleString()} input + ${row.output_tokens.toLocaleString()} output. Input includes ${row.cached_input_tokens.toLocaleString()} reported cached tokens.`}
           >
             {(row.input_tokens + row.output_tokens).toLocaleString()}
-            {/* Only when it happened. A fall-through is the router not
-                dispatching where the policy said, so it is spend on the wrong
-                model -- worth a word; a zero is just the normal case. */}
-            {row.fell_through > 0 && (
-              <span
-                className="ml-1 text-warn"
-                title={`${row.fell_through} call(s) fell through to the default model`}
-              >
-                !{row.fell_through}
-              </span>
-            )}
           </td>
         </>
       ) : (
