@@ -54,7 +54,7 @@ async function openUsage(report: object) {
 }
 
 describe("UsageBar observed calls", () => {
-  it("shows observed inference and tool counts, summed duration, failures, and exact durations", async () => {
+  it("shows counts and durations without failure messages", async () => {
     const dialog = await openUsage({
       ...BASE_REPORT,
       call_metrics: {
@@ -65,18 +65,14 @@ describe("UsageBar observed calls", () => {
     });
 
     expect(within(dialog).queryByText(/stages/i)).toBeNull();
-    expect(within(dialog).getByText("Timed calls").title).toBe(
-      "Time spent on model and tool calls. Versions before 0.3.7 didn't record call durations.",
-    );
-    expect(within(dialog).getByText("Count").title).toContain("failed");
     expect(within(dialog).getByText("Total time").title).toContain("overlap");
     const inference = within(dialog).getByRole("row", { name: /Inference 3 1\.9s/ });
     const tools = within(dialog).getByRole("row", { name: /Tools 1,200 2m 0s/ });
-    expect(within(inference).getByText("3").title).toContain("3 model calls");
-    expect(within(tools).getByText("1,200").title).toContain("1,200 tool calls");
-    expect(within(tools).getByText("2m 0s").title).toContain("119,999 ms across 1,200 tool calls");
-    expect(within(inference).getByText("1.9s").title).toContain("1,850 ms across 3 model calls");
-    expect(within(dialog).getByText("1 failed inference call, 2 failed tool calls included.")).toBeTruthy();
+    expect(within(tools).getByText("2m 0s").title).toBe("119,999 ms");
+    expect(within(inference).getByText("1.9s").title).toBe("1,850 ms");
+    expect(within(dialog).queryByText(/failed/i)).toBeNull();
+    expect(dialog.querySelector('[title*="failed" i]')).toBeNull();
+    expect(within(dialog).queryByText(/model assignments are unavailable/i)).toBeNull();
   });
 
   it("keeps both placements and separates token records from timing coverage", async () => {
@@ -85,7 +81,7 @@ describe("UsageBar observed calls", () => {
     const dialog = await openUsage({
       ...BASE_REPORT, local,
       by_tag: [
-        { ...BASE_REPORT.cloud, tag: "chat", placement: "cloud" },
+        { ...BASE_REPORT.cloud, tag: "chat", placement: "cloud", fell_through: 1 },
         { ...local, tag: "chat", placement: "local" },
       ],
       call_metrics: {
@@ -99,7 +95,6 @@ describe("UsageBar observed calls", () => {
     expect(view.getByText("12,355").title).toContain("12,345 input + 10 output");
     expect(view.getByRole("row", { name: "Inference 2 1m 0s" })).toBeTruthy();
     expect(view.getByRole("row", { name: "Tools 0 0ms" })).toBeTruthy();
-    expect(view.getByText("Timed calls").title).toContain("Versions before 0.3.7");
     expect(view.getAllByText("Model calls").map(e => e.title)).toEqual([
       expect.stringContaining("token records"), expect.stringContaining("token records"),
     ]);
@@ -108,7 +103,6 @@ describe("UsageBar observed calls", () => {
   it("keeps the call columns visible for missing and unmeasured reports", async () => {
     const dialog = await openUsage(BASE_REPORT);
     expect(within(dialog).queryByText(/No call timings/)).toBeNull();
-    expect(within(dialog).getByText("Timed calls").title).toBe("No call timings are available for this period. Versions before 0.3.7 didn't record call durations.");
     expect(within(dialog).getByRole("columnheader", { name: "Total time" })).toBeTruthy();
     expect(within(dialog).getByRole("row", { name: "Inference \u2014 \u2014" })).toBeTruthy();
     expect(within(dialog).getByRole("row", { name: "Tools \u2014 \u2014" })).toBeTruthy();
