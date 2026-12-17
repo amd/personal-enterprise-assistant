@@ -17,9 +17,11 @@ Open **Settings** at the bottom left. Select a section to change what the app wa
 
 ## Customize a routing profile
 
-Open **Settings → Models** and select a profile. Your installation can supply different starting models for **Private**, **Balanced** and **Turbo**. Without supplied defaults, all three profiles start with the local `Qwen3-8B-GGUF` model for every job. To customize a profile, choose a model beside the job you want to change. For example, changing **Ranking sources** in **Balanced** saves that choice on this device for the next time you select Balanced. The other profiles keep their own choices.
+Open **Settings → Models** and select a profile. Your installation can supply different starting models for **Private**, **Balanced** and **Turbo**. Without supplied defaults, all three profiles start with the local `Qwen3-8B-GGUF` model for every job.
 
-Use the reset control beside a customized job to restore that profile’s default for that job. Dictation uses the speech model selected in **Settings → Voice**.
+Open a job’s model picker and type any part of the model name to filter the list. Use the arrow keys and **Enter** to choose a result. Use **Reset** beside a customized job to stage its profile default. You can edit several jobs before choosing **Save** at the top or bottom of the job list, or choose **Discard** to clear that profile’s pending edits. While Models is open, switching profiles keeps each profile’s pending edits available when you switch back.
+
+If a job fails to save, its row shows the reason and keeps the edit available for retry. Jobs that saved successfully keep their new settings. Each profile keeps its own saved choices. Dictation uses the speech model selected in **Settings → Voice**.
 
 The app remembers your selected profile after a restart and uses it for scheduled work. Updated installation defaults apply to jobs you have not customized when you select the profile again or restart the service. If a supplied model needs a gateway connection or is unavailable, Models identifies the affected job. Verify the connection in **Settings → Onboarding** or choose an available model, then retry the profile.
 

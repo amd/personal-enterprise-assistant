@@ -547,11 +547,16 @@ describe("WorkerEndpoints", () => {
     expect(rows.find((row) => row.tag === "summarize")!.target).toBe(legacy);
     expect(rows.find((row) => row.tag === "extract")!.target).toBe(defaultModel);
     // Reset a migrated override to Balanced's own recipe, then verify it stays cleared.
+    vi.mocked(api.resetModel).mockClear();
     fireEvent.click(screen.getByRole("button", { name: /reset summarize/i }));
+    expect(vi.mocked(api.resetModel)).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model"));
     await selectProfile("Turbo");
     expect(rows.find((row) => row.tag === "extract")!.target).toBe(alternate);
+    vi.mocked(api.resetModel).mockClear();
     fireEvent.click(screen.getByRole("button", { name: /reset extract/i }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(rows.find((row) => row.tag === "extract")!.target).toBe(defaultModel));
     await selectProfile("Balanced");
     expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model");
@@ -596,8 +601,59 @@ describe("WorkerEndpoints", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Reset summarize to profile default" }));
 
+    expect(vi.mocked(api.resetModel)).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("button", { name: "Save" })[0].hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+
     await waitFor(() => expect(screen.queryByRole("button", { name: "Reset summarize to profile default" })).toBeNull());
     expect(vi.mocked(api.resetModel)).not.toHaveBeenCalled();
+  });
+
+  it("saves successful staged jobs and retries only a refused job", async () => {
+    let current = {
+      ...STATUS,
+      routing: { selected: "balanced", default_profile: "balanced", browser_imported: true },
+      assignments: STATUS.assignments.map((row) => ({ ...row, source: "deployment", overridden: false })),
+    };
+    let refuseRank = true;
+    models.mockResolvedValue(current as never);
+    assignModel.mockImplementation(async (tag, model) => {
+      if (tag === "rank" && refuseRank) throw new Error("Gateway unavailable");
+      const available = current.available.find((item) => item.model === model);
+      current = {
+        ...current,
+        assignments: current.assignments.map((row) => row.tag === tag
+          ? { ...row, target: model, model, placement: available?.placement ?? row.placement }
+          : row),
+      };
+      return current as never;
+    });
+    renderWithClient(<RoutingProfiles />);
+
+    for (const [tag, model] of [["classify", "example.chat-model"], ["rank", "local-model"]] as const) {
+      fireEvent.click(await screen.findByRole("button", { name: `Model assigned to ${tag}` }));
+      fireEvent.click(await screen.findByRole("option", { name: model }));
+    }
+
+    expect(assignModel).not.toHaveBeenCalled();
+    expect(screen.getByText("2 pending changes")).toBeTruthy();
+    const saveButtons = screen.getAllByRole("button", { name: "Save" });
+    expect(saveButtons).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Discard" })).toHaveLength(2);
+    fireEvent.click(saveButtons[1]);
+
+    expect(await screen.findByText("Gateway unavailable")).toBeTruthy();
+    expect(screen.getByText("1 pending change")).toBeTruthy();
+    expect(assignModel.mock.calls).toEqual([
+      ["classify", "example.chat-model"],
+      ["rank", "local-model"],
+    ]);
+
+    assignModel.mockClear();
+    refuseRank = false;
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
+    await screen.findByText("No pending changes");
+    expect(assignModel.mock.calls).toEqual([["rank", "local-model"]]);
   });
 
   describe("the per-job model picker", () => {

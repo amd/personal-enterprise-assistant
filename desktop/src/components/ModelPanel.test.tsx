@@ -7,34 +7,30 @@ import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { renderWithClient } from "../test/renderWithClient";
 import { activityLabel, ModelPanel } from "./ModelPanel";
 import { modelLabel } from "./modelLabel";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 
 const onPremModel = `${ON_PREM_PROVIDER}.summarizer`;
 
-/**
- * A refused assignment has to reach the user's eyes.
- *
- * The server refusing is only half the fix. `useAssignModel` had no error
- * path, so react-query swallowed the rejection, the cache was never written,
- * and the `<Select>` snapped back to its old value with nothing said --
- * leaving "refused" and "accepted, then every message fails" identical from
- * where the user is standing, which is the complaint this whole change is
- * about.
- */
 vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
   return {
     ...actual,
-    api: { ...actual.api, models: vi.fn(), usage: vi.fn() },
+    api: { ...actual.api, models: vi.fn() },
   };
 });
 
 const models = vi.mocked(api.models);
-const assignModel = vi.fn<(tag: string, model: string) => Promise<void>>();
-const resetModel = vi.fn<(tag: string) => Promise<void>>();
+const assignModel = vi.fn<(tag: string, model: string) => void>();
+const resetModel = vi.fn<(tag: string) => void>();
 
-function panel() {
-  return <ModelPanel onAssign={assignModel} onReset={resetModel} />;
+function panel({
+  drafts,
+  failures,
+}: {
+  drafts?: Record<string, string | null>;
+  failures?: Record<string, string>;
+} = {}) {
+  return <ModelPanel onAssign={assignModel} onReset={resetModel} drafts={drafts} failures={failures} />;
 }
 
 // The gateway's own sentence, as `PUT /models/chat` passes it through: the
@@ -66,7 +62,6 @@ const STATUS = {
 
 beforeEach(() => {
   vi.resetAllMocks();
-  vi.mocked(api.usage).mockResolvedValue({ by_tag: [] } as never);
   models.mockResolvedValue(STATUS as never);
 });
 
@@ -126,25 +121,24 @@ describe("ModelPanel", () => {
     expect(menu.getByRole("option", { name: second })).toBeTruthy();
   });
 
-  it("shows why an assignment was refused, in the gateway's own words", async () => {
-    assignModel.mockRejectedValue(new ApiError(422, REFUSAL));
-    renderWithClient(panel());
+  it("shows why a staged assignment was refused in the gateway's own words", async () => {
+    renderWithClient(panel({
+      drafts: { chat: "example.tools-unsupported" },
+      failures: { chat: REFUSAL },
+    }));
 
-    await choose("example.tools-unsupported");
-
-    const indicator = await screen.findByLabelText(REFUSAL);
-    // A tooltip as well as an accessible name: the rail is 264px and the
-    // reason is a sentence, so it cannot be rendered as text here.
+    expect(await screen.findByText(REFUSAL)).toBeTruthy();
+    const indicator = screen.getByLabelText(REFUSAL);
     expect(indicator.getAttribute("title")).toBe(REFUSAL);
+    expect(screen.getByText("Pending save")).toBeTruthy();
   });
 
-  it("says nothing when the assignment succeeds", async () => {
-    assignModel.mockResolvedValue(undefined);
+  it("stages a selection without showing a refusal", async () => {
     renderWithClient(panel());
 
     await choose("example.tools-unsupported");
 
-    await waitFor(() => expect(assignModel).toHaveBeenCalled());
+    await waitFor(() => expect(assignModel).toHaveBeenCalledWith("chat", "example.tools-unsupported"));
     expect(screen.queryByLabelText(/cannot serve/)).toBeNull();
   });
 
@@ -168,25 +162,26 @@ describe("ModelPanel", () => {
     expect(screen.getByText("Cloud")).toBeTruthy();
   });
 
-  it("clears the indicator when another model is chosen", async () => {
-    assignModel.mockRejectedValueOnce(new ApiError(422, REFUSAL));
+  it("filters a mixed-case model substring and stages its keyboard selection", async () => {
     renderWithClient(panel());
 
-    await choose("example.tools-unsupported");
-    await screen.findByLabelText(REFUSAL);
+    fireEvent.click(await screen.findByRole("button", { name: "Model assigned to chat" }));
+    const search = await screen.findByRole("combobox", { name: "Search Model assigned to chat" });
+    fireEvent.change(search, { target: { value: "TOOLS-UNSUPPORTED" } });
+    expect(screen.getByRole("option", { name: "example.tools-unsupported" })).toBeTruthy();
+    fireEvent.keyDown(search, { key: "Enter" });
 
-    assignModel.mockResolvedValue(undefined);
-    await choose("example.second-model");
+    expect(assignModel).toHaveBeenCalledWith("chat", "example.tools-unsupported");
+  });
 
-    // Nothing dismisses it explicitly: `mutate` resets the mutation, so the
-    // next attempt is what clears the last one's refusal.
-    //
-    // It has to be a *different* model. The refusal left the cache untouched,
-    // so the row still reads `example.chat-model` and re-picking that one is
-    // caught when it is already healthy, so no mutation runs and the old
-    // refusal remains. A pending saved choice is different: that corrective
-    // same-target selection is intentionally sent to clear it.
-    await waitFor(() => expect(screen.queryByLabelText(REFUSAL)).toBeNull());
+  it("reports an empty model search result", async () => {
+    renderWithClient(panel());
+
+    fireEvent.click(await screen.findByRole("button", { name: "Model assigned to chat" }));
+    const search = await screen.findByRole("combobox", { name: "Search Model assigned to chat" });
+    fireEvent.change(search, { target: { value: "does-not-exist" } });
+
+    expect((await screen.findByRole("status")).textContent).toContain("No models match");
   });
 });
 
@@ -208,22 +203,19 @@ describe("ModelPanel reset to profile default", () => {
     expect(screen.queryByRole("button", { name: "Reset chat to profile default" })).toBeNull();
   });
 
-  it("resets the job through the active profile", async () => {
-    resetModel.mockResolvedValue(undefined);
+  it("emits Reset for the active profile's job", async () => {
     renderWithClient(panel());
 
     fireEvent.click(await screen.findByRole("button", { name: "Reset rank to profile default" }));
     await waitFor(() => expect(resetModel).toHaveBeenCalledWith("rank"));
   });
 
-  it("shows the server's reason when the reset fails", async () => {
+  it("shows the server's reason when a staged reset fails", async () => {
     const reason = "Could not write the settings table.";
-    resetModel.mockRejectedValue(new ApiError(500, reason));
-    renderWithClient(panel());
+    renderWithClient(panel({ drafts: { rank: null }, failures: { rank: reason } }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Reset rank to profile default" }));
-
-    const indicator = await screen.findByLabelText(reason);
+    expect(await screen.findByText(reason)).toBeTruthy();
+    const indicator = screen.getByLabelText(reason);
     expect(indicator.getAttribute("title")).toBe(reason);
     expect(screen.getByRole("button", { name: "Reset rank to profile default" })).toBeTruthy();
   });
