@@ -609,6 +609,32 @@ describe("WorkerEndpoints", () => {
     expect(vi.mocked(api.resetModel)).not.toHaveBeenCalled();
   });
 
+  it("keeps progress in both Save buttons and locks the controls until saving finishes", async () => {
+    let release!: (value: unknown) => void;
+    assignModel.mockImplementationOnce(
+      () => new Promise((resolve) => { release = resolve; }) as never,
+    );
+    renderWithClient(<RoutingProfiles />);
+    const picker = await screen.findByRole("button", { name: "Model assigned to classify" });
+    const actions = screen.getAllByRole<HTMLButtonElement>("button", { name: /^(Save|Discard)$/ });
+    expect(actions.every((button) => button.disabled)).toBe(true);
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("option", { name: "example.chat-model" }));
+    expect(actions.every((button) => !button.disabled)).toBe(true);
+    const saves = screen.getAllByRole("button", { name: "Save" });
+    fireEvent.click(saves[0]);
+    await waitFor(() => expect(assignModel).toHaveBeenCalled());
+    expect(actions.every((button) => button.disabled)).toBe(true);
+    expect(picker.hasAttribute("disabled")).toBe(true);
+    expect(saves.every((button) => button.querySelector(".animate-spin"))).toBe(true);
+    expect(picker.parentElement?.querySelector(".animate-spin")).toBeNull();
+    release(STATUS);
+    await screen.findByText("No pending changes");
+    expect(saves.every((button) => button.textContent === "Save")).toBe(true);
+    expect(actions.every((button) => button.disabled)).toBe(true);
+    expect(picker.hasAttribute("disabled")).toBe(false);
+  });
+
   it("saves successful staged jobs and retries only a refused job", async () => {
     let current = {
       ...STATUS,

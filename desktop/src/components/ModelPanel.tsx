@@ -1,7 +1,7 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { ArrowsClockwise, Cloud, Desktop, HardDrives, Warning } from "@phosphor-icons/react";
+import { Cloud, Desktop, HardDrives, Warning } from "@phosphor-icons/react";
 import activityLabels from "../../../src/chief_of_staff/activity_labels.json";
 import { useModels } from "../hooks/useApi";
 import { modelLabel } from "./modelLabel";
@@ -21,8 +21,6 @@ interface ModelPanelProps {
   failures?: Readonly<Record<string, string>>;
   /** Locks all pickers while the active profile is saved or switched. */
   saving?: boolean;
-  /** Identifies the job the sequential Save operation is currently applying. */
-  savingTag?: string | null;
 }
 
 export function ModelPanel({
@@ -32,7 +30,6 @@ export function ModelPanel({
   drafts = {},
   failures = {},
   saving = false,
-  savingTag = null,
 }: ModelPanelProps) {
   const { data, isLoading, error } = useModels();
 
@@ -68,7 +65,6 @@ export function ModelPanel({
               draft={draft}
               failure={failures[row.tag]}
               saving={saving}
-              savingTag={savingTag}
             />
           );
         })}
@@ -184,7 +180,7 @@ function dedupeAssigned(
 }
 
 function AssignmentRow({
-  row, choices, destination, onAssign, onReset, overridden, draft, failure, saving, savingTag,
+  row, choices, destination, onAssign, onReset, overridden, draft, failure, saving,
 }: Pick<ModelPanelProps, "onAssign" | "onReset"> & {
   row: ModelAssignment;
   choices: SelectOption[];
@@ -193,7 +189,6 @@ function AssignmentRow({
   draft: string | null | undefined;
   failure: string | undefined;
   saving: boolean;
-  savingTag: string | null;
 }) {
   const target = typeof draft === "string" ? draft : row.target;
   const resetStaged = draft === null;
@@ -254,13 +249,6 @@ function AssignmentRow({
       </div>
       {failure && <p role="status" className="text-warn">{failure}</p>}
       <div className="flex">
-        {savingTag === row.tag && (
-          <ArrowsClockwise
-            size={13}
-            aria-hidden="true"
-            className="mr-1 shrink-0 animate-spin text-zinc-500 dark:text-ink-secondary"
-          />
-        )}
         <Select
           bordered
           value={target}
