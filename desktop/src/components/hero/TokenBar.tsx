@@ -33,14 +33,9 @@ interface Props {
 /**
  * Tokens per tag, folded into one figure.
  *
- * **Summed across placements, which `ModelPanel.tsx:51-53` does not do.** That
- * code keys a `Map` by `tag` alone, so when one tag has spend under both
- * `local` and `cloud` inside the window -- which is exactly what happens the
- * day someone moves a tag from one to the other, i.e. the day they use this
- * panel -- the second row silently replaces the first and the earlier spend
- * vanishes. Not fixed there, because that file is nobody's this run; not
- * replicated here, because a bar that loses a segment on the day it is used
- * is worse than no bar.
+ * A job can spend under both `local` and `cloud` inside one window when its
+ * model changes. Summing the records keeps that earlier spend visible in the
+ * bar.
  */
 function tokensByTag(rows: readonly UsageByTag[]): Map<string, number> {
   const totals = new Map<string, number>();

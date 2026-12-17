@@ -1,61 +1,77 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { useMutation } from "@tanstack/react-query";
-import { Cloud, Desktop, HardDrives, Warning } from "@phosphor-icons/react";
+import { ArrowsClockwise, Cloud, Desktop, HardDrives, Warning } from "@phosphor-icons/react";
 import activityLabels from "../../../src/chief_of_staff/activity_labels.json";
-import { useModels, useUsage } from "../hooks/useApi";
-import { useProfileApplying } from "../hooks/useProfileApply";
-import { compact } from "./UsageBar";
+import { useModels } from "../hooks/useApi";
 import { modelLabel } from "./modelLabel";
 import { Select, type SelectOption } from "./ui/Select";
 import { tierOf, TIER_META } from "./hero/tiers";
-import { needsChange } from "./hero/routingPreferences";
 import { SkeletonLines } from "./ui/Skeleton";
 import type { AvailableModel, ModelAssignment } from "../lib/types";
 
 interface ModelPanelProps {
-  onAssign: (tag: string, model: string) => Promise<void>;
-  onReset: (tag: string) => Promise<void>;
+  onAssign: (tag: string, model: string) => void;
+  onReset: (tag: string) => void;
   /** Browser-only fallback for services that do not yet persist profiles. */
   isOverridden?: (tag: string) => boolean;
+  /** Unsaved selections for the active profile. A null value stages Reset. */
+  drafts?: Readonly<Record<string, string | null>>;
+  /** A refusal from the current Save attempt, keyed by job. */
+  failures?: Readonly<Record<string, string>>;
+  /** Locks all pickers while the active profile is saved or switched. */
+  saving?: boolean;
+  /** Identifies the job the sequential Save operation is currently applying. */
+  savingTag?: string | null;
 }
 
-export function ModelPanel({ onAssign, onReset, isOverridden }: ModelPanelProps) {
+export function ModelPanel({
+  onAssign,
+  onReset,
+  isOverridden,
+  drafts = {},
+  failures = {},
+  saving = false,
+  savingTag = null,
+}: ModelPanelProps) {
   const { data, isLoading, error } = useModels();
-  const usage = useUsage();
-  const switching = useProfileApplying();
 
   if (isLoading) return <SkeletonLines count={3} />;
   // A models outage must not take the rest of the pane down with it.
   if (error || !data) return null;
 
   const choices = modelOptions(data.available, data.assignments, data.cloud_provider);
-  const tokensByTag = usage.data
-    ? new Map(usage.data.by_tag.map((r) => [r.tag, r.input_tokens + r.output_tokens]))
-    : undefined;
 
   return (
     <section aria-label="Jobs" className="mt-5">
       <ul>
-        {data.assignments.map((row) => (
-          <AssignmentRow
-            key={row.tag}
-            row={row}
-            choices={choices}
-            destination={modelDestination(
-              row.target,
-              row.placement,
-              data.cloud_provider,
-              row.location,
-            )}
-            onAssign={onAssign}
-            onReset={onReset}
-            overridden={isOverridden?.(row.tag) ?? row.overridden}
-            switching={switching}
-            tokens={tokensByTag ? (tokensByTag.get(row.tag) ?? 0) : undefined}
-          />
-        ))}
+        {data.assignments.map((row) => {
+          const draft = Object.hasOwn(drafts, row.tag) ? drafts[row.tag] : undefined;
+          const target = typeof draft === "string" ? draft : row.target;
+          const available = typeof draft === "string"
+            ? data.available?.find((model) => model.model === target)
+            : undefined;
+          return (
+            <AssignmentRow
+              key={row.tag}
+              row={row}
+              choices={choices}
+              destination={modelDestination(
+                target,
+                available?.placement ?? row.placement,
+                data.cloud_provider,
+                available ? available.location : row.location,
+              )}
+              onAssign={onAssign}
+              onReset={onReset}
+              overridden={isOverridden?.(row.tag) ?? row.overridden}
+              draft={draft}
+              failure={failures[row.tag]}
+              saving={saving}
+              savingTag={savingTag}
+            />
+          );
+        })}
       </ul>
     </section>
   );
@@ -168,23 +184,21 @@ function dedupeAssigned(
 }
 
 function AssignmentRow({
-  row, choices, destination, tokens, onAssign, onReset, overridden, switching,
+  row, choices, destination, onAssign, onReset, overridden, draft, failure, saving, savingTag,
 }: Pick<ModelPanelProps, "onAssign" | "onReset"> & {
   row: ModelAssignment;
   choices: SelectOption[];
   destination: ReturnType<typeof modelDestination>;
-  tokens: number | undefined;
   overridden: boolean;
-  switching: boolean;
+  draft: string | null | undefined;
+  failure: string | undefined;
+  saving: boolean;
+  savingTag: string | null;
 }) {
-  const edit = useMutation({
-    mutationFn: (model: string | null) =>
-      model === null ? onReset(row.tag) : onAssign(row.tag, model),
-  });
-  const pending = switching || edit.isPending;
-  const failure = edit.isError
-    ? (edit.variables === null ? resetReason : refusalReason)(edit.error, row.tag)
-    : null;
+  const target = typeof draft === "string" ? draft : row.target;
+  const resetStaged = draft === null;
+  const changed = draft !== undefined;
+  const pending = saving;
   const persistentError = row.error?.trim() || null;
   const pendingModel = row.pending_model?.trim() || null;
   const source = assignmentSource(row.source);
@@ -194,22 +208,20 @@ function AssignmentRow({
         <h3 className="text-base font-semibold text-zinc-800 dark:text-ink-heading">
           {activityLabel(row.tag)}
         </h3>
-        {tokens !== undefined && (
-          <span className="tabular-nums text-zinc-500 dark:text-ink-secondary" title="Input + output tokens in the usage window">
-            {compact(tokens)} tokens
-          </span>
-        )}
         <span className={destination.color}>{destination.label}</span>
         {source && (
           <span className="text-zinc-500 dark:text-ink-secondary" title={source.title}>{source.label}</span>
         )}
-        {pendingModel && (
+        {pendingModel && draft === undefined && (
           <span
             className="font-mono text-warn"
             title={`Saved choice awaiting verification: ${pendingModel}`}
           >
             Saved choice: {modelLabel(pendingModel)}
           </span>
+        )}
+        {changed && (
+          <span className="text-warn">{resetStaged ? "Reset pending" : "Pending save"}</span>
         )}
         {(failure || persistentError) && (
           // The span carries the reason, not the glyph: phosphor's `IconProps`
@@ -227,38 +239,47 @@ function AssignmentRow({
             <Warning size={12} aria-hidden="true" />
           </span>
         )}
-        {overridden && (
+        {(overridden || changed) && (
           <button
             type="button"
-            onClick={() => edit.mutate(null)}
-            disabled={pending}
+            onClick={() => onReset(row.tag)}
+            disabled={pending || resetStaged}
             aria-label={`Reset ${row.tag} to profile default`}
-            title="Reset to profile default"
+            title={resetStaged ? "Reset staged" : "Reset to profile default"}
             className="shrink-0 text-accent-ink hover:underline disabled:opacity-50"
           >
-            Reset
+            {resetStaged ? "Reset staged" : "Reset"}
           </button>
         )}
       </div>
+      {failure && <p role="status" className="text-warn">{failure}</p>}
       <div className="flex">
+        {savingTag === row.tag && (
+          <ArrowsClockwise
+            size={13}
+            aria-hidden="true"
+            className="mr-1 shrink-0 animate-spin text-zinc-500 dark:text-ink-secondary"
+          />
+        )}
         <Select
           bordered
-          value={row.target}
-          display={pendingModel ? (
+          value={target}
+          display={resetStaged ? (
+            <span className="truncate text-warn" title="Profile default will be restored when saved.">
+              Profile default
+            </span>
+          ) : pendingModel && draft === undefined ? (
             <span className="truncate font-mono text-warn" title={`Saved choice awaiting verification: ${pendingModel}`}>
               {modelLabel(pendingModel)}
             </span>
           ) : undefined}
           options={choices}
-          onChange={(model) => {
-            if (needsChange(row, model)) {
-              edit.mutate(model);
-            }
-          }}
+          onChange={(model) => onAssign(row.tag, model)}
           disabled={pending}
+          searchable
           ariaLabel={`Model assigned to ${row.tag}`}
-          ariaDescription={`Full model ID: ${row.target}`}
-          title={row.target}
+          ariaDescription={resetStaged ? "Profile default will be restored when saved." : `Full model ID: ${target}`}
+          title={target}
           className="min-w-0 flex-1 font-mono text-xs text-zinc-600 dark:text-ink-secondary"
         />
       </div>
@@ -271,23 +292,4 @@ export function assignmentSource(source: ModelAssignment["source"] | undefined):
   if (source === "deployment") return { label: "Installation default", title: "Default supplied with this installation" };
   if (source === "build") return { label: "App default", title: "Default supplied by this app build" };
   return null;
-}
-
-/** Why an assignment was refused, in one line, for a tooltip.
- *
- * The server's message is used as-is wherever there is one. A 422 from
- * `PUT /models/{tag}` carries the deployment's own words -- that a model
- * cannot serve a tag that sends tools, and what it said when asked -- and
- * replacing that with a generic "could not change model" would throw away the
- * only part that tells the user whether to pick a different model or go and
- * look at the service.
- */
-function refusalReason(error: unknown, tag: string): string {
-  const message = error instanceof Error ? error.message.trim() : "";
-  return message || `Could not change the model for ${tag}.`;
-}
-
-function resetReason(error: unknown, tag: string): string {
-  const message = error instanceof Error ? error.message.trim() : "";
-  return message || `Could not reset the model for ${tag}.`;
 }

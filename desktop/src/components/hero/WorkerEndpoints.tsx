@@ -26,6 +26,7 @@ import {
   profileChanges,
   readPreferences,
   savePreferences,
+  type RoutingPreferences,
 } from "./routingPreferences";
 import {
   isFallbackOnly,
@@ -52,6 +53,24 @@ import type { AvailableModel, ModelAssignment, ModelStatus } from "../../lib/typ
 interface ApplyFailure {
   tag: string;
   message: string;
+}
+
+type ProfileDrafts = Partial<Record<ProfileId, Record<string, string | null>>>;
+type ProfileSaveFailures = Partial<Record<ProfileId, ApplyFailure[]>>;
+
+function preferencesWithDraft(
+  preferences: RoutingPreferences,
+  profile: ProfileId,
+  tag: string,
+  target: string | null,
+): RoutingPreferences {
+  const overrides = { ...preferences.overrides[profile] };
+  if (target === null) delete overrides[tag];
+  else overrides[tag] = target;
+  return {
+    ...preferences,
+    overrides: { ...preferences.overrides, [profile]: overrides },
+  };
 }
 
 /** Matches `useUsage`'s own default. Named because the caption says it out
@@ -127,6 +146,8 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
   const [pendingProfile, setPendingProfile] = useState<ProfileId | null>(null);
   const [pendingTag, setPendingTag] = useState<string | null>(null);
   const [applyFailures, setApplyFailures] = useState<ApplyFailure[]>([]);
+  const [draftsByProfile, setDraftsByProfile] = useState<ProfileDrafts>({});
+  const [saveFailuresByProfile, setSaveFailuresByProfile] = useState<ProfileSaveFailures>({});
   const [storageError, setStorageError] = useState<unknown>(null);
 
   if (isLoading) return <SkeletonLines count={4} />;
@@ -140,10 +161,14 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
   const prefs = routingManaged ? null : readPreferences(status);
   const profile = routing?.selected ?? prefs?.selected ?? "balanced";
   const overrides = prefs?.overrides[profile] ?? {};
+  const drafts = draftsByProfile[profile] ?? {};
+  const draftCount = Object.keys(drafts).length;
+  const saveFailures = saveFailuresByProfile[profile] ?? [];
+  const saveFailureByTag = Object.fromEntries(saveFailures.map(({ tag, message }) => [tag, message]));
 
   const unapplied = prefs ? profileChanges(profile, prefs, status) : [];
 
-  async function writeTarget(tag: string, target: string | null) {
+  async function writeTarget(tag: string, target: string | null): Promise<void> {
     const row = status.assignments.find((item) => item.tag === tag);
     if (!row || !needsChange(row, target)) return;
     if (target === null) {
@@ -153,38 +178,90 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
     }
   }
 
+  async function commitTarget(
+    tag: string,
+    target: string | null,
+    preferences: RoutingPreferences | null,
+  ): Promise<RoutingPreferences | null> {
+    if (!status.assignments.some((row) => row.tag === tag)) {
+      throw new Error(`The ${activityLabel(tag)} assignment is no longer available. Refresh Models and try again.`);
+    }
+    if (!preferences) {
+      await writeTarget(tag, target);
+      return null;
+    }
+    const next = preferencesWithDraft(preferences, profile, tag, target);
+    // Keep the legacy preference before dispatch so an interrupted request can
+    // be retried. Restore only the failed job while retaining earlier saves.
+    savePreferences(next);
+    try {
+      await writeTarget(tag, target);
+      return next;
+    } catch (error) {
+      savePreferences(preferences);
+      throw error;
+    }
+  }
+
   async function editJob(tag: string, model: string | null): Promise<void> {
     if (!beginProfileChange()) throw new Error("A model assignment is already in progress.");
     setPendingTag(tag);
-    if (routing) {
-      try {
-        await writeTarget(tag, model);
-        setApplyFailures((failures) => failures.filter((failure) => failure.tag !== tag));
-      } finally {
-        setPendingTag(null);
-        setProfileApplying(false);
-      }
-      return;
-    }
-    // The fallback path is only for an earlier service that does not yet own
-    // profiles. Its preferences remain browser-local until that service is
-    // upgraded and imports them through the one-time endpoint above.
-    if (!prefs) return;
-    const next = { ...overrides };
-    if (model === null) delete next[tag];
-    else next[tag] = model;
     try {
-      // Write the selection before dispatch, so an interruption can be retried.
-      savePreferences({ selected: profile, overrides: { ...prefs.overrides, [profile]: next } });
-      try {
-        await writeTarget(tag, model);
-      } catch (error) {
-        savePreferences(prefs);
-        throw error;
-      }
+      await commitTarget(tag, model, prefs);
       setApplyFailures((failures) => failures.filter((failure) => failure.tag !== tag));
     } finally {
       setPendingTag(null);
+      setProfileApplying(false);
+    }
+  }
+
+  function stageJob(tag: string, target: string | null): void {
+    const row = status.assignments.find((item) => item.tag === tag);
+    if (!row) return;
+    const needsSave = target === null
+      ? !!overrides[tag] || needsChange(row, target)
+      : needsChange(row, target);
+    setDraftsByProfile((current) => {
+      const next = { ...(current[profile] ?? {}) };
+      if (needsSave) next[tag] = target;
+      else delete next[tag];
+      return { ...current, [profile]: next };
+    });
+    setSaveFailuresByProfile((current) => {
+      const failures = (current[profile] ?? []).filter((failure) => failure.tag !== tag);
+      return { ...current, [profile]: failures };
+    });
+  }
+
+  function discardStaged(): void {
+    setDraftsByProfile((current) => ({ ...current, [profile]: {} }));
+    setSaveFailuresByProfile((current) => ({ ...current, [profile]: [] }));
+  }
+
+  async function saveStaged(): Promise<void> {
+    if (draftCount === 0 || !beginProfileChange()) return;
+    const remaining = { ...drafts };
+    const failures: ApplyFailure[] = [];
+    let savedPreferences = prefs;
+    setStorageError(null);
+    setSaveFailuresByProfile((current) => ({ ...current, [profile]: [] }));
+    try {
+      // Each response replaces the complete assignments cache, so apply one
+      // job at a time and keep successful work when a later job is refused.
+      for (const [tag, target] of Object.entries(drafts)) {
+        setPendingTag(tag);
+        try {
+          savedPreferences = await commitTarget(tag, target, savedPreferences);
+          delete remaining[tag];
+          setApplyFailures((current) => current.filter((failure) => failure.tag !== tag));
+        } catch (error) {
+          failures.push({ tag, message: refusalReason(error, tag) });
+        }
+      }
+    } finally {
+      setPendingTag(null);
+      setDraftsByProfile((current) => ({ ...current, [profile]: remaining }));
+      setSaveFailuresByProfile((current) => ({ ...current, [profile]: failures }));
       setProfileApplying(false);
     }
   }
@@ -242,6 +319,29 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
         pending={pendingProfile}
         onChoose={applyProfile}
       />
+      {!withEndpoints && (
+        <div className="flex items-center gap-2">
+          <span role="status" className="text-xs text-zinc-500 dark:text-ink-secondary">
+            {draftCount === 0 ? "No pending changes" : `${draftCount} pending change${draftCount === 1 ? "" : "s"}`}
+          </span>
+          <button
+            type="button"
+            onClick={discardStaged}
+            disabled={switchInProgress || draftCount === 0}
+            className="rounded border border-zinc-300 px-2 py-1 text-xs hover:text-accent-ink disabled:opacity-50 dark:border-control"
+          >
+            Discard
+          </button>
+          <button
+            type="button"
+            onClick={() => void saveStaged()}
+            disabled={switchInProgress || draftCount === 0}
+            className="rounded bg-accent px-2 py-1 text-xs font-medium text-zinc-950 hover:bg-accent/90 disabled:opacity-50"
+          >
+            Save
+          </button>
+        </div>
+      )}
       {switchInProgress && (
         <span role="status" className="text-xs text-zinc-600 dark:text-ink-secondary">
           {pendingTag ? `Updating ${activityLabel(pendingTag)}…` : pendingProfile ? `Switching to ${PROFILES[pendingProfile].label}…` : "Updating model assignments…"}
@@ -273,9 +373,13 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
     <>
       {controls}
       <ModelPanel
-        onAssign={editJob}
-        onReset={(tag) => editJob(tag, null)}
+        onAssign={(tag, model) => stageJob(tag, model)}
+        onReset={(tag) => stageJob(tag, null)}
         isOverridden={routingManaged ? undefined : (tag) => !!overrides[tag]}
+        drafts={drafts}
+        failures={saveFailureByTag}
+        saving={switchInProgress}
+        savingTag={pendingTag}
       />
     </>
   );
@@ -811,6 +915,7 @@ function JobsRow({
             // loop's is in flight: a second choice landing on the first
             // one's rollback would store an assignment nobody made.
             disabled={busy}
+            searchable
             ariaLabel={`Model assigned to ${tag}`}
             ariaDescription={`Full model ID: ${row.target}`}
             title={row.target}

@@ -1,7 +1,7 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { CaretDown, Check } from "@phosphor-icons/react";
 import { useHoverCardHold } from "./HoverCard";
@@ -46,10 +46,20 @@ interface Props {
   ariaDescription?: string;
   /** Shown on hover when a compact visible display omits identifying detail. */
   title?: string;
+  /** Filters the menu by its visible and full option names. */
+  searchable?: boolean;
 }
 
 const EDGE = 8;
 const MAX_MENU_HEIGHT = 280;
+
+function matchingOptions(options: readonly SelectOption[], query: string, searchable: boolean): SelectOption[] {
+  const term = query.trim().toLocaleLowerCase();
+  if (!searchable || !term) return [...options];
+  return options.filter((option) => [option.value, option.label, option.ariaLabel]
+    .filter((text): text is string => typeof text === "string")
+    .some((text) => text.toLocaleLowerCase().includes(term)));
+}
 
 /**
  * A dropdown that can show an icon per option.
@@ -75,15 +85,25 @@ export function Select({
   bordered = false,
   ariaDescription,
   title,
+  searchable = false,
 }: Props) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const activeOptionRef = useRef<HTMLButtonElement>(null);
   const descriptionId = useId();
+  const listboxId = useId();
   const [open, setOpen] = useState(false);
   const [box, setBox] = useState<{ left: number; top: number; width: number } | null>(null);
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
   const hold = useHoverCardHold();
 
   const selected = options.find((option) => option.value === value);
+  const visibleOptions = useMemo(
+    () => matchingOptions(options, query, searchable),
+    [options, query, searchable],
+  );
 
   useEffect(() => {
     hold(open);
@@ -99,21 +119,58 @@ export function Select({
       if (menuRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
       setOpen(false);
     };
+    const onFocusIn = (e: FocusEvent) => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      if (menuRef.current?.contains(target) || buttonRef.current?.contains(target)) return;
+      setOpen(false);
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onPointerDown, true);
+    if (searchable) window.addEventListener("focusin", onFocusIn);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("pointerdown", onPointerDown, true);
+      if (searchable) window.removeEventListener("focusin", onFocusIn);
     };
-  }, [open]);
+  }, [open, searchable]);
+
+  useEffect(() => {
+    if (open && searchable) searchRef.current?.focus();
+  }, [open, searchable]);
+
+  useEffect(() => {
+    if (open && searchable) activeOptionRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex, open, searchable, visibleOptions]);
+
+  function close(): void {
+    setOpen(false);
+    if (searchable) buttonRef.current?.focus();
+  }
+
+  function choose(option: SelectOption): void {
+    onChange?.(option.value);
+    close();
+  }
+
+  function setInitialActive(nextOptions: readonly SelectOption[]): void {
+    const selectedIndex = nextOptions.findIndex((option) => option.value === value);
+    setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
+  }
 
   function toggle(): void {
+    if (open) {
+      setOpen(false);
+      return;
+    }
     const rect = buttonRef.current?.getBoundingClientRect();
     if (!rect) return;
     // Open upward when there is not room below, so a row near the bottom of
     // a list does not drop its menu off the window.
     const below = window.innerHeight - rect.bottom - EDGE;
-    const height = Math.min(MAX_MENU_HEIGHT, options.length * 32 + 8);
+    const height = Math.min(MAX_MENU_HEIGHT, options.length * 32 + 8 + (searchable ? 40 : 0));
+    setQuery("");
+    setInitialActive(options);
     setBox({
       left: Math.min(rect.left, window.innerWidth - rect.width - EDGE),
       top: below >= height ? rect.bottom + 4 : Math.max(EDGE, rect.top - height - 4),
@@ -121,7 +178,30 @@ export function Select({
       // the names here are long, and a wrapped option reads as two.
       width: Math.max(rect.width, 240),
     });
-    setOpen((v) => !v);
+    setOpen(true);
+  }
+
+  function moveActive(direction: 1 | -1): void {
+    if (visibleOptions.length === 0) return;
+    setActiveIndex((current) => (current + direction + visibleOptions.length) % visibleOptions.length);
+  }
+
+  function onSearchKeyDown(event: React.KeyboardEvent<HTMLInputElement>): void {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      moveActive(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      moveActive(-1);
+    } else if (event.key === "Enter") {
+      const option = visibleOptions[activeIndex];
+      if (!option) return;
+      event.preventDefault();
+      choose(option);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+    }
   }
 
   return (
@@ -130,6 +210,12 @@ export function Select({
         ref={buttonRef}
         type="button"
         onClick={toggle}
+        onKeyDown={(event) => {
+          if (searchable && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+            event.preventDefault();
+            if (!open) toggle();
+          }
+        }}
         disabled={disabled}
         aria-label={ariaLabel}
         aria-describedby={ariaDescription ? descriptionId : undefined}
@@ -158,42 +244,75 @@ export function Select({
         createPortal(
           <div
             ref={menuRef}
-            role="listbox"
-            aria-label={ariaLabel}
-            style={{ left: box.left, top: box.top, width: box.width, maxHeight: MAX_MENU_HEIGHT }}
+            style={{ left: box.left, top: box.top, width: box.width }}
             // The menu is portalled to <body>, so it inherits none of the
             // typography of the table it belongs to -- it has to set its own
             // or it renders at the app's base size, several steps too large.
-            className="fixed z-[60] overflow-y-auto rounded-lg border border-zinc-200 dark:border-separator bg-white dark:bg-surface-raised shadow-lg py-1 text-xs"
+            className="fixed z-[60] rounded-lg border border-zinc-200 dark:border-separator bg-white dark:bg-surface-raised shadow-lg py-1 text-xs"
           >
-            {options.map((option) => (
-              <button
-                key={option.value}
-                type="button"
-                role="option"
-                aria-selected={option.value === value}
-                aria-label={option.ariaLabel}
-                title={option.title}
-                onClick={() => {
-                  onChange?.(option.value);
-                  setOpen(false);
-                }}
-                className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-surface-hover transition-colors ${
-                  option.dividedAbove
-                    ? "border-t border-zinc-200 dark:border-separator mt-1 pt-2"
-                    : ""
-                }`}
-              >
-                {option.icon}
-                <span className="flex-1 truncate">{option.label ?? option.value}</span>
-                {option.hint && (
-                  <span className="text-zinc-400 dark:text-ink-secondary shrink-0">{option.hint}</span>
-                )}
-                {option.value === value && (
-                  <Check size={11} className="text-accent-ink shrink-0" />
-                )}
-              </button>
-            ))}
+            {searchable && (
+              <div className="px-2 pb-1">
+                <input
+                  ref={searchRef}
+                  type="search"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setActiveIndex(0);
+                  }}
+                  onKeyDown={onSearchKeyDown}
+                  role="combobox"
+                  aria-label={`Search ${ariaLabel}`}
+                  aria-controls={listboxId}
+                  aria-expanded="true"
+                  aria-autocomplete="list"
+                  aria-activedescendant={visibleOptions[activeIndex] ? `${listboxId}-${activeIndex}` : undefined}
+                  placeholder="Search models"
+                  className="w-full rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-800 outline-none placeholder:text-zinc-500 focus:border-zinc-500 dark:border-control dark:bg-surface-raised dark:text-ink-primary dark:placeholder:text-ink-secondary dark:focus:border-ink-primary"
+                />
+              </div>
+            )}
+            <div
+              id={listboxId}
+              role="listbox"
+              aria-label={ariaLabel}
+              style={{ maxHeight: searchable ? MAX_MENU_HEIGHT - 40 : MAX_MENU_HEIGHT }}
+              className="overflow-y-auto"
+            >
+              {visibleOptions.map((option, index) => (
+                <button
+                  key={option.value}
+                  ref={index === activeIndex ? activeOptionRef : undefined}
+                  type="button"
+                  tabIndex={searchable ? -1 : undefined}
+                  id={`${listboxId}-${index}`}
+                  role="option"
+                  aria-selected={option.value === value}
+                  aria-label={option.ariaLabel}
+                  title={option.title}
+                  onClick={() => choose(option)}
+                  className={`w-full flex items-center gap-2 px-2.5 py-1.5 text-left hover:bg-zinc-100 dark:hover:bg-surface-hover transition-colors ${
+                    option.dividedAbove
+                      ? "border-t border-zinc-200 dark:border-separator mt-1 pt-2"
+                      : ""
+                  } ${index === activeIndex && searchable ? "bg-zinc-100 ring-1 ring-inset ring-zinc-500 dark:bg-surface-hover dark:ring-control" : ""}`}
+                >
+                  {option.icon}
+                  <span className="flex-1 truncate">{option.label ?? option.value}</span>
+                  {option.hint && (
+                    <span className="text-zinc-400 dark:text-ink-secondary shrink-0">{option.hint}</span>
+                  )}
+                  {option.value === value && (
+                    <Check size={11} className="text-accent-ink shrink-0" />
+                  )}
+                </button>
+              ))}
+            </div>
+            {visibleOptions.length === 0 && (
+              <p role="status" className="px-2.5 py-2 text-zinc-600 dark:text-ink-secondary">
+                No models match “{query}”.
+              </p>
+            )}
           </div>,
           document.body,
         )}

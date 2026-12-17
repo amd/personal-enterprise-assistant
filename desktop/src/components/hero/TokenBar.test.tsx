@@ -144,10 +144,8 @@ describe("TokenBar hover", () => {
   });
 
   it("sums a tag's spend across both placements", () => {
-    // `ModelPanel.tsx:51-53` keys `by_tag` by tag alone, so the second row
-    // replaces the first and half the spend disappears -- which happens
-    // exactly when a tag is moved between machines inside the window, i.e. on
-    // the day someone opens this panel. `tokensByTag` adds them instead.
+    // One job can use both placements inside the reporting window. The bar
+    // keeps both records in its total.
     render(
       <TokenBar
         byTag={[row("chat", "local", 1000, 0), row("chat", "cloud", 4000, 0)]}

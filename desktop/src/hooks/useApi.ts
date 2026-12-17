@@ -229,11 +229,9 @@ export function useModels() {
  * **The error path is not optional here.** This hook had `onSuccess` and
  * nothing else, so a refused assignment -- the endpoint answers 422 for a
  * model that cannot serve the tag, and 502 when it could not be asked -- left
- * no trace anywhere a user could see: the cache was never written, the
- * `<Select>` reverted to its old value, and the rejection died inside
- * react-query. `isError` and `error` are what `ModelPanel` reads for its
- * indicator; `onError` keeps the reason in the console for a bug report,
- * since a tooltip is the only other place it appears.
+ * no trace anywhere a user could see. The Settings save flow preserves the
+ * reason beside the staged job; `onError` keeps it in the console for a bug
+ * report too.
  */
 export function useAssignModel() {
   const client = useQueryClient();
