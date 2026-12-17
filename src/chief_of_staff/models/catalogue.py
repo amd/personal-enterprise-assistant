@@ -48,11 +48,13 @@ real call.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import httpx
 
-from ..config import ModelSettings, ModelSpec, Provider, Tag, WireFormat
+from ..config import ModelSettings, ModelSpec, Provider, Settings, Tag, WireFormat
+from .lemonade import LemonadeEndpoint, endpoint_resolver
 
 
 def provider_of(settings: ModelSettings, spec: ModelSpec) -> str:
@@ -147,6 +149,9 @@ class CatalogueEntry:
         return self.provider_name == "" or self.wire_format is WireFormat.OPENAI
 
 
+CatalogueReader = Callable[[str], tuple[str, dict[str, CatalogueEntry]]]
+
+
 # Lemonade's own name for a policy collection. No longer something this
 # application creates, but a prior version's install can still be sitting in
 # an upgraded user's catalogue -- it carries the ``chat`` label like any other
@@ -166,7 +171,8 @@ class CloudProviderStatus:
 
 
 def _cloud_provider_rows(
-    base_url: str, *, api_key: str | None = None, timeout: float = 30.0
+    base_url: str, *, api_key: str | None = None, timeout: float = 30.0,
+    propagate_disconnect: bool = False,
 ) -> list[object] | None:
     """Read Lemonade's provider metadata, or return ``None`` when unreadable."""
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
@@ -174,7 +180,9 @@ def _cloud_provider_rows(
         response = httpx.get(
             f"{base_url}/api/v1/system-info", headers=headers, timeout=timeout
         )
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        if propagate_disconnect and isinstance(exc, httpx.TransportError):
+            raise
         return None
     if response.status_code >= 400:
         return None
@@ -227,7 +235,8 @@ def cloud_provider_statuses(
 
 
 def cloud_providers(
-    base_url: str, *, api_key: str | None = None, timeout: float = 30.0
+    base_url: str, *, api_key: str | None = None, timeout: float = 30.0,
+    propagate_disconnect: bool = False,
 ) -> dict[str, WireFormat]:
     """Each registered cloud provider's wire format, from the running server.
 
@@ -243,7 +252,9 @@ def cloud_providers(
     Unrecognised wire formats are dropped rather than guessed at, which makes
     an unknown provider unassignable instead of assignable-and-broken.
     """
-    rows = _cloud_provider_rows(base_url, api_key=api_key, timeout=timeout)
+    rows = _cloud_provider_rows(
+        base_url, api_key=api_key, timeout=timeout, propagate_disconnect=propagate_disconnect,
+    )
     if rows is None:
         return {}
     found: dict[str, WireFormat] = {}
@@ -261,7 +272,8 @@ def cloud_providers(
 
 
 def available_models(
-    base_url: str, *, api_key: str | None = None, timeout: float = 30.0
+    base_url: str, *, api_key: str | None = None, timeout: float = 30.0,
+    propagate_disconnect: bool = False,
 ) -> list[CatalogueEntry]:
     """Every model a tag could be pointed at, or nothing on failure.
 
@@ -319,12 +331,16 @@ def available_models(
         response = httpx.get(
             f"{base_url}/api/v1/models", headers=headers, timeout=timeout
         )
-    except httpx.HTTPError:
+    except httpx.HTTPError as exc:
+        if propagate_disconnect and isinstance(exc, httpx.TransportError):
+            raise
         return []
     if response.status_code >= 400:
         return []
 
-    wires = cloud_providers(base_url, api_key=api_key, timeout=timeout)
+    wires = cloud_providers(
+        base_url, api_key=api_key, timeout=timeout, propagate_disconnect=propagate_disconnect,
+    )
     rows = (response.json() or {}).get("data") or []
     entries: list[CatalogueEntry] = []
     for row in rows:
@@ -350,3 +366,25 @@ def available_models(
         if entry.dispatchable:
             entries.append(entry)
     return entries
+
+
+def read_managed_catalogue(
+    settings: Settings, endpoint: LemonadeEndpoint, api_key: str | None,
+) -> tuple[LemonadeEndpoint, list[CatalogueEntry]]:
+    """Read both catalogue resources from one endpoint, recovering at most once."""
+    from ..sidecar import recover_endpoint
+
+    def read(current: LemonadeEndpoint) -> list[CatalogueEntry]:
+        return available_models(current.base_url, api_key=api_key, propagate_disconnect=True)
+
+    try:
+        return endpoint, read(endpoint)
+    except httpx.TransportError:
+        replacement = recover_endpoint(settings, endpoint)
+        if replacement is None:
+            raise
+    try:
+        return replacement, read(replacement)
+    except httpx.TransportError:
+        endpoint_resolver.invalidate(replacement)
+        raise

@@ -91,6 +91,7 @@ def build_read_tools(
     backend: Backend | None = None,
     settings: object | None = None,
     base_url: str = "",
+    managed_default: bool = False,
 ) -> list[BaseTool]:
     """Read-only tools over the stored briefing.
 
@@ -110,10 +111,15 @@ def build_read_tools(
     """
     if backend is not None:
         finder: Backend = backend
-    elif settings is not None and base_url:
+    elif settings is not None and (base_url or managed_default):
         models = getattr(settings, "models", None)
         wanted = str(getattr(models, "search_backend", "") or search.DEFAULT)
-        finder, chosen = search.build_safe(settings, base_url, name=wanted)
+        finder, chosen = search.build_safe(
+            settings,
+            base_url,
+            name=wanted,
+            managed_default=managed_default,
+        )
         if chosen != wanted:
             emit("search.backend_degraded", wanted=wanted, using=chosen)
     else:

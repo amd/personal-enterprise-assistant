@@ -92,6 +92,10 @@ def build_chat_model(
         model=target,
         temperature=temperature,
         timeout=timeout,
+        # A completed request may have reached Lemonade before a transport
+        # error reaches us. The caller can rediscover for a later turn, but it
+        # must never replay this tool-bearing request implicitly.
+        max_retries=0,
         extra_body=extra,
     )
 

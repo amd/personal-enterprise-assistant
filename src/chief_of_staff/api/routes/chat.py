@@ -143,6 +143,12 @@ def ask(
                 target_for(settings.models, Tag.CHAT), str(exc)[:400],
                 disconnected=isinstance(exc, APIConnectionError),
             )
+        if isinstance(exc, APIConnectionError):
+            endpoint = getattr(conversation, "_lemonade_endpoint", None)
+            from ...models.lemonade import LemonadeEndpoint, endpoint_resolver
+
+            if isinstance(endpoint, LemonadeEndpoint):
+                endpoint_resolver.invalidate(endpoint)
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
 
     # After the turn, not before: a turn that raised is not a conversation

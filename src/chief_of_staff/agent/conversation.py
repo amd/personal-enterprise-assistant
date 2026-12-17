@@ -36,7 +36,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
@@ -58,6 +58,9 @@ from .tools.calendar import build_calendar_tools
 from .tools.read import build_read_tools
 from .tools.web import build_web_tools
 from .transcript import WebSearchStatus, messages_of, text_of, web_search_status
+
+if TYPE_CHECKING:
+    from ..models.lemonade import LemonadeEndpoint
 
 # A turn that has taken this many steps is looping, not working. The cap is on
 # the graph rather than on the prompt for the usual reason: a model asked to
@@ -250,6 +253,8 @@ class Conversation:
         settings: Settings,
         thread_id: str = "",
         base_url: str = "",
+        endpoint: LemonadeEndpoint | None = None,
+        managed_embeddings: bool = False,
     ) -> None:
         self._conn = conn
         self._model = model
@@ -261,6 +266,10 @@ class Conversation:
         # see `build_read_tools`. The chat model itself is reached through
         # `model`, which was already resolved by the caller.
         self._base_url = base_url
+        self._managed_embeddings = managed_embeddings
+        # Only a default chat endpoint carries this token. Explicit hosts do
+        # not own the shared cache and must never invalidate it by coincidence.
+        self._lemonade_endpoint: LemonadeEndpoint | None = endpoint
         self.thread_id = thread_id or f"chat-{uuid.uuid4().hex[:12]}"
 
     # -- prompt -----------------------------------------------------------
@@ -325,7 +334,10 @@ class Conversation:
 
         batch_id = f"batch-{uuid.uuid4().hex[:12]}"
         tools = build_read_tools(
-            self._conn, settings=self._settings, base_url=self._base_url
+            self._conn,
+            settings=self._settings,
+            base_url=self._base_url,
+            managed_default=self._managed_embeddings,
         ) + build_calendar_tools(
             self._gate, thread_id=self.thread_id, batch_id=batch_id
         ) + build_web_tools(

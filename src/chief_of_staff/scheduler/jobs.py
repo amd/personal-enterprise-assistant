@@ -415,7 +415,7 @@ def _collect(
     # entirely -- minutes of model time under the write lock.
     embedded = 0
     if selected_connectors and not account_target:
-        embedded = index_pass(settings, conn, base_url)
+        embedded = index_pass(settings, conn, base_url, managed=True)
 
     # `sync.finished` is deliberately NOT emitted here. It belongs to
     # `run_sync`, after the lock is released -- see the comment there.
@@ -443,18 +443,10 @@ def _lemonade_url(settings: Settings) -> str:
     Both the router and the embedder need this, and probing twice per sync
     would pay the supervisor's attach scan twice for one answer.
     """
-    from ..api.paths import bundle_root
-    from ..auth.secrets import SecretStore
-    from ..models.lemonade import Bundle, BundleSource, LemonadeSupervisor
+    from ..sidecar import resolve_endpoint
 
-    supervisor = LemonadeSupervisor(
-        Bundle(bundle_root(), BundleSource.from_settings(settings.lemonade)),
-        api_key=SecretStore().ensure_random("lemonade.api_key"),
-        preferred_port=settings.lemonade.preferred_port,
-        attach_ports=tuple(settings.lemonade.attach_ports),
-    )
-    existing = supervisor.find_existing()
-    return existing.base_url if existing is not None and existing.base_url else ""
+    endpoint = resolve_endpoint(settings)
+    return endpoint.base_url if endpoint is not None else ""
 
 
 _TRIGGER_TEXT = {
@@ -581,7 +573,8 @@ def _log_model_plan(
 
 
 def index_pass(
-    settings: Settings, conn: sqlite3.Connection, base_url: str | None = None
+    settings: Settings, conn: sqlite3.Connection, base_url: str | None = None,
+    *, managed: bool = False,
 ) -> int:
     """Bring the vector index level with the item store. Never fails a run.
 
@@ -591,8 +584,8 @@ def index_pass(
     would be stale exactly for the person running the CLI, which is the person
     most likely to be testing whether retrieval works.
 
-    ``base_url`` is optional so the CLI need not repeat the attach probe; pass
-    it when the caller already has one.
+    The scheduler passes its discovered endpoint to share it with extraction.
+    Callers supplying their own URL can keep indexing on that host.
 
     Deliberately outside the caller's transaction. Embedding several hundred
     items takes seconds to minutes, and holding a write transaction for that
@@ -608,7 +601,8 @@ def index_pass(
     if not settings.index_on_sync:
         return 0
     if base_url is None:
-        base_url = _lemonade_url(settings)
+        base_url = settings.models.embedding_host or _lemonade_url(settings)
+        managed = True
     if not base_url:
         return 0
 
@@ -641,6 +635,7 @@ def index_pass(
         router = ModelRouter(
             base_url, settings.models, api_key=SecretStore().get("lemonade.api_key"),
             prepare_models=True,
+            settings_context=settings if managed else None,
         )
         # The picture source is not optional here, even though the parameter
         # is. `ItemVectorsRepo.put_many` deletes every existing row for an
@@ -710,6 +705,7 @@ def _router(
             prepare_models=True,
             api_key=SecretStore().get("lemonade.api_key"),
             on_complete=completion_recorder(conn, settings.models, run_id=run_id),
+            settings_context=settings,
         )
     except CosError as exc:
         emit("sync.no_model", reason=str(exc)[:200])

@@ -31,9 +31,10 @@ import shutil
 import socket
 import ssl
 import subprocess
+import threading
 import time
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import cast
@@ -366,9 +367,9 @@ def probe(
                     retry_connection_errors=False,
                 )
         except (httpx.ConnectError, httpx.ConnectTimeout):
-            if budget is not None:
-                return None
-            continue
+            # Both paths use the same socket address. A failed connection
+            # leaves the next configured port as the useful candidate.
+            return None
         except httpx.HTTPError:
             continue
         if response.status_code == 200:
@@ -376,7 +377,7 @@ def probe(
                 return str(response.json().get("version") or "unknown")
             except ValueError:
                 return "unknown"
-        if response.status_code == 401:
+        if response.status_code in (401, 403):
             # Alive, but it is not ours -- an attached instance we lack a key for.
             return "unauthorized"
     return None
@@ -570,3 +571,128 @@ class LemonadeSupervisor:
                 emit("lemonade.job_object.close_failed", error=str(exc))
             self._job = None
         self._status = LemonadeStatus(Mode.DOWN, None, detail="stopped")
+
+
+# ---------------------------------------------------------------------------
+# Process-local endpoint reuse
+# ---------------------------------------------------------------------------
+
+
+_EndpointKey = tuple[str, BundleSource, int, tuple[int, ...], str]
+
+
+class LemonadeAuthenticationRequired(ConfigError):
+    """A discovered Lemonade rejected the configured key."""
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class LemonadeEndpoint:
+    """A verified default endpoint and the cache generation that found it."""
+
+    base_url: str
+    key: _EndpointKey
+
+
+@dataclass(slots=True)
+class _Discovery:
+    done: threading.Event = field(default_factory=threading.Event)
+    auth_detail: str = ""
+
+
+class LemonadeEndpointResolver:
+    """Reuse a healthy endpoint and coordinate bounded rediscovery.
+
+    A URL alone cannot safely identify the cached answer. A request started
+    against an older generation can fail after another caller has rediscovered
+    the same URL, and that late failure must not erase the newer result.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._endpoints: dict[_EndpointKey, LemonadeEndpoint] = {}
+        self._pending: dict[_EndpointKey, _Discovery] = {}
+
+    @staticmethod
+    def _key(supervisor: LemonadeSupervisor) -> _EndpointKey:
+        """Every setting that changes which local endpoint can be discovered."""
+        return (
+            str(supervisor._bundle.root),
+            supervisor._bundle.source,
+            supervisor._preferred_port,
+            supervisor._attach_ports,
+            hashlib.sha256(supervisor._api_key.encode()).hexdigest(),
+        )
+
+    def remember(
+        self, supervisor: LemonadeSupervisor, status: LemonadeStatus
+    ) -> LemonadeEndpoint | None:
+        """Publish a healthy result obtained by startup or discovery."""
+        if not status.healthy or not status.base_url:
+            return None
+        return self._publish(self._key(supervisor), status.base_url)
+
+    def _publish(self, key: _EndpointKey, base_url: str) -> LemonadeEndpoint:
+        with self._lock:
+            current = self._endpoints.get(key)
+            if current is not None:
+                return current
+            endpoint = LemonadeEndpoint(base_url.rstrip("/"), key)
+            self._endpoints[key] = endpoint
+            return endpoint
+
+    def resolve(
+        self, supervisor: LemonadeSupervisor, *, budget: StatusBudget | None = None,
+        raise_for_auth: bool = False,
+    ) -> LemonadeEndpoint | None:
+        """Return a verified endpoint, sharing one discovery per configuration.
+
+        Waiting callers honour their own status budget. If another worker's
+        discovery outlives that budget, returning no result lets the caller
+        surface its normal bounded-unavailable state instead of exceeding the
+        desktop deadline.
+        """
+        key = self._key(supervisor)
+        with self._lock:
+            cached = self._endpoints.get(key)
+            if cached is not None:
+                return cached
+            pending = self._pending.get(key)
+            discover = pending is None
+            if pending is None:
+                pending = _Discovery()
+                self._pending[key] = pending
+
+        if discover:
+            try:
+                found = supervisor.find_existing(budget=budget)
+                if found is not None:
+                    if found.healthy and found.base_url:
+                        return self._publish(key, found.base_url)
+                    if found.mode is Mode.ATTACHED:
+                        pending.auth_detail = found.detail
+            finally:
+                with self._lock:
+                    del self._pending[key]
+                    pending.done.set()
+        else:
+            timeout = budget.remaining if budget is not None else None
+            if not pending.done.wait(timeout):
+                return None
+
+        with self._lock:
+            endpoint = self._endpoints.get(key)
+        if endpoint is None and raise_for_auth and pending.auth_detail:
+            raise LemonadeAuthenticationRequired(pending.auth_detail)
+        return endpoint
+
+    def invalidate(self, endpoint: LemonadeEndpoint) -> bool:
+        """Forget a failed endpoint only when it is still this generation."""
+        with self._lock:
+            current = self._endpoints.get(endpoint.key)
+            if current is not endpoint:
+                return False
+            del self._endpoints[endpoint.key]
+            return True
+
+
+endpoint_resolver = LemonadeEndpointResolver()

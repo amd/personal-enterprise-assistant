@@ -56,13 +56,14 @@ from uuid import uuid4
 
 import httpx
 
-from ..config import ModelSettings, Provider, Tag
+from ..config import ModelSettings, Provider, Settings, Tag
 from ..diagnostics import detail, failure
 from ..errors import ConfigError, UpstreamError
 from ..events import emit
 from ..net.tls import ssl_context
 from ..storage.stage_log import measure_inference
-from .catalogue import target_of
+from .catalogue import CatalogueEntry, read_managed_catalogue, target_of
+from .lemonade import LemonadeEndpoint, endpoint_resolver
 
 SERVICE = "lemonade"
 
@@ -140,6 +141,7 @@ class ModelRouter:
         timeout: float = TIMEOUT_S,
         on_complete: Callable[[Completion], None] | None = None,
         prepare_models: bool = False,
+        settings_context: Settings | None = None,
     ) -> None:
         if not base_url:
             raise ConfigError("No Lemonade base URL. Is the sidecar running?")
@@ -152,6 +154,10 @@ class ModelRouter:
         # every caller that just wants a completion carry a database.
         self._on_complete = on_complete
         self._prepare_models = prepare_models
+        # Only managed callers pass the top-level settings. They resolve a
+        # fresh process-wide default at each logical operation; static callers
+        # retain the URL they deliberately constructed the router with.
+        self._settings_context = settings_context
 
     # -- calling ----------------------------------------------------------
 
@@ -167,7 +173,26 @@ class ModelRouter:
         """One completion, dispatched directly to the tag's assigned model."""
         from .profile_routing import ensure_ready
 
-        spec = ensure_ready(self._settings, tag, self._base_url, api_key=self._api_key)
+        configured = self._settings.assignments[tag]
+        endpoint = self._default_endpoint() if not configured.host else None
+        default_base = endpoint.base_url if endpoint is not None else self._base_url
+        reader: Callable[[str], tuple[str, dict[str, CatalogueEntry]]] | None = None
+        if endpoint is not None and self._settings_context is not None:
+            settings_context = self._settings_context
+
+            def read_catalogue(_: str) -> tuple[str, dict[str, CatalogueEntry]]:
+                nonlocal endpoint
+
+                assert endpoint is not None
+                endpoint, entries = read_managed_catalogue(
+                    settings_context, endpoint, self._api_key,
+                )
+                return endpoint.base_url, {entry.name: entry for entry in entries}
+
+            reader = read_catalogue
+        spec = ensure_ready(
+            self._settings, tag, default_base, api_key=self._api_key, read_catalogue=reader,
+        )
         # One read of the assignment table, not two. A reassignment landing
         # between reading the spec and deriving the target would send the new
         # model with the old `budget_param` and `tool_params` -- a 426, or the
@@ -175,7 +200,11 @@ class ModelRouter:
         # `reassign` now asks the deployment a question on the way through,
         # which makes it wider.
         target = target_of(self._settings, spec)
-        base = (spec.host or self._base_url).rstrip("/")
+        if spec.host:
+            endpoint = None
+        elif endpoint is not None:
+            default_base = endpoint.base_url
+        base = (spec.host or default_base).rstrip("/")
         messages: list[dict[str, str]] = []
         if system:
             messages.append({"role": "system", "content": system})
@@ -222,10 +251,16 @@ class ModelRouter:
                     get_settings().lemonade.chat_context_size,
                 ),
                 timeout=self._timeout,
+                on_transport_failure=(
+                    (lambda _: self._handle_endpoint_failure(endpoint))
+                    if endpoint is not None else None
+                ),
             )
 
         def request() -> Completion:
-            payload = self._post("/api/v1/chat/completions", body, base_url=base)
+            payload = self._post(
+                "/api/v1/chat/completions", body, base_url=base, endpoint=endpoint,
+            )
             return _parse(payload, tag, target)
 
         completion = measure_inference(request)
@@ -336,12 +371,19 @@ class ModelRouter:
         if not batch:
             return []
 
-        base = (self._settings.embedding_host or self._base_url).rstrip("/")
+        host = self._settings.embedding_host
+        endpoint = self._default_endpoint() if not host else None
+        base = (host or (endpoint.base_url if endpoint else self._base_url)).rstrip("/")
         if self._prepare_models:
             from .activities import ModelRequirement, activities_for
 
             activities_for(base, api_key=self._api_key).wait(
-                ModelRequirement(self._settings.embedding_model, "embedding"), timeout=self._timeout
+                ModelRequirement(self._settings.embedding_model, "embedding"),
+                timeout=self._timeout,
+                on_transport_failure=(
+                    (lambda _: self._handle_endpoint_failure(endpoint))
+                    if endpoint is not None else None
+                ),
             )
         payload = self._post(
             "/api/v1/embeddings",
@@ -351,6 +393,7 @@ class ModelRouter:
                 "encoding_format": "float",
             },
             base_url=base,
+            endpoint=endpoint,
         )
         rows = payload.get("data")
         if not isinstance(rows, list) or len(rows) != len(batch):
@@ -403,8 +446,30 @@ class ModelRouter:
 
     # -- transport --------------------------------------------------------
 
+    def _default_endpoint(self) -> LemonadeEndpoint | None:
+        """Capture the current default endpoint for one logical model operation."""
+        if self._settings_context is None:
+            return None
+        from ..sidecar import resolve_endpoint
+
+        endpoint = resolve_endpoint(self._settings_context)
+        if endpoint is None:
+            raise UpstreamError(
+                SERVICE, 0, "No reachable Lemonade. The briefing still works; model work does not."
+            )
+        return endpoint
+
+    def _handle_endpoint_failure(self, endpoint: LemonadeEndpoint) -> None:
+        """Invalidate one captured endpoint without replaying the failed request."""
+        endpoint_resolver.invalidate(endpoint)
+
     def _post(
-        self, path: str, body: dict[str, Any], *, base_url: str | None = None
+        self,
+        path: str,
+        body: dict[str, Any],
+        *,
+        base_url: str | None = None,
+        endpoint: LemonadeEndpoint | None = None,
     ) -> dict[str, Any]:
         base = base_url or self._base_url
         headers = {"Content-Type": "application/json"}
@@ -425,6 +490,8 @@ class ModelRouter:
                 timeout=self._timeout,
             )
         except httpx.HTTPError as exc:
+            if endpoint is not None and isinstance(exc, httpx.TransportError):
+                self._handle_endpoint_failure(endpoint)
             failure("model.transport_failed", exc, request_id=request_id)
             from .activities import existing_activities
 

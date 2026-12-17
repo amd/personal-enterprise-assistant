@@ -45,6 +45,14 @@ class FakeSupervisor:
         self.delay, self.release, self.raises, self.mode = delay, release, raises, mode
         self.started = threading.Event()
         self.stopped = False
+        # Startup seeds the shared endpoint resolver. Mirror a real
+        # supervisor's discovery identity so this wrapper double exercises
+        # that production path without ever probing or starting Lemonade.
+        identity = build_supervisor(_gateway_settings())
+        self._bundle = identity._bundle
+        self._api_key = identity._api_key
+        self._preferred_port = identity._preferred_port
+        self._attach_ports = identity._attach_ports
 
     def start(self) -> LemonadeStatus:
         if self.release is not None:

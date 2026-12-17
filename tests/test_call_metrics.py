@@ -163,6 +163,7 @@ def test_failed_chat_turn_keeps_partial_invocation_measurements(monkeypatch, db,
     conversation._gate = object()
     conversation._checkpointer = object()
     conversation._base_url = ""
+    conversation._managed_embeddings = False
     conversation.thread_id = "chat-metrics"
     conversation._focus_task = lambda key: None
     conversation._system_prompt = lambda *, focus=None: ""

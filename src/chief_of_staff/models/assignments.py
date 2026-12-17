@@ -55,6 +55,7 @@ from ..storage.db import guard, transaction
 from ..storage.settings_repo import SettingsRepo
 from .catalogue import (
     CatalogueEntry,
+    CatalogueReader,
     available_models,
     cloud_provider_statuses,
     target_for,
@@ -464,14 +465,19 @@ def _catalogue_entry(
     *,
     api_key: str | None,
     settings_context: Settings | None,
-) -> CatalogueEntry:
-    catalogue = choices(base_url, api_key=api_key)
+    read_catalogue: CatalogueReader | None = None,
+) -> tuple[CatalogueEntry, str]:
+    def read_default(url: str) -> tuple[str, dict[str, CatalogueEntry]]:
+        return url, choices(url, api_key=api_key)
+
+    reader = read_catalogue or read_default
+    base_url, catalogue = reader(base_url)
     if not catalogue:
         raise UpstreamError(
             "lemonade", 0, "could not read the model catalogue, so nothing was changed"
         )
     try:
-        return _reject_unassignable(
+        entry = _reject_unassignable(
             name,
             catalogue.get(name),
             catalogue,
@@ -481,18 +487,19 @@ def _catalogue_entry(
     except ProviderUnavailable as unavailable:
         if not recover_provider(base_url, settings_context, api_key, unavailable.provider):
             raise
-        catalogue = choices(base_url, api_key=api_key)
+        base_url, catalogue = reader(base_url)
         if not catalogue:
             raise UpstreamError(
                 "lemonade", 0, "could not read the model catalogue, so nothing was changed"
             ) from unavailable
-        return _reject_unassignable(
+        entry = _reject_unassignable(
             name,
             catalogue.get(name),
             catalogue,
             base_url=base_url,
             api_key=api_key,
         )
+    return entry, base_url
 
 
 def _validate_entry(
@@ -535,15 +542,17 @@ def validate_spec(
     *,
     api_key: str | None = None,
     settings_context: Settings | None = None,
+    read_catalogue: CatalogueReader | None = None,
 ) -> ModelSpec:
     """Confirm an already selected spec remains live and dispatches its route."""
     target = target_of(settings, spec)
     endpoint = spec.host or base_url
-    entry = _catalogue_entry(
+    entry, endpoint = _catalogue_entry(
         target,
         endpoint,
         api_key=api_key,
         settings_context=settings_context,
+        read_catalogue=read_catalogue if not spec.host else None,
     )
     return _validate_entry(tag, spec, target, entry, endpoint, api_key=api_key)
 
@@ -694,6 +703,7 @@ def reassign(
     api_key: str | None = None,
     profile: str | None = None,
     settings_context: Settings | None = None,
+    read_catalogue: CatalogueReader | None = None,
 ) -> ModelSpec:
     """Move ``tag`` onto the model registered as ``name``, for real.
 
@@ -732,7 +742,13 @@ def reassign(
         elif runtime and profile != active:
             raise AssignmentRejected("The routing profile changed. Retry the selection.")
     context = settings_context or owner
-    entry = _catalogue_entry(name, base_url, api_key=api_key, settings_context=context)
+    entry, base_url = _catalogue_entry(
+        name,
+        base_url,
+        api_key=api_key,
+        settings_context=context,
+        read_catalogue=read_catalogue,
+    )
     spec = spec_for(settings, tag, entry)
     spec = _validate_entry(tag, spec, entry.name, entry, base_url, api_key=api_key)
     with routing_lock(), guard(conn):

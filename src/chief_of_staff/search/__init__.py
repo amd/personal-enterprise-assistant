@@ -17,6 +17,7 @@ failure this codebase keeps writing constraints about.
 
 from __future__ import annotations
 
+from ..config import Settings
 from ..errors import ConfigError
 from .anchored import AnchoredBackend, strong_count
 from .base import MAX_LIMIT, Backend, Hit, clamp, normalise, reciprocal_rank_fusion
@@ -109,29 +110,56 @@ def build(
     raise ConfigError(f"Unknown search backend {name!r}. Choose from: {', '.join(NAMES)}")
 
 
-def embedder_for(settings: object, base_url: str) -> tuple[Embedder, str]:
+def embedder_for(
+    settings: object,
+    base_url: str,
+    *,
+    managed_default: bool = False,
+) -> tuple[Embedder, str]:
     """(embed callable, model name) against a Lemonade already known to be up.
 
-    Takes ``base_url`` rather than finding one, because every caller already
-    resolved it -- readiness from its own Lemonade step, the chat tools from
-    the supervisor. Raises ``ConfigError`` when it cannot be built, which is
-    what lets ``build_safe`` below turn that into a keyword fallback instead of
-    a crash.
+    Manual callers supply their own URL. Managed callers share discovery for
+    the default host. ``build_safe`` uses keyword search when the embedder
+    cannot be built.
     """
     from ..auth.secrets import SecretStore
     from ..models.router import ModelRouter
 
     models = getattr(settings, "models", None)
-    if models is None or not base_url:
+    if models is None:
+        raise ConfigError("No Lemonade base URL for the embedding model.")
+    settings_context: Settings | None = None
+    if managed_default:
+        if not isinstance(settings, Settings):
+            raise ConfigError("A managed embedding endpoint needs application settings.")
+        settings_context = settings
+        if models.embedding_host:
+            base_url = models.embedding_host
+        else:
+            from ..sidecar import resolve_endpoint
+
+            endpoint = resolve_endpoint(settings)
+            if endpoint is None:
+                raise ConfigError("No Lemonade base URL for the embedding model.")
+            base_url = endpoint.base_url
+    if not base_url:
         raise ConfigError("No Lemonade base URL for the embedding model.")
     router = ModelRouter(
-        base_url, models, api_key=SecretStore().get("lemonade.api_key"), prepare_models=True
+        base_url,
+        models,
+        api_key=SecretStore().get("lemonade.api_key"),
+        prepare_models=True,
+        settings_context=settings_context,
     )
     return router.embed, str(models.embedding_model)
 
 
 def build_safe(
-    settings: object, base_url: str, *, name: str = DEFAULT
+    settings: object,
+    base_url: str,
+    *,
+    name: str = DEFAULT,
+    managed_default: bool = False,
 ) -> tuple[Backend, str]:
     """``build`` that degrades to keyword search instead of raising.
 
@@ -144,7 +172,7 @@ def build_safe(
     if name in ("like", "fts5"):
         return build(name), name
     try:
-        embed, model = embedder_for(settings, base_url)
+        embed, model = embedder_for(settings, base_url, managed_default=managed_default)
         return build(name, embed=embed, model=model), name
     except Exception:
         # Deliberately broad. Every reason the embedder cannot be built --

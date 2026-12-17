@@ -54,6 +54,9 @@ def runtime(respx_mock, monkeypatch):
     monkeypatch.setattr("chief_of_staff.api.security.current_token", lambda: TOKEN)
     monkeypatch.setattr("chief_of_staff.api.deps.lemonade_base_url", lambda: BASE)
     monkeypatch.setattr("chief_of_staff.api.deps._lemonade_base_url", lambda **kwargs: BASE)
+    monkeypatch.setattr(
+        "chief_of_staff.api.deps._lemonade_endpoint", lambda *_, **__: Mock(base_url=BASE),
+    )
     names = {
         "Qwen3-8B-GGUF", "private-1", "private-2", "rank-1", "rank-2",
         "balanced-model", "turbo-model", "personal-model",
@@ -284,7 +287,7 @@ def test_catalogue_fallback_uses_the_same_active_snapshot_as_assignment_rows(
         update={"model": "retired-voice-cleanup"},
     )
 
-    def switch_during_catalogue():
+    def switch_during_catalogue(_settings):
         activate_profile(settings, db, "balanced")
         return None
 
