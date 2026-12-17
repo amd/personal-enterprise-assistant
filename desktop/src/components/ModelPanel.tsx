@@ -280,7 +280,7 @@ function AssignmentRow({
           ariaLabel={`Model assigned to ${row.tag}`}
           ariaDescription={resetStaged ? "Profile default will be restored when saved." : `Full model ID: ${target}`}
           title={target}
-          className="min-w-0 flex-1 font-mono text-xs text-zinc-600 dark:text-ink-secondary"
+          className="h-9 min-w-0 flex-1 font-mono text-sm [&>span]:flex-1 [&>span]:text-left text-zinc-600 dark:text-ink-secondary"
         />
       </div>
     </li>

@@ -550,13 +550,13 @@ describe("WorkerEndpoints", () => {
     vi.mocked(api.resetModel).mockClear();
     fireEvent.click(screen.getByRole("button", { name: /reset summarize/i }));
     expect(vi.mocked(api.resetModel)).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model"));
     await selectProfile("Turbo");
     expect(rows.find((row) => row.tag === "extract")!.target).toBe(alternate);
     vi.mocked(api.resetModel).mockClear();
     fireEvent.click(screen.getByRole("button", { name: /reset extract/i }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
     await waitFor(() => expect(rows.find((row) => row.tag === "extract")!.target).toBe(defaultModel));
     await selectProfile("Balanced");
     expect(rows.find((row) => row.tag === "summarize")!.target).toBe("local-model");
@@ -602,8 +602,8 @@ describe("WorkerEndpoints", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Reset summarize to profile default" }));
 
     expect(vi.mocked(api.resetModel)).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(screen.getAllByRole("button", { name: "Save" })[0].hasAttribute("disabled")).toBe(false);
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
 
     await waitFor(() => expect(screen.queryByRole("button", { name: "Reset summarize to profile default" })).toBeNull());
     expect(vi.mocked(api.resetModel)).not.toHaveBeenCalled();
@@ -637,7 +637,10 @@ describe("WorkerEndpoints", () => {
 
     expect(assignModel).not.toHaveBeenCalled();
     expect(screen.getByText("2 pending changes")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const saveButtons = screen.getAllByRole("button", { name: "Save" });
+    expect(saveButtons).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Discard" })).toHaveLength(2);
+    fireEvent.click(saveButtons[1]);
 
     expect(await screen.findByText("Gateway unavailable")).toBeTruthy();
     expect(screen.getByText("1 pending change")).toBeTruthy();
@@ -648,7 +651,7 @@ describe("WorkerEndpoints", () => {
 
     assignModel.mockClear();
     refuseRank = false;
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save" })[0]);
     await screen.findByText("No pending changes");
     expect(assignModel.mock.calls).toEqual([["rank", "local-model"]]);
   });

@@ -222,7 +222,7 @@ export function Select({
         aria-haspopup="listbox"
         aria-expanded={open}
         title={title}
-        className={`flex items-center gap-1.5 rounded px-1 py-0.5 border ${
+        className={`flex items-center gap-1.5 ${searchable ? "rounded-md" : "rounded"} px-1 py-0.5 border ${
           bordered ? "border-zinc-300 dark:border-control px-2" : "border-transparent"
         } hover:border-zinc-300 dark:hover:border-control hover:bg-zinc-50 dark:hover:bg-surface-hover transition-colors disabled:opacity-50 disabled:pointer-events-none ${className}`}
       >
@@ -268,7 +268,7 @@ export function Select({
                   aria-autocomplete="list"
                   aria-activedescendant={visibleOptions[activeIndex] ? `${listboxId}-${activeIndex}` : undefined}
                   placeholder="Search models"
-                  className="w-full rounded border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-800 outline-none placeholder:text-zinc-500 focus:border-zinc-500 dark:border-control dark:bg-surface-raised dark:text-ink-primary dark:placeholder:text-ink-secondary dark:focus:border-ink-primary"
+                  className="w-full rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-800 outline-none placeholder:text-zinc-500 focus:border-zinc-500 dark:border-control dark:bg-surface-raised dark:text-ink-primary dark:placeholder:text-ink-secondary dark:focus:border-ink-primary"
                 />
               </div>
             )}

@@ -19,7 +19,7 @@ Open **Settings** at the bottom left. Select a section to change what the app wa
 
 Open **Settings → Models** and select a profile. Your installation can supply different starting models for **Private**, **Balanced** and **Turbo**. Without supplied defaults, all three profiles start with the local `Qwen3-8B-GGUF` model for every job.
 
-Open a job’s model picker and type any part of the model name to filter the list. Use the arrow keys and **Enter** to choose a result. Use **Reset** beside a customized job to stage its profile default. You can edit several jobs before choosing **Save** beside the profile controls, or choose **Discard** to clear that profile’s pending edits. While Models is open, switching profiles keeps each profile’s pending edits available when you switch back.
+Open a job’s model picker and type any part of the model name to filter the list. Use the arrow keys and **Enter** to choose a result. Use **Reset** beside a customized job to stage its profile default. You can edit several jobs before choosing **Save** at the top or bottom of the job list, or choose **Discard** to clear that profile’s pending edits. While Models is open, switching profiles keeps each profile’s pending edits available when you switch back.
 
 If a job fails to save, its row shows the reason and keeps the edit available for retry. Jobs that saved successfully keep their new settings. Each profile keeps its own saved choices. Dictation uses the speech model selected in **Settings → Voice**.
 

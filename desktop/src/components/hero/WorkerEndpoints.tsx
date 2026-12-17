@@ -310,6 +310,28 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
     }
   }
 
+  const actionsDisabled = switchInProgress || draftCount === 0;
+  const editActions = (
+    <div className="ml-auto flex items-center gap-2">
+      <button
+        type="button"
+        onClick={discardStaged}
+        disabled={actionsDisabled}
+        className="h-9 min-w-24 rounded-md border border-zinc-300 px-4 text-sm font-semibold hover:bg-zinc-100 disabled:opacity-50 dark:border-control dark:hover:bg-surface-hover"
+      >
+        Discard
+      </button>
+      <button
+        type="button"
+        onClick={() => void saveStaged()}
+        disabled={actionsDisabled}
+        className="h-9 min-w-24 rounded-md bg-accent px-4 text-sm font-semibold text-black hover:bg-accent/90 disabled:opacity-50"
+      >
+        Save
+      </button>
+    </div>
+  );
+
   const controls = (
     <div className={`flex flex-wrap items-center gap-1.5 ${withEndpoints ? "justify-center px-6 pt-4" : ""}`}>
       <ProfileRow
@@ -320,27 +342,12 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
         onChoose={applyProfile}
       />
       {!withEndpoints && (
-        <div className="flex items-center gap-2">
-          <span role="status" className="text-xs text-zinc-500 dark:text-ink-secondary">
+        <>
+          {editActions}
+          <span role="status" className="basis-full text-xs text-zinc-500 dark:text-ink-secondary">
             {draftCount === 0 ? "No pending changes" : `${draftCount} pending change${draftCount === 1 ? "" : "s"}`}
           </span>
-          <button
-            type="button"
-            onClick={discardStaged}
-            disabled={switchInProgress || draftCount === 0}
-            className="rounded border border-zinc-300 px-2 py-1 text-xs hover:text-accent-ink disabled:opacity-50 dark:border-control"
-          >
-            Discard
-          </button>
-          <button
-            type="button"
-            onClick={() => void saveStaged()}
-            disabled={switchInProgress || draftCount === 0}
-            className="rounded bg-accent px-2 py-1 text-xs font-medium text-zinc-950 hover:bg-accent/90 disabled:opacity-50"
-          >
-            Save
-          </button>
-        </div>
+        </>
       )}
       {switchInProgress && (
         <span role="status" className="text-xs text-zinc-600 dark:text-ink-secondary">
@@ -381,6 +388,9 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
         saving={switchInProgress}
         savingTag={pendingTag}
       />
+      <div className="mt-2 flex border-t border-zinc-200 pt-4 dark:border-separator">
+        {editActions}
+      </div>
     </>
   );
   return (
