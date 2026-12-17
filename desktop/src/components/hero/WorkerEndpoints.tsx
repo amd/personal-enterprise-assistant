@@ -310,6 +310,7 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
     }
   }
 
+  const saving = !withEndpoints && pendingTag !== null && pendingProfile === null;
   const actionsDisabled = switchInProgress || draftCount === 0;
   const editActions = (
     <div className="ml-auto flex items-center gap-2">
@@ -323,11 +324,13 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
       </button>
       <button
         type="button"
+        aria-label="Save"
+        aria-busy={saving}
         onClick={() => void saveStaged()}
         disabled={actionsDisabled}
         className="h-9 min-w-24 rounded-md bg-accent px-4 text-sm font-semibold text-black hover:bg-accent/90 disabled:opacity-50"
       >
-        Save
+        {saving ? <ArrowsClockwise aria-hidden="true" size={18} className="mx-auto animate-spin" /> : "Save"}
       </button>
     </div>
   );
@@ -345,17 +348,17 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
         <>
           {editActions}
           <span role="status" className="basis-full text-xs text-zinc-500 dark:text-ink-secondary">
-            {draftCount === 0 ? "No pending changes" : `${draftCount} pending change${draftCount === 1 ? "" : "s"}`}
+            {saving ? "Saving changes…" : draftCount === 0 ? "No pending changes" : `${draftCount} pending change${draftCount === 1 ? "" : "s"}`}
           </span>
         </>
       )}
-      {switchInProgress && (
+      {switchInProgress && !saving && (
         <span role="status" className="text-xs text-zinc-600 dark:text-ink-secondary">
           {pendingTag ? `Updating ${activityLabel(pendingTag)}…` : pendingProfile ? `Switching to ${PROFILES[pendingProfile].label}…` : "Updating model assignments…"}
         </span>
       )}
       {storageError != null && <ErrorBanner error={storageError} />}
-      {routing && !switchInProgress && (
+      {routing && (!switchInProgress || saving) && (
         <span className="text-xs text-zinc-500 dark:text-ink-secondary">
           {PROFILES[routing.default_profile].label} is the installation default.
         </span>
@@ -386,7 +389,6 @@ export function RoutingProfiles({ withEndpoints = false }: { withEndpoints?: boo
         drafts={drafts}
         failures={saveFailureByTag}
         saving={switchInProgress}
-        savingTag={pendingTag}
       />
       <div className="mt-2 flex border-t border-zinc-200 pt-4 dark:border-separator">
         {editActions}

@@ -215,6 +215,10 @@ Keep the words beside the icons in both themes. Show Connect or Reconnect direct
 when needed. Put optional changes and removal under Manage, with a separate
 confirmation before removal.
 
+## Stable control positions
+
+Keep controls in place when state changes. Showing or hiding a control, status message or progress indicator must leave other controls in their original positions unless the design explicitly calls for movement. Reserve space for changing content. For a pending action, replace the label with a centered spinner inside the same fixed-size button and preserve its accessible name.
+
 ## Disclosure chevrons
 
 **Down when collapsed, up when open** — WinUI's Expander, applied app-wide:
