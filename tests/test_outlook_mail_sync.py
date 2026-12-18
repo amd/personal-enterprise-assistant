@@ -101,6 +101,10 @@ class DeterministicRouter:
 
 
 def test_new_inbox_message_reaches_task_processing_on_next_sync(tmp_path, monkeypatch):
+    seed_inbox(tmp_path / "cos.db", monkeypatch)
+
+
+def seed_inbox(database, monkeypatch, *, edit_and_repeat=False):
     graph = InboxGraph()
     connector = OutlookMailConnector(graph)
     monkeypatch.setattr(collector, "for_collection", lambda *_: [connector])
@@ -118,7 +122,7 @@ def test_new_inbox_message_reaches_task_processing_on_next_sync(tmp_path, monkey
         body="Please review the revised project plan today.",
     )
 
-    db = connect(tmp_path / "cos.db")
+    db = connect(database)
     try:
         migrate(db)
         items = ItemsRepo(db)
@@ -147,6 +151,12 @@ def test_new_inbox_message_reaches_task_processing_on_next_sync(tmp_path, monkey
         first_key = "outlook_mail:message:first-message"
         assert first_result.write.inserted == first_result.tasks.created == 1
         assert items.count() == tasks.count() == 1
+        if edit_and_repeat:
+            key = tasks.open_tasks()[0]["task_key"]
+            assert tasks.edit(key, "title", "User wording")
+            sync(FIRST_SYNC, "repeat")
+            assert tasks.count() == 1
+            assert tasks.get(key)["title"] == "User wording"
 
         graph.messages = [new, first]
         second_result = sync(SECOND_SYNC, "second-sync")
@@ -174,7 +184,7 @@ def test_new_inbox_message_reaches_task_processing_on_next_sync(tmp_path, monkey
             ("outlook_mail", new_key)
         ]
 
-        assert len(graph.inbox_calls) == 2
+        assert len(graph.inbox_calls) == (3 if edit_and_repeat else 2)
         assert all(headers == PREFER_TEXT for _, headers in graph.inbox_calls)
         assert all("receivedDateTime ge " in params["$filter"] for params, _ in graph.inbox_calls)
     finally:
