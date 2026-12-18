@@ -126,11 +126,13 @@ export function ProjectsSection() {
 }
 
 function AdministrativeItem({ project }: { project: ProjectRow }) {
+  const code = projectCode(project);
   return (
     <li className="py-2.5 text-sm" aria-label={project.name}>
       <div className="flex items-center gap-2">
         <Lock size={12} className="text-zinc-400 dark:text-ink-secondary shrink-0" aria-hidden="true" />
         <span className="font-medium">{project.name}</span>
+        {code && <ProjectCode code={code} />}
         <OpenCount count={project.open_task_count} />
       </div>
       <p className="mt-1 text-xs text-zinc-600 dark:text-ink-secondary whitespace-pre-wrap">
@@ -145,6 +147,18 @@ function OpenCount({ count }: { count: number }) {
   return (
     <span className="ml-auto shrink-0 text-xs tabular-nums text-zinc-500 dark:text-ink-secondary">
       {count} open
+    </span>
+  );
+}
+
+function projectCode(project: ProjectRow): string | null {
+  return (project as ProjectRow & { code?: string | null }).code ?? null;
+}
+
+function ProjectCode({ code }: { code: string }) {
+  return (
+    <span className="rounded bg-zinc-200 px-1.5 py-0.5 font-mono text-xs text-zinc-700 dark:bg-surface-hover dark:text-ink-secondary">
+      {code}
     </span>
   );
 }
@@ -167,6 +181,7 @@ function ProjectItem({
   onUp?: () => void;
   onDown?: () => void;
 }) {
+  const code = projectCode(project);
   const [editing, setEditing] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const remove = useDeleteProject();
@@ -189,6 +204,7 @@ function ProjectItem({
           {rank}
         </span>
         <span className="font-medium truncate">{project.name}</span>
+        {code && <ProjectCode code={code} />}
         <OpenCount count={project.open_task_count} />
         <button
           type="button"
@@ -277,6 +293,7 @@ function ProjectForm({
   onDone: () => void;
 }) {
   const [name, setName] = useState(project?.name ?? "");
+  const [code, setCode] = useState(project ? projectCode(project) ?? "" : "");
   const [instructions, setInstructions] = useState(project?.instructions ?? "");
   const create = useCreateProject();
   const update = useUpdateProject();
@@ -290,8 +307,16 @@ function ProjectForm({
 
   function save(): void {
     const options = { onSuccess: onDone };
-    if (mode === "create") create.mutate({ name, instructions }, options);
-    else if (project) update.mutate({ projectKey: project.project_key, name, instructions }, options);
+    const trimmedCode = code.trim();
+    if (mode === "create") create.mutate({ name, instructions, ...(trimmedCode ? { code: trimmedCode } : {}) }, options);
+    else if (project) {
+      update.mutate({
+        projectKey: project.project_key,
+        name,
+        instructions,
+        ...(trimmedCode ? { code: trimmedCode } : {}),
+      }, options);
+    }
   }
 
   return (
@@ -326,6 +351,21 @@ function ProjectForm({
             {nameError}
           </p>
         )}
+      </div>
+      <div>
+        <label htmlFor={`${idBase}-code`} className="block text-xs text-zinc-500 dark:text-ink-secondary mb-1">
+          Project code
+        </label>
+        <input
+          id={`${idBase}-code`}
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          placeholder="Optional"
+          className="w-full bg-transparent border border-zinc-300 dark:border-control rounded-md px-2.5 py-1.5 font-mono outline-none focus:border-accent-ink placeholder:font-sans placeholder:text-zinc-400 dark:placeholder:text-ink-secondary"
+        />
+        <p className="mt-0.5 text-xs text-zinc-500 dark:text-ink-secondary">
+          A unique project label. Task handles are assigned separately.
+        </p>
       </div>
       <div>
         <label

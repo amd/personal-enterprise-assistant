@@ -33,7 +33,9 @@ The split is worth stating plainly, because every method here honours it:
 from __future__ import annotations
 
 import hashlib
+import secrets
 import sqlite3
+import string
 from collections.abc import Iterable
 from dataclasses import dataclass
 
@@ -74,6 +76,9 @@ OPEN = "open"
 DONE = "done"
 DISMISSED = "dismissed"
 LIKELY_DONE = "likely_done"
+
+_HANDLE_LETTERS = string.ascii_uppercase
+_SHORT_HANDLE_ATTEMPTS = 32
 
 # A locked field keeps the user's value; an unlocked one takes the agent's.
 # The lock columns are *read* here and never assigned -- that distinction is
@@ -139,6 +144,17 @@ class TasksRepo:
             "SELECT * FROM tasks WHERE task_key = ?", (key,)
         ).fetchone()
         return row
+
+    def get_by_handle(self, handle: str) -> sqlite3.Row | None:
+        """Look up a short human-facing handle case-insensitively."""
+        row: sqlite3.Row | None = self._conn.execute(
+            "SELECT * FROM tasks WHERE lower(handle) = lower(?)", (handle.strip(),)
+        ).fetchone()
+        return row
+
+    def get_by_reference(self, reference: str) -> sqlite3.Row | None:
+        """Resolve an internal task key or a published handle."""
+        return self.get(reference) or self.get_by_handle(reference)
 
     def count(self, *, status: str | None = None) -> int:
         if status is None:
@@ -233,16 +249,18 @@ class TasksRepo:
     def _insert(
         self, key: str, candidate: Candidate, fingerprint: str, run_id: str, now: str
     ) -> None:
+        handle = self._allocate_handle(key)
         self._conn.execute(
             """
             INSERT INTO tasks (
-                task_key, cluster_key, intent, title, detail, rank_rationale,
+                task_key, handle, cluster_key, intent, title, detail, rank_rationale,
                 evidence_hash, created_run, created_at, last_agent_run,
                 last_refreshed_at, last_evidence_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 key,
+                handle,
                 candidate.cluster_key,
                 candidate.intent.value,
                 candidate.title,
@@ -257,6 +275,37 @@ class TasksRepo:
             ),
         )
         self._record(key, "created", None, candidate.title, actor="agent", run_id=run_id)
+
+    def _allocate_handle(self, key: str) -> str:
+        """Reserve a permanent opaque handle and retry database collisions."""
+        existing = self._conn.execute(
+            "SELECT handle FROM task_handle_registry WHERE task_key = ?", (key,)
+        ).fetchone()
+        if existing is not None:
+            return str(existing["handle"])
+        for attempt in range(128):
+            handle = self._handle_candidate(attempt)
+            try:
+                self._conn.execute(
+                    "INSERT INTO task_handle_registry (handle, task_key) VALUES (?, ?)",
+                    (handle, key),
+                )
+            except sqlite3.IntegrityError:
+                existing = self._conn.execute(
+                    "SELECT handle FROM task_handle_registry WHERE task_key = ?", (key,)
+                ).fetchone()
+                if existing is not None:
+                    return str(existing["handle"])
+                continue
+            return handle
+        raise RuntimeError("Could not allocate a unique task handle.")
+
+    @staticmethod
+    def _handle_candidate(attempt: int) -> str:
+        if attempt < _SHORT_HANDLE_ATTEMPTS:
+            return f"{secrets.choice(_HANDLE_LETTERS)}{secrets.randbelow(1000):03d}"
+        digits = 4 + ((attempt - _SHORT_HANDLE_ATTEMPTS) // 32)
+        return f"{secrets.choice(_HANDLE_LETTERS)}{secrets.randbelow(10**digits):0{digits}d}"
 
     def _refresh(
         self,
@@ -398,10 +447,11 @@ class TasksRepo:
         if field not in LOCKS:
             raise ValueError(f"{field!r} is not user-editable. Editable: {sorted(LOCKS)}")
         if field == "project_key":
-            # A closed vocabulary: an existing project, never "Unfiled" (NULL) and
-            # never a key that does not exist. Moving to no project is not a
-            # choice the user is offered; "let the model decide" is unlock().
-            if not isinstance(value, str) or not self._project_exists(value):
+            # NULL is an explicit Unfiled assignment and must be locked so a
+            # later sync does not immediately classify the task again.
+            if value is not None and (
+                not isinstance(value, str) or not self._project_exists(value)
+            ):
                 raise ValueError(f"{value!r} is not a project.")
         existing = self.get(key)
         if existing is None:

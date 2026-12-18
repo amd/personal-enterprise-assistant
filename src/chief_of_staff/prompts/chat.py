@@ -175,6 +175,7 @@ class FocusTask:
 
     key: str
     title: str
+    handle: str = ""
     intent: object = ""
     due_at: object = None
 
@@ -246,8 +247,9 @@ def focus_block(focus: FocusTask | None, *, timezone: str) -> str:
     # cannot see either. Naming a task by key alone helps no one.
     if not title:
         return ""
+    identifier = focus.handle or focus.key
     header = (
-        f"Selected task: key={focus.key}"
+        f"Selected task: id={identifier}"
         f"{_intent_segment(focus.intent)}"
         f" | due={_due_text(focus.due_at, timezone)}"
     )

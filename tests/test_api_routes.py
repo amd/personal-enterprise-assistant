@@ -683,6 +683,17 @@ class TestTasksOverHttp:
     def test_a_missing_task_is_a_404(self, client):
         assert client.get("/tasks/nope", headers=AUTH).status_code == 404
 
+    def test_a_task_handle_resolves_case_insensitively_for_read_and_edits(self, client, db):
+        db.execute("UPDATE tasks SET handle = 'D078' WHERE task_key = ?", (TASK,))
+        db.execute(
+            "INSERT INTO task_handle_registry (handle, task_key) VALUES ('D078', ?)", (TASK,)
+        )
+
+        assert client.get("/tasks/d078", headers=AUTH).json()["task"]["task_key"] == TASK
+        changed = client.post("/tasks/D078/status", headers=AUTH, json={"status": "done"})
+        assert changed.status_code == 200
+        assert changed.json()["task"]["task_key"] == TASK
+
 
 class TestStatusAndBriefing:
     def test_no_briefing_yet_is_a_404_with_advice(self, client):

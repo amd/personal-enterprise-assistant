@@ -136,7 +136,7 @@ def build_read_tools(
         rows = _rows(
             conn,
             """
-            SELECT t.task_key, t.title, t.intent, t.priority, t.status, t.due_at,
+            SELECT t.task_key, t.handle, t.title, t.intent, t.priority, t.status, t.due_at,
                    t.rank_rationale, t.project_key, p.name AS project_name
               FROM tasks t
               LEFT JOIN projects p ON p.project_key = t.project_key
@@ -150,6 +150,7 @@ def build_read_tools(
             [
                 {
                     "task_key": row["task_key"],
+                    "handle": row["handle"],
                     "title": _clip(row["title"], 200),
                     "intent": row["intent"],
                     "priority": row["priority"],
@@ -175,7 +176,7 @@ def build_read_tools(
         review is what the user is looking at on screen.
 
         Args:
-            task_key: The task_key from list_tasks.
+            task_key: The task_key or short handle from list_tasks.
         """
         row = _row(
             conn,
@@ -183,14 +184,15 @@ def build_read_tools(
             SELECT t.*, p.name AS project_name
               FROM tasks t
               LEFT JOIN projects p ON p.project_key = t.project_key
-             WHERE t.task_key = ?
+             WHERE t.task_key = ? OR lower(t.handle) = lower(?)
             """,
-            (task_key,),
+            (task_key, task_key),
         )
         if row is None:
             return json.dumps({"error": "No such task."})
 
-        review = ReviewsRepo(conn).get(task_key)
+        resolved_key = str(row["task_key"])
+        review = ReviewsRepo(conn).get(resolved_key)
 
         evidence = _rows(
             conn,
@@ -202,11 +204,12 @@ def build_read_tools(
              WHERE e.task_key = ?
              ORDER BY e.role DESC, i.last_seen_at DESC
             """,
-            (task_key,),
+            (resolved_key,),
         )
         return json.dumps(
             {
                 "task_key": row["task_key"],
+                "handle": row["handle"],
                 "title": row["title"],
                 "detail": _clip(row["detail"], EVIDENCE_SNIPPET),
                 "intent": row["intent"],

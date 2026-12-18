@@ -204,7 +204,8 @@ class TestSchemaShape:
         Pin the field count so widening the response requires a contract change.
         The review body and project association basis stay outside this response."""
         properties = spec["components"]["schemas"]["TaskRow"]["properties"]
-        assert len(properties) == 22
+        assert len(properties) == 23
+        assert "handle" in properties
         assert "first_seen_at" in properties
         for leaked in (
             "evidence_hash", "created_run", "revision", "staleness_days", "project_basis",
@@ -254,3 +255,4 @@ class TestChatBodyCarriesTheSelectedTask:
             "schema.d.ts has no focus_task_key, so `npm run gen` was not run "
             f"after the last openapi.json refresh: {REFRESH}"
         )
+

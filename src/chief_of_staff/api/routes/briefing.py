@@ -238,24 +238,32 @@ def _evidence(row: Any) -> dict[str, Any]:
     }
 
 
+def _task_key(repo: TasksRepo, reference: str) -> str:
+    """Resolve an internal key or published task handle for every task route."""
+    row = repo.get_by_reference(reference)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
+    return str(row["task_key"])
+
+
 @router.get("/tasks/{task_key}", response_model=TaskDetail)
 def get_task(task_key: str, conn: Db) -> dict[str, Any]:
     from ...storage.org_chain_repo import OrgChainRepo
     from ...storage.reviews_repo import ReviewsRepo
 
     repo = TasksRepo(conn)
-    row = repo.get(task_key)
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
+    key = _task_key(repo, task_key)
+    row = repo.get(key)
+    assert row is not None
 
-    rows = repo.evidence_for(task_key)
+    rows = repo.evidence_for(key)
     evidence = [_evidence(e) for e in rows]
 
     # Attached here rather than to the list rows: a review is paragraphs of
     # markdown, and `GET /tasks` is the list the whole to-do view renders.
     # Expanding a row is already the gesture that asks for everything about
     # one task, and this endpoint is what that gesture calls.
-    review = ReviewsRepo(conn).get(task_key)
+    review = ReviewsRepo(conn).get(key)
 
     # Who, by name, rather than a distance the reader has to decode. Resolved
     # from the people actually on this task's evidence, so it names someone
@@ -269,8 +277,8 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
     return {
         "task": dict(row),
         "evidence": evidence,
-        "history": [dict(h) for h in repo.history_for(task_key)],
-        "signals": repo.signals_for(task_key),
+        "history": [dict(h) for h in repo.history_for(key)],
+        "signals": repo.signals_for(key),
         "chain": None
         if member is None
         else {
@@ -315,9 +323,9 @@ def set_status(
             f"status must be one of {sorted(STATUSES)}",
         )
     repo = TasksRepo(conn)
-    if not repo.set_status(task_key, new_status):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
-    return {"task": dict(repo.get(task_key) or {})}
+    key = _task_key(repo, task_key)
+    assert repo.set_status(key, new_status)
+    return {"task": dict(repo.get(key) or {})}
 
 
 @router.post("/tasks/{task_key}/edit", response_model=TaskEnvelope)
@@ -333,15 +341,15 @@ def edit_task(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"field must be one of {sorted(EDITABLE)}"
         )
     repo = TasksRepo(conn)
+    key = _task_key(repo, task_key)
     try:
-        edited = repo.edit(task_key, field, value)
+        edited = repo.edit(key, field, value)
     except ValueError as exc:
         # A project move to anything but an existing project -- "Unfiled" (null)
         # is not a choice; handing the task back to the model is unlock.
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    if not edited:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
-    return {"task": dict(repo.get(task_key) or {})}
+    assert edited
+    return {"task": dict(repo.get(key) or {})}
 
 
 @router.post("/tasks/{task_key}/unlock", response_model=TaskEnvelope)
@@ -352,9 +360,9 @@ def unlock_task(task_key: str, conn: Db, field: Annotated[str, Body(embed=True)]
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"field must be one of {sorted(EDITABLE)}"
         )
     repo = TasksRepo(conn)
-    if not repo.unlock(task_key, field):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
-    return {"task": dict(repo.get(task_key) or {})}
+    key = _task_key(repo, task_key)
+    assert repo.unlock(key, field)
+    return {"task": dict(repo.get(key) or {})}
 
 
 @router.get("/runs", response_model=list[RunRow])

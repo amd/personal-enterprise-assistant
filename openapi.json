@@ -346,6 +346,7 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -2318,6 +2319,17 @@
       },
       "ProjectCreate": {
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "instructions": {
             "default": "",
             "title": "Instructions",
@@ -2370,6 +2382,10 @@
       },
       "ProjectRow": {
         "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
           "created_at": {
             "title": "Created At",
             "type": "string"
@@ -2406,6 +2422,7 @@
         "required": [
           "project_key",
           "name",
+          "code",
           "instructions",
           "is_default",
           "position",
@@ -2418,6 +2435,17 @@
       },
       "ProjectUpdate": {
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "instructions": {
             "default": "",
             "title": "Instructions",
@@ -3559,6 +3587,17 @@
               }
             ],
             "title": "First Seen At"
+          },
+          "handle": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handle"
           },
           "has_review": {
             "default": 0,

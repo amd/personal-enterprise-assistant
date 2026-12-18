@@ -48,6 +48,7 @@ function project(key: string, name: string, extra: Partial<ProjectRow> = {}): Pr
   return {
     project_key: key,
     name,
+    code: key.slice(0, 1).toUpperCase(),
     instructions: "",
     is_default: false,
     position: 0,
@@ -157,6 +158,7 @@ describe("ProjectsSection", () => {
       "lemonade",
       "administrative",
       "Emails and Teams messages about the Lemonade server.",
+      "L",
     );
   });
 

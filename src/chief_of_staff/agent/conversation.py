@@ -106,7 +106,7 @@ def resolve_focus_task(
     try:
         from ..storage.tasks_repo import TasksRepo
 
-        row = TasksRepo(conn).get(key)
+        row = TasksRepo(conn).get_by_reference(key)
     except Exception as exc:
         ignored(reason="error", error=str(exc)[:200])
         return None
@@ -126,6 +126,7 @@ def resolve_focus_task(
     # being an exact match.
     return FocusTask(
         key=str(row["task_key"]),
+        handle=str(row["handle"] or ""),
         title=str(row["title"] or ""),
         intent=row["intent"],
         due_at=row["due_at"],

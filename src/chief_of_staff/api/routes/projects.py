@@ -52,6 +52,7 @@ def _row(project: Project, open_count: int) -> dict[str, Any]:
     return {
         "project_key": project.project_key,
         "name": project.name,
+        "code": project.code,
         "instructions": project.instructions,
         "is_default": project.is_default,
         "position": project.position,
@@ -86,7 +87,7 @@ def create_project(body: ProjectCreate, conn: Db) -> dict[str, Any]:
     repo = ProjectsRepo(conn)
     try:
         with transaction(conn):
-            project = repo.create(body.name, body.instructions)
+            project = repo.create(body.name, body.instructions, body.code)
     except ProjectError as exc:
         raise _http_error(exc) from exc
     return _with_count(repo, project)
@@ -115,7 +116,7 @@ def update_project(project_key: str, body: ProjectUpdate, conn: Db) -> dict[str,
     repo = ProjectsRepo(conn)
     try:
         with transaction(conn):
-            project = repo.update(project_key, body.name, body.instructions)
+            project = repo.update(project_key, body.name, body.instructions, body.code)
     except ProjectError as exc:
         raise _http_error(exc) from exc
     return _with_count(repo, project)

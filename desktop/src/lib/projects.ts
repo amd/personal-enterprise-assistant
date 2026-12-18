@@ -22,10 +22,10 @@ export function listProjects(): Promise<ProjectsResponse> {
   return request<ProjectsResponse>("/projects");
 }
 
-export function createProject(name: string, instructions: string): Promise<ProjectRow> {
+export function createProject(name: string, instructions: string, code?: string): Promise<ProjectRow> {
   return request<ProjectRow>("/projects", {
     method: "POST",
-    body: JSON.stringify({ name, instructions }),
+    body: JSON.stringify({ name, instructions, ...(code ? { code } : {}) }),
   });
 }
 
@@ -33,10 +33,11 @@ export function updateProject(
   projectKey: string,
   name: string,
   instructions: string,
+  code?: string,
 ): Promise<ProjectRow> {
   return request<ProjectRow>(`/projects/${encodeURIComponent(projectKey)}`, {
     method: "PUT",
-    body: JSON.stringify({ name, instructions }),
+    body: JSON.stringify({ name, instructions, ...(code ? { code } : {}) }),
   });
 }
 
@@ -62,7 +63,7 @@ export function deleteProject(projectKey: string): Promise<ProjectDeleteResponse
  * association stage leaves it alone. */
 export function moveTaskToProject(
   taskKey: string,
-  projectKey: string,
+  projectKey: string | null,
 ): Promise<{ task: ProjectTaskRow }> {
   return request<{ task: ProjectTaskRow }>(`/tasks/${taskKey}/edit`, {
     method: "POST",

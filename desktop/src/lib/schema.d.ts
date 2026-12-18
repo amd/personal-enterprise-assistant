@@ -2574,6 +2574,8 @@ export interface components {
         };
         /** ProjectCreate */
         ProjectCreate: {
+            /** Code */
+            code?: string | null;
             /**
              * Instructions
              * @default
@@ -2596,6 +2598,8 @@ export interface components {
         };
         /** ProjectRow */
         ProjectRow: {
+            /** Code */
+            code: string;
             /** Created At */
             created_at: string;
             /** Instructions */
@@ -2615,6 +2619,8 @@ export interface components {
         };
         /** ProjectUpdate */
         ProjectUpdate: {
+            /** Code */
+            code?: string | null;
             /**
              * Instructions
              * @default
@@ -3085,6 +3091,8 @@ export interface components {
             due_locked: number;
             /** First Seen At */
             first_seen_at?: string | null;
+            /** Handle */
+            handle?: string | null;
             /**
              * Has Review
              * @default 0

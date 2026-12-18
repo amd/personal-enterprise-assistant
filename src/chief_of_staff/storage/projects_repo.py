@@ -31,8 +31,10 @@ from ..time_utils import isoformat, utc_now
 ADMINISTRATIVE = "administrative"
 UNFILED_NAME = "Unfiled"
 MAX_NAME_LENGTH = 60
+MAX_CODE_LENGTH = 12
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
+_CODE_RE = re.compile(r"^[A-Z0-9]+$")
 
 
 class ProjectError(Exception):
@@ -41,6 +43,10 @@ class ProjectError(Exception):
 
 class ProjectNameError(ProjectError):
     """A name the rules refuse. The message is shown to the user inline."""
+
+
+class ProjectCodeError(ProjectError):
+    """A visible project code that is malformed or already in use."""
 
 
 class ProjectProtected(ProjectError):
@@ -59,6 +65,7 @@ class ProjectNotFound(ProjectError):
 class Project:
     project_key: str
     name: str
+    code: str
     instructions: str
     is_default: bool
     created_at: str
@@ -70,6 +77,7 @@ class Project:
         return cls(
             project_key=row["project_key"],
             name=row["name"],
+            code=row["code"],
             instructions=row["instructions"],
             is_default=bool(row["is_default"]),
             created_at=row["created_at"],
@@ -162,31 +170,54 @@ class ProjectsRepo:
 
     # -- writes -----------------------------------------------------------
 
-    def create(self, name: str, instructions: str = "") -> Project:
+    def create(self, name: str, instructions: str = "", code: str | None = None) -> Project:
         clean = self._validate_name(name)
         key = self._unique_key(slugify(clean))
+        project_code = self._next_code(clean) if code is None else self._validate_code(code)
         now = isoformat(utc_now())
         # A new project goes to the bottom of the user's list: it never takes
         # precedence over one the user has already ranked.
         self._conn.execute(
             """
-            INSERT INTO projects (project_key, name, instructions, is_default,
+            INSERT INTO projects (project_key, name, code, instructions, is_default,
                                   created_at, updated_at, position)
-            VALUES (?, ?, ?, 0, ?, ?,
+            VALUES (?, ?, ?, ?, 0, ?, ?,
                     (SELECT COALESCE(MAX(position), 0) + 1 FROM projects WHERE is_default = 0))
             """,
-            (key, clean, instructions.strip(), now, now),
+            (key, clean, project_code, instructions.strip(), now, now),
+        )
+        self._conn.execute(
+            "INSERT INTO project_key_registry (project_key) VALUES (?)", (key,)
         )
         project = self.get(key)
         assert project is not None
         return project
 
-    def update(self, project_key: str, name: str, instructions: str = "") -> Project:
-        existing = self._require_mutable(project_key)
+    def update(
+        self,
+        project_key: str,
+        name: str,
+        instructions: str = "",
+        code: str | None = None,
+    ) -> Project:
+        existing = self.get(project_key)
+        if existing is None:
+            raise ProjectNotFound(f"No project {project_key!r}.")
+        if existing.is_default and (
+            name.strip().casefold() != existing.name.casefold()
+            or instructions.strip() != existing.instructions
+        ):
+            raise ProjectProtected(
+                f"{existing.name} is built in and cannot be renamed or re-instructed."
+            )
         clean = self._validate_name(name, exclude=existing.project_key)
+        project_code = (
+            existing.code if code is None else self._validate_code(code, exclude=project_key)
+        )
         self._conn.execute(
-            "UPDATE projects SET name = ?, instructions = ?, updated_at = ? WHERE project_key = ?",
-            (clean, instructions.strip(), isoformat(utc_now()), project_key),
+            "UPDATE projects SET name = ?, code = ?, instructions = ?, updated_at = ? "
+            "WHERE project_key = ?",
+            (clean, project_code, instructions.strip(), isoformat(utc_now()), project_key),
         )
         project = self.get(project_key)
         assert project is not None
@@ -268,10 +299,36 @@ class ProjectsRepo:
         return clean
 
     def _unique_key(self, base: str) -> str:
-        taken = self.keys()
+        rows = self._conn.execute("SELECT project_key FROM project_key_registry")
+        taken = {str(row["project_key"]) for row in rows}
         if base not in taken:
             return base
         n = 2
         while f"{base}-{n}" in taken:
             n += 1
         return f"{base}-{n}"
+
+    def _validate_code(self, code: str, *, exclude: str | None = None) -> str:
+        clean = code.strip().upper()
+        if not clean or len(clean) > MAX_CODE_LENGTH or _CODE_RE.fullmatch(clean) is None:
+            raise ProjectCodeError(
+                f"A project code must use 1 to {MAX_CODE_LENGTH} letters or digits."
+            )
+        row = self._conn.execute(
+            "SELECT project_key FROM projects WHERE lower(code) = lower(?)", (clean,)
+        ).fetchone()
+        if row is not None and row["project_key"] != exclude:
+            raise ProjectCodeError(f'A project code "{clean}" is already in use.')
+        return clean
+
+    def _next_code(self, name: str) -> str:
+        letters = "".join(ch for ch in name.upper() if ch.isascii() and ch.isalnum())
+        base = letters[:1] or "P"
+        code = base
+        suffix = 2
+        while self._conn.execute(
+            "SELECT 1 FROM projects WHERE lower(code) = lower(?)", (code,)
+        ).fetchone() is not None:
+            code = f"{base}{suffix}"
+            suffix += 1
+        return code

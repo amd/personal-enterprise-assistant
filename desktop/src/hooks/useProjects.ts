@@ -41,8 +41,8 @@ function useInvalidateProjectsAndTasks() {
 export function useCreateProject() {
   const invalidate = useInvalidateProjectsAndTasks();
   return useMutation({
-    mutationFn: ({ name, instructions }: { name: string; instructions: string }) =>
-      createProject(name, instructions),
+    mutationFn: ({ name, instructions, code }: { name: string; instructions: string; code?: string }) =>
+      code ? createProject(name, instructions, code) : createProject(name, instructions),
     onSuccess: invalidate,
   });
 }
@@ -54,11 +54,15 @@ export function useUpdateProject() {
       projectKey,
       name,
       instructions,
+      code,
     }: {
       projectKey: string;
       name: string;
       instructions: string;
-    }) => updateProject(projectKey, name, instructions),
+      code?: string;
+    }) => code
+      ? updateProject(projectKey, name, instructions, code)
+      : updateProject(projectKey, name, instructions),
     onSuccess: invalidate,
   });
 }
@@ -79,17 +83,28 @@ export function useReorderProjects() {
   });
 }
 
-/** Move a task to a project (locking it there), or -- with `projectKey`
- * null -- hand the choice back to the model. */
+/** Move a task to a project, or explicitly to Unfiled with `projectKey`
+ * null. The server locks either choice against the next sync. */
 export function useSetTaskProject() {
   const client = useQueryClient();
   const invalidate = useInvalidateProjectsAndTasks();
   return useMutation({
     mutationFn: ({ taskKey, projectKey }: { taskKey: string; projectKey: string | null }) =>
-      projectKey === null
-        ? letModelDecideProject(taskKey)
-        : moveTaskToProject(taskKey, projectKey),
+      moveTaskToProject(taskKey, projectKey),
     onSuccess: (_result, { taskKey }) => {
+      invalidate();
+      void client.invalidateQueries({ queryKey: keys.task(taskKey) });
+    },
+  });
+}
+
+/** Release a project choice so the next sync can classify the task. */
+export function useLetModelDecideProject() {
+  const client = useQueryClient();
+  const invalidate = useInvalidateProjectsAndTasks();
+  return useMutation({
+    mutationFn: (taskKey: string) => letModelDecideProject(taskKey),
+    onSuccess: (_result, taskKey) => {
       invalidate();
       void client.invalidateQueries({ queryKey: keys.task(taskKey) });
     },

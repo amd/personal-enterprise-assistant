@@ -365,6 +365,8 @@ class ChainMember(BaseModel):
 
 class TaskRow(BaseModel):
     task_key: str
+    #: Short permanent handle for talking about this task. It has no project meaning.
+    handle: str | None = None
     cluster_key: str
     intent: str
     title: str
@@ -669,6 +671,8 @@ class ScopeToggled(BaseModel):
 class ProjectRow(BaseModel):
     project_key: str
     name: str
+    #: Configurable project label, independent of task handles and stable on rename.
+    code: str
     instructions: str
     #: True for Administrative, which cannot be renamed, re-instructed or deleted.
     is_default: bool
@@ -694,11 +698,14 @@ class ProjectsResponse(BaseModel):
 class ProjectCreate(BaseModel):
     name: str
     instructions: str = ""
+    code: str | None = None
 
 
 class ProjectUpdate(BaseModel):
     name: str
     instructions: str = ""
+    #: Omit to preserve the existing code when the project is renamed.
+    code: str | None = None
 
 
 class ProjectDeleteResponse(BaseModel):

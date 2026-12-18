@@ -136,6 +136,24 @@ class TestNameRules:
         key = projects.create("Lemonade").project_key
         assert projects.update(key, "Lemonade Server").project_key == key
 
+    def test_project_code_survives_a_rename_and_can_be_configured(self, projects):
+        project = projects.create("Dashboard", code="D")
+        assert project.code == "D"
+
+        renamed = projects.update(project.project_key, "Release dashboard", code=None)
+        assert renamed.code == "D"
+
+        changed = projects.update(project.project_key, "Release dashboard", code="R")
+        assert changed.code == "R"
+
+    def test_deleted_project_code_can_be_reused_without_reusing_project_identity(self, projects):
+        first = projects.create("Dashboard", code="D")
+        projects.delete(first.project_key)
+
+        replacement = projects.create("Dashboard", code="D")
+        assert replacement.project_key != first.project_key
+        assert replacement.code == "D"
+
     def test_colliding_slugs_get_a_suffix(self, projects):
         assert projects.create("Lemonade!").project_key == "lemonade"
         assert projects.create("Lemonade?").project_key == "lemonade-2"
@@ -162,11 +180,55 @@ class TestTaskProject:
         row = tasks.get(key)
         assert (row["project_key"], row["project_locked"]) == (lemonade, 1)
 
-    @pytest.mark.parametrize("value", [None, "", "unfiled", "other", "nope"])
+    @pytest.mark.parametrize("value", ["", "unfiled", "other", "nope"])
     def test_editing_to_a_non_project_is_refused(self, tasks, value):
         key = _task(tasks)
         with pytest.raises(ValueError):
             tasks.edit(key, "project_key", value)
+
+    def test_explicit_move_to_unfiled_locks_the_assignment(self, tasks, projects):
+        key = _task(tasks)
+        tasks.assign_project(key, ADMINISTRATIVE, "basis")
+
+        assert tasks.edit(key, "project_key", None)
+        row = tasks.get(key)
+        assert (row["project_key"], row["project_locked"]) == (None, 1)
+        assert not tasks.assign_project(key, ADMINISTRATIVE, "new-basis")
+
+
+class TestTaskHandles:
+    def test_new_tasks_get_a_stable_case_insensitive_handle(self, tasks):
+        key = _task(tasks)
+        row = tasks.get(key)
+        assert row is not None
+        assert row["handle"]
+        assert tasks.get_by_handle(str(row["handle"]).lower())["task_key"] == key
+
+        _task(tasks)
+        assert tasks.get(key)["handle"] == row["handle"]
+
+    def test_a_returning_task_keeps_its_original_handle(self, tasks):
+        key = _task(tasks)
+        handle = tasks.get(key)["handle"]
+        tasks.conn.execute("DELETE FROM tasks WHERE task_key = ?", (key,))
+
+        _task(tasks)
+        assert tasks.get(key)["handle"] == handle
+
+    def test_collision_growth_keeps_the_letter_and_number_shape(self, tasks, monkeypatch):
+        for attempt in range(32):
+            tasks.conn.execute(
+                "INSERT INTO task_handle_registry (handle, task_key) VALUES (?, ?)",
+                (f"A{attempt:03d}", f"retired-{attempt}"),
+            )
+
+        monkeypatch.setattr(
+            TasksRepo,
+            "_handle_candidate",
+            staticmethod(lambda attempt: f"A{attempt:03d}" if attempt < 32 else "B0000"),
+        )
+        key = _task(tasks)
+        assert tasks.get(key)["handle"] == "B0000"
 
     def test_a_lock_wins_over_the_model(self, tasks, projects):
         key = _task(tasks)

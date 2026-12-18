@@ -11,6 +11,7 @@ import {
   UNFILED_GROUP_KEY,
   useProjects,
   useSelectedGroup,
+  useLetModelDecideProject,
   useSetTaskProject,
 } from "../../hooks/useProjects";
 import { ErrorBanner } from "../ui/ErrorBanner";
@@ -51,7 +52,13 @@ function groupId(group: ProjectGroup): string {
  * one-line explanation, which the row does not. */
 function searchText(task: TaskRow): string {
   const c = task.context;
-  return [task.title, c?.title, c?.snippet, c?.author, task.detail].filter(Boolean).join(" ");
+  return [taskHandle(task), task.title, c?.title, c?.snippet, c?.author, task.detail]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function taskHandle(task: TaskRow): string | null {
+  return (task as TaskRow & { handle?: string | null }).handle ?? null;
 }
 
 /** Which collapsible sections of the nav are closed: tree projects by
@@ -379,6 +386,11 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
         }`}
       >
         <span className="flex items-center gap-1.5 min-w-0">
+          {taskHandle(task) && (
+            <span className="shrink-0 rounded bg-zinc-200 px-1 font-mono text-xs text-zinc-700 dark:bg-surface-raised dark:text-ink-secondary">
+              {taskHandle(task)}
+            </span>
+          )}
           <span className={`truncate text-sm ${active ? "font-medium" : ""}`}>
             <Highlight text={task.title} />
           </span>
@@ -430,6 +442,11 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
       <div className="grid grid-cols-1 @[32rem]:grid-cols-[minmax(0,1fr)_9rem] text-xs break-words">
         <div className="min-w-0 space-y-4 px-4 py-4 @[38rem]:px-5">
           {children}
+          {taskHandle(task) && (
+            <p className="font-mono text-xs text-zinc-500 dark:text-ink-secondary">
+              Task {taskHandle(task)}
+            </p>
+          )}
           {task.detail && (
             <p className="text-sm text-zinc-700 dark:text-ink-primary leading-relaxed">
               <Highlight text={task.detail} />
@@ -501,20 +518,19 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
 /** Sentinel option value for "hand it back to the model". Never a real
  * `project_key`: those are slugs, which cannot contain a colon. */
 const MODEL_DECIDES = ":model";
+const UNFILED = ":unfiled";
 const TASK_ICON_BUTTON =
   "inline-flex size-7 items-center justify-center rounded hover:bg-zinc-200 dark:hover:bg-surface-hover";
 
 /** Everything both move controls share: the choices, and what choosing does.
  *
- * The choices are the user's projects (in their priority order) and
- * Administrative -- never Unfiled, which is the absence of a project rather
- * than one, and which the edit route refuses. Choosing locks the task there,
- * so later syncs leave it alone. "Let the model decide" unlocks it, and the
- * next sync re-assigns it. */
+ * Unfiled is a distinct explicit move that locks the absence of a project.
+ * "Let the model decide" releases the lock, so the next sync may classify it. */
 function useProjectChoice(task: TaskRow) {
   const row = task as ProjectTaskRow;
   const projects = useProjects();
   const setProject = useSetTaskProject();
+  const letModelDecide = useLetModelDecideProject();
   const current = row.project_key ?? null;
   const locked = Boolean(row.project_locked);
 
@@ -527,9 +543,14 @@ function useProjectChoice(task: TaskRow) {
       ? [{ value: admin.project_key, label: admin.name, dividedAbove: user.length > 0 }]
       : []),
     {
+      value: UNFILED,
+      label: UNFILED_LABEL,
+      dividedAbove: list.length > 0,
+    },
+    {
       value: MODEL_DECIDES,
       label: "Let the model decide",
-      dividedAbove: list.length > 0,
+      dividedAbove: false,
     },
   ];
   const currentName =
@@ -540,9 +561,12 @@ function useProjectChoice(task: TaskRow) {
   function choose(next: string): void {
     if (next === MODEL_DECIDES) {
       if (!locked) return;
-      setProject.mutate(
-        { taskKey: task.task_key, projectKey: null }
-      );
+      letModelDecide.mutate(task.task_key);
+      return;
+    }
+    if (next === UNFILED) {
+      if (current === null && locked) return;
+      setProject.mutate({ taskKey: task.task_key, projectKey: null });
       return;
     }
     if (next === current && locked) return;
@@ -557,8 +581,8 @@ function useProjectChoice(task: TaskRow) {
     currentName,
     locked,
     choose,
-    busy: setProject.isPending || projects.isLoading,
-    error: setProject.error,
+    busy: setProject.isPending || letModelDecide.isPending || projects.isLoading,
+    error: setProject.error ?? letModelDecide.error,
   };
 }
 
@@ -568,7 +592,9 @@ function ProjectPicker({ task }: { task: TaskRow }) {
   const choice = useProjectChoice(task);
   const state =
     choice.current === null
-      ? "Unfiled. The model can choose a project on the next sync."
+      ? choice.locked
+        ? "Unfiled by you. Future syncs leave it here."
+        : "Unfiled. The model can choose a project on the next sync."
       : choice.locked
         ? "Set by you. Future syncs leave it here."
         : "Assigned automatically. The model can update this on the next sync.";

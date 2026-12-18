@@ -89,6 +89,7 @@ function project(key: string, name: string, extra: Partial<ProjectRow> = {}): Pr
   return {
     project_key: key,
     name,
+    code: key.slice(0, 1).toUpperCase(),
     instructions: "",
     is_default: false,
     position: 0,
@@ -810,14 +811,13 @@ describe("moving a task to another project", () => {
     expect(within(screen.getByRole("dialog", { name: "Project information" })).getByText("Set by you. Future syncs leave it here.")).toBeTruthy();
   });
 
-  it("offers the user's projects and Administrative, never Unfiled", async () => {
+  it("offers the user's projects, Administrative and an explicit Unfiled move", async () => {
     fireEvent.click(await openPicker(inProject("k1", "Loose end", 50, null)));
     const list = screen.getByRole("listbox", { name: "Project" });
     const labels = within(list)
       .getAllByRole("option")
       .map((o) => o.textContent);
-    expect(labels).toEqual(["Lemonade", "ROCm", "Administrative", "Let the model decide"]);
-    expect(labels.some((l) => /unfiled|other/i.test(l ?? ""))).toBe(false);
+    expect(labels).toEqual(["Lemonade", "ROCm", "Administrative", "Unfiled", "Let the model decide"]);
   });
 
   it("shows an automatically assigned project on the button and model assignment as the selected option", async () => {
@@ -834,6 +834,15 @@ describe("moving a task to another project", () => {
     const list = screen.getByRole("listbox", { name: "Project" });
     fireEvent.click(within(list).getByRole("option", { name: "Lemonade" }));
     await waitFor(() => expect(moveTask).toHaveBeenCalledWith("k1", "lemonade"));
+    expect(unlockTask).not.toHaveBeenCalled();
+  });
+
+  it("moves a task to Unfiled with the edit route and keeps it locked", async () => {
+    moveTask.mockResolvedValue({ task: {} as never });
+    fireEvent.click(await openPicker(inProject("k1", "Pinned", 50, "lemonade", { project_locked: true })));
+    const list = screen.getByRole("listbox", { name: "Project" });
+    fireEvent.click(within(list).getByRole("option", { name: "Unfiled" }));
+    await waitFor(() => expect(moveTask).toHaveBeenCalledWith("k1", null));
     expect(unlockTask).not.toHaveBeenCalled();
   });
 
