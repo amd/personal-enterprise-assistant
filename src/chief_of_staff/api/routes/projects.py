@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, status
 from ...storage.db import transaction
 from ...storage.projects_repo import (
     Project,
+    ProjectCodeError,
     ProjectError,
     ProjectNameError,
     ProjectNotFound,
@@ -39,7 +40,7 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 
 def _http_error(exc: ProjectError) -> HTTPException:
     code = status.HTTP_500_INTERNAL_SERVER_ERROR
-    if isinstance(exc, (ProjectNameError, ProjectOrderError)):
+    if isinstance(exc, (ProjectNameError, ProjectOrderError, ProjectCodeError)):
         code = status.HTTP_422_UNPROCESSABLE_CONTENT
     elif isinstance(exc, ProjectProtected):
         code = status.HTTP_409_CONFLICT

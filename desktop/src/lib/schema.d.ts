@@ -479,31 +479,27 @@ export interface paths {
         put?: never;
         /**
          * Ask
-         * @description One turn. Returns the answer and anything it proposed.
-         *
-         *     **One chat per task, about that task for good** (#96, #20). The turn's
-         *     focus is the session's bound ``task_key`` when the thread has one, and
-         *     the request's ``focus_task_key`` only when it does not. This route never
-         *     binds a thread it was handed: binding happens when a chat for a task is
-         *     *created* (``POST /chat/sessions`` with ``task_key``), never at the end of
-         *     a turn -- a turn takes seconds, and a task that looked chat-less for that
-         *     long got a second chat (see migration 016).
-         *
-         *     With **no** ``thread_id`` and a ``focus_task_key`` naming an open task,
-         *     the turn runs in that task's chat, created bound if it has none
-         *     (``get_or_create_for_task``) -- so an API caller cannot start a second
-         *     chat about a task either. That chat exists from this moment, so it stays
-         *     listed even if the turn then fails; that is the price of the task never
-         *     appearing chat-less.
-         *
-         *     ``focus_task_key`` is **kept** as an input rather than removed: it is how
-         *     a caller with no thread to name -- ``cos chat``, scripts against the API
-         *     -- says which task it means, and it still focuses an unbound thread's
-         *     turn. Once a thread is bound the session wins and a different per-turn
-         *     hint is ignored; the client's way to talk about another task is that
-         *     task's chat.
+         * @description One turn in a conversation that can discuss any task.
          */
         post: operations["ask_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Retention */
+        get: operations["get_retention_chat_retention_get"];
+        put?: never;
+        /** Set Retention */
+        post: operations["set_retention_chat_retention_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -525,19 +521,7 @@ export interface paths {
         put?: never;
         /**
          * Create Session
-         * @description An empty conversation, ready to be sent to -- or a task's chat.
-         *
-         *     The thread id is issued here rather than on the first turn so the UI can
-         *     select the new chat immediately. Nothing is written to the checkpointer
-         *     until something is said in it.
-         *
-         *     With ``task_key``: **the** chat for that task, bound from birth, and the
-         *     same one on every call (``get_or_create_for_task``). Binding here rather
-         *     than after the first turn is what keeps a task from looking chat-less
-         *     while that turn runs (migration 016). ``title`` applies only if this call
-         *     creates the chat. A key that does not name an open task is a 422: unlike
-         *     ``POST /chat``'s per-turn hint, this writes a binding that never changes,
-         *     and the client only ever sends the open task it has starred.
+         * @description Start an independent conversation, retaining an optional legacy focus.
          */
         post: operations["create_session_chat_sessions_post"];
         delete?: never;
@@ -591,10 +575,7 @@ export interface paths {
          *     codebase makes -- see the note there on why that list is not wider than
          *     the checks ``LocalOnlyMiddleware`` enforces.
          *
-         *     The session row goes first. If the checkpoint delete then fails, what is
-         *     left is orphaned history in ``chat.db`` that nothing lists -- invisible and
-         *     harmless. The other order leaves a listed chat whose transcript is gone,
-         *     which the user sees and cannot explain.
+         *     Deletion is queued so an interruption can be retried across both stores.
          */
         post: operations["delete_session_chat_sessions__thread_id__delete_post"];
         delete?: never;
@@ -1678,6 +1659,11 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** Body_set_retention_chat_retention_post */
+        Body_set_retention_chat_retention_post: {
+            /** Enabled */
+            enabled: boolean;
+        };
         /** Body_set_status_tasks__task_key__status_post */
         Body_set_status_tasks__task_key__status_post: {
             /** Status */
@@ -1837,6 +1823,13 @@ export interface components {
             tools_used: string[];
             /** Web Search Status */
             web_search_status?: ("completed" | "unavailable") | null;
+        };
+        /** ChatRetention */
+        ChatRetention: {
+            /** Enabled */
+            enabled: boolean;
+            /** Limit */
+            limit: number;
         };
         /**
          * ChatSession
@@ -3045,6 +3038,24 @@ export interface components {
             /** Old Value */
             old_value: string | null;
         };
+        /** TaskNote */
+        TaskNote: {
+            /** Content */
+            content: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "personal" | "project" | "task";
+            /** Source At */
+            source_at: string;
+            /** Source Ref */
+            source_ref: string;
+            /** Topic */
+            topic: string;
+            /** Updated At */
+            updated_at: string;
+        };
         /**
          * TaskReview
          * @description The pipeline's own review of the pull request behind a review task.
@@ -3501,24 +3512,6 @@ export interface components {
             text: string;
             /** Transcript */
             transcript: string;
-        };
-        /** TaskNote */
-        TaskNote: {
-            /** Content */
-            content: string;
-            /**
-             * Scope
-             * @enum {string}
-             */
-            scope: "personal" | "project" | "task";
-            /** Source At */
-            source_at: string;
-            /** Source Ref */
-            source_ref: string;
-            /** Topic */
-            topic: string;
-            /** Updated At */
-            updated_at: string;
         };
     };
     responses: never;
@@ -4103,6 +4096,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatReply"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_retention_chat_retention_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatRetention"];
+                };
+            };
+        };
+    };
+    set_retention_chat_retention_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Body_set_retention_chat_retention_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatRetention"];
                 };
             };
             /** @description Validation Error */

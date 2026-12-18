@@ -25,6 +25,8 @@ interface Props {
    * turn can say "this one". Passed through rather than resolved here: the
    * control that sets it lives in the side pane, a sibling subtree. */
   focusTaskKey: string | null;
+  /** Clear the one-turn task override after the request leaves the client. */
+  onFocusSent?: () => void;
   /** The active task -- the one open in the nav. The stream's first block
    * shows its details when this chat is a draft for it. */
   currentTaskKey: string | null;
@@ -76,6 +78,7 @@ export function ChatView({
   prefill,
   onPrefillConsumed,
   focusTaskKey,
+  onFocusSent,
   currentTaskKey,
   currentTask = null,
 }: Props) {
@@ -279,6 +282,7 @@ export function ChatView({
           prefill={prefill}
           onPrefillConsumed={onPrefillConsumed}
           focusTaskKey={focusTaskKey}
+          onFocusSent={onFocusSent}
           live={live}
           setLive={setLive}
           sending={busy}

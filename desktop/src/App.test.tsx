@@ -26,7 +26,12 @@ vi.mock("./components/chrome/TitleBar", () => ({ TitleBar: () => null }));
 // handlers `App` hands it, which is all the rail contributes.
 vi.mock("./components/TaskNav", () => ({
   TaskNav: (props: {
-    onOpenTask: (key: string, task?: TaskRow) => void; activeTaskKey: string | null; onOpenHelp: () => void; onOpenSettings: () => void;
+    onOpenTask: (key: string, task?: TaskRow) => void;
+    activeTaskKey: string | null;
+    onOpenThread?: (threadId: string) => void;
+    onNewChat?: () => void;
+    onOpenHelp: () => void;
+    onOpenSettings: () => void;
   }) => {
     rec.pane = props;
     return <button onClick={props.onOpenSettings}>Open settings</button>;
@@ -48,7 +53,13 @@ vi.mock("./components/views/ApprovalsView", () => ({ ApprovalsView: () => null }
 const rec = vi.hoisted(() => ({
   chat: [] as Array<{ focusTaskKey: string | null; threadId: string | null }>,
   mounts: { count: 0 },
-  pane: null as null | { onOpenTask: (key: string, task?: TaskRow) => void; activeTaskKey: string | null; onOpenHelp: () => void },
+  pane: null as null | {
+    onOpenTask: (key: string, task?: TaskRow) => void;
+    activeTaskKey: string | null;
+    onOpenThread?: (threadId: string) => void;
+    onNewChat?: () => void;
+    onOpenHelp: () => void;
+  },
 }));
 
 vi.mock("./components/views/ChatView", () => ({
@@ -276,7 +287,7 @@ describe("the auto-opened wizard survives the sign-in it was opened for (#167)",
   });
 });
 
-describe("the left nav's task list drives the chat (one chat per task)", () => {
+describe("the left nav keeps task focus and conversation selection separate", () => {
   const session = (thread_id: string, task_key: string | null) => ({
     thread_id,
     title: thread_id,
@@ -296,46 +307,46 @@ describe("the left nav's task list drives the chat (one chat per task)", () => {
     ]);
   }
 
-  it("opens on the active task's chat, or a draft for it when it has none", async () => {
+  it("continues with the newest saved chat on launch", async () => {
     const { unmount } = renderApp([session("t-low", "k-low")], "k-low");
     await waitFor(() => expect(lastThread()).toBe("t-low"));
+    expect(lastChat().focusTaskKey).toBeNull();
     unmount();
 
-    // Not "the most recent chat": a chat about another task is not this one.
     renderApp([session("t-low", "k-low")], "k-high");
-    await waitFor(() => expect(lastChat().focusTaskKey).toBe("k-high"));
-    expect(lastThread()).toBeNull();
+    await waitFor(() => expect(lastThread()).toBe("t-low"));
   });
 
-  it("clicking a task in the nav opens its chat, without remounting the chat view", async () => {
+  it("clicking a task changes its focus without switching the conversation", async () => {
     renderApp([session("t-high", "k-high"), session("t-low", "k-low")], "k-high");
     await waitFor(() => expect(lastThread()).toBe("t-high"));
     const mountsBefore = rec.mounts.count;
 
     act(() => rec.pane!.onOpenTask("k-low"));
 
-    await waitFor(() => expect(lastThread()).toBe("t-low"));
+    await waitFor(() => expect(lastThread()).toBe("t-high"));
     expect(lastChat().focusTaskKey).toBe("k-low");
     expect(rec.pane!.activeTaskKey).toBe("k-low");
-    // A remount would discard the live tail of whatever is on screen.
     expect(rec.mounts.count).toBe(mountsBefore);
   });
 
-  it("clicking a task with no chat opens a draft for it -- never another task's chat", async () => {
-    renderApp([session("t-high", "k-high")], "k-high");
+  it("opens retained chats only when the Chats tab selects one", async () => {
+    renderApp([session("t-high", "k-high"), session("t-low", "k-low")], "k-high");
     await waitFor(() => expect(lastThread()).toBe("t-high"));
 
     act(() => rec.pane!.onOpenTask("k-low"));
+    expect(lastChat().focusTaskKey).toBe("k-low");
+    act(() => rec.pane!.onOpenThread?.("t-low"));
 
-    await waitFor(() => expect(lastChat().focusTaskKey).toBe("k-low"));
-    expect(lastThread()).toBeNull();
+    await waitFor(() => expect(lastThread()).toBe("t-low"));
+    expect(lastChat().focusTaskKey).toBeNull();
   });
 
   it("opens and reconciles a task that an age filter found beyond the unfiltered result cap", async () => {
     const beyondLimit = task("k-beyond", 5, "Older task beyond the first 200");
     vi.mocked(api.task).mockResolvedValue({ task: beyondLimit } as never);
     const { client } = renderApp([], "k-high");
-    await waitFor(() => expect(lastChat().focusTaskKey).toBe("k-high"));
+    await waitFor(() => expect(lastChat().focusTaskKey).toBeNull());
 
     // The row comes from the age-filtered query. It is absent from App's
     // normal top-200 cache, so merely storing the key would fall straight
@@ -365,10 +376,19 @@ describe("the left nav's task list drives the chat (one chat per task)", () => {
     expect(window.localStorage.getItem("cos.taskSelections")).toBeNull();
   });
 
-  // Review finding: Done in the details card drops the task from
-  // the open list, the active task falls back to another one, and the chat
-  // the user was in vanished from under them.
-  it("keeps the open chat on screen when its task closes from inside it", async () => {
+  it("starts a fresh draft only when New chat is selected", async () => {
+    renderApp([session("t-high", "k-high")], "k-high");
+    await waitFor(() => expect(lastThread()).toBe("t-high"));
+
+    act(() => rec.pane!.onOpenTask("k-low"));
+    expect(lastChat().focusTaskKey).toBe("k-low");
+    act(() => rec.pane!.onNewChat?.());
+
+    await waitFor(() => expect(lastThread()).toBeNull());
+    expect(lastChat().focusTaskKey).toBeNull();
+  });
+
+  it("keeps the selected conversation when its focused task closes", async () => {
     const { client } = renderApp([session("t-low", "k-low"), session("t-high", "k-high")], "k-low");
     await waitFor(() => expect(lastThread()).toBe("t-low"));
 
@@ -377,10 +397,6 @@ describe("the left nav's task list drives the chat (one chat per task)", () => {
 
     await waitFor(() => expect(rec.pane!.activeTaskKey).toBe("k-high"));
     expect(lastThread()).toBe("t-low");
-
-    // Opening a task from the nav is the way on, as usual.
-    act(() => rec.pane!.onOpenTask("k-high"));
-    await waitFor(() => expect(lastThread()).toBe("t-high"));
   });
 });
 describe("useCurrentTask has exactly one caller left (AC16)", () => {

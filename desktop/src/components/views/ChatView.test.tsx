@@ -233,7 +233,7 @@ beforeEach(() => {
 describe("the active task's details lead its chat; nothing sits above the stream", () => {
   // The Next Up card is gone: the task is chosen in the left nav, and its
   // details are the chat's first block, in both demo modes.
-  function boundTo(taskKey: string) {
+  function boundTo(taskKey: string | null) {
     vi.mocked(api.chatSession).mockResolvedValue({
       session: {
         thread_id: "t1",
@@ -292,6 +292,18 @@ describe("the active task's details lead its chat; nothing sits above the stream
     } finally {
       setDemoMode(false);
     }
+  });
+
+  it("shows the selected task in an unbound saved conversation", async () => {
+    boundTo(null);
+    renderView(
+      null,
+      [[keys.tasks("open"), TASKS]],
+      { currentTaskKey: "k-high" },
+    );
+
+    const task = await screen.findByRole("region", { name: "Active task" });
+    expect(task.textContent).toContain("High Priority Task");
   });
 
   // The review finding this pins: the task and calendar caches are usually

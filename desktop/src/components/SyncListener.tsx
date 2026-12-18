@@ -12,6 +12,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useSSE } from "../hooks/useSSE";
 import { keys, useServiceStatus, useSyncProgress } from "../hooks/useApi";
+import { projectKeys } from "../hooks/useProjects";
 import type { StageRow, SyncLogLine, SyncProgress } from "../lib/types";
 import type { SyncActivity } from "../lib/syncActivity";
 
@@ -237,6 +238,16 @@ export function SyncListener({ children }: { children?: ReactNode }) {
       if (event.type === "calendar.applied") {
         void client.invalidateQueries({ queryKey: ["calendar"] });
       }
+    }
+    // Chat tools mutate the same task board as its direct controls. The event
+    // has no affected key, so refresh every cached task detail as well as the
+    // lists and project counts. That keeps an open task card, its notes, and
+    // the left board in agreement after a chat move, completion, or saved note.
+    if (event.type === "tasks.changed") {
+      void client.invalidateQueries({ queryKey: ["tasks"] });
+      void client.invalidateQueries({ queryKey: ["task"] });
+      void client.invalidateQueries({ queryKey: keys.briefing });
+      void client.invalidateQueries({ queryKey: projectKeys.all });
     }
     // Chat runs outside a sync, and it is the one tag a sync never exercises.
     if (event.type === "chat.turn_finished") {

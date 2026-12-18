@@ -10,7 +10,7 @@
 
 ![Active task assigned to Planning, with the Project menu offering Orchid release and other destinations](images/task-project-menu-dark.png)
 
-Choose **Orchid release**. You can pick an existing project or Administrative, not Unfiled.
+Choose **Orchid release**. You can pick an existing project, Administrative or **Unfiled**. Unfiled leaves the task without a project and keeps that choice on later syncs.
 
 ## 2. Check the move
 
@@ -18,7 +18,7 @@ Choose **Orchid release**. You can pick an existing project or Administrative, n
 
 The task appears under **Orchid release**. **“Set by you. Future syncs leave it here.”** means your choice is locked. Run **Sync**: it stays there, even if the model would choose differently.
 
-This is the same task, with the same evidence and conversation—not a copy. Moving it does not change its status, edit project instructions, or teach a rule for other tasks.
+The task keeps its handle, evidence and saved notes. Moving it does not change its status, edit project instructions, or teach a rule for other tasks.
 
 ## 3. Hand the choice back
 
@@ -28,7 +28,7 @@ Open **Project > Let the model decide**. This removes your lock but keeps the cu
 
 If a move fails, the card shows an error; check it before assuming the task moved.
 
-**Use the picker, not chat.** Chat-based moves and suggested instruction updates are planned, not available yet.
+You can also ask in chat, for example “Move D078 to Unfiled.” Use the task handle when the task could be ambiguous.
 
 Next: [Improve automatic project matching](project_instructions.md)
 

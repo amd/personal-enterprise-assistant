@@ -1,7 +1,7 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { TaskNav } from "./components/TaskNav";
 import { RightDock, type SidePanel } from "./components/RightDock";
 import { ActivityView } from "./components/views/ActivityView";
@@ -130,7 +130,7 @@ export default function App() {
       }
     : null;
   const openTasks = selectedOpenTask === null ? baseTasks : [...baseTasks, selectedOpenTask];
-  const { currentTaskKey, focusTaskKey, setCurrentTaskKey } = useCurrentTask(
+  const { currentTaskKey, setCurrentTaskKey } = useCurrentTask(
     openTasks,
   );
   const currentTask = openTasks.find((task) => task.task_key === currentTaskKey) ?? null;
@@ -143,66 +143,50 @@ export default function App() {
     if (hasJoinedBaseList || hasClosed) setOpenedTask(null);
   }, [openedTask, baseTasks, selectedTaskDetail.data]);
 
-  // **The open chat is the active task's chat.** The left nav is the open
-  // task list; clicking a task makes it active (`openTask`), and the chat
-  // shown is the one bound to it -- the server holds at most one per task,
-  // created bound the moment its first prompt is sent -- or a draft for it
-  // when it has none yet. There is no separate "which thread is open" state
-  // to keep in step with the task: keeping two agreeing across a turn that
-  // takes seconds is what once produced two chats for one task.
-  //
-  // The one exception is `strayThread`: a first prompt whose task closed a
-  // moment before sending lands in a chat about no task (`ChatPanel`'s 422
-  // fallback). Nothing in the nav leads to it, so it is held open until the
-  // next task is opened.
-  const [strayThread, setStrayThread] = useState<string | null>(null);
-  const taskThread =
-    currentTaskKey === null
-      ? undefined
-      : (sessions.data ?? []).find((s) => s.task_key === currentTaskKey)?.thread_id;
-  const threadId = strayThread ?? taskThread ?? null;
-  const isDraft = threadId === null;
-  // When the current draft began. Its stream starts there: syncs from before
-  // it belong to the conversations they happened in, not to a page the user
-  // just asked to be blank. Recomputed whenever a draft opens or the active
-  // task moves to another chat-less task.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const draftSince = useMemo(() => (isDraft ? new Date().toISOString() : null), [isDraft, currentTaskKey]);
+  // A conversation and a focused task are independent. The user can keep one
+  // conversation open while moving between task context, then use its focus
+  // hint for a direct update in that same conversation.
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [chatChoiceMade, setChatChoiceMade] = useState(false);
+  const [draftSince, setDraftSince] = useState(() => new Date().toISOString());
+  // A focused row is an explicit one-turn override. The service remembers it
+  // for this conversation after that turn; carrying the locally persisted nav
+  // selection into a new or reopened chat would overwrite that context.
+  const [nextTurnFocusKey, setNextTurnFocusKey] = useState<string | null>(null);
+  const openNewChat = useCallback(() => {
+    setChatChoiceMade(true);
+    setThreadId(null);
+    setDraftSince(new Date().toISOString());
+    setNextTurnFocusKey(null);
+  }, []);
 
-  // Opening a task is navigation, not a selection worth announcing in the
-  // stream: the task's details card is what says which task this is.
-  const opening = useRef(false);
+  // A saved conversation is the continuation point after restart. Once the
+  // user selects a chat or starts a fresh one, their choice takes precedence.
+  useEffect(() => {
+    if (!chatChoiceMade && sessions.data !== undefined) {
+      setThreadId(sessions.data[0]?.thread_id ?? null);
+      setChatChoiceMade(true);
+    }
+  }, [chatChoiceMade, sessions.data]);
+
+  useLayoutEffect(() => {
+    if (threadId !== null && sessions.data && !sessions.data.some((session) => session.thread_id === threadId)) {
+      openNewChat();
+    }
+  }, [threadId, sessions.data, openNewChat]);
+
+  // Opening a task changes the focused task. It deliberately leaves the
+  // conversation selected in the Chats tab alone.
   const openTask = useCallback(
     (key: string, task?: TaskRow) => {
-      // Only a real change runs the effect below, so only then is there a
-      // flag for it to consume.
-      opening.current = key !== currentTaskKey;
-      setStrayThread(null);
       setOpenedTask(
         task !== undefined && !baseTasks.some((row) => row.task_key === key) ? task : null,
       );
       setCurrentTaskKey(key, { notify: false });
+      setNextTurnFocusKey(key);
     },
-    [setCurrentTaskKey, currentTaskKey, baseTasks],
+    [setCurrentTaskKey, baseTasks],
   );
-
-  // Done from the details card closes the task the open chat is
-  // about, and `useCurrentTask` then falls back to another task -- which
-  // would swap the chat out from under the user mid-thought. When the active
-  // task changes without a nav click, keep the chat that was open on screen
-  // (as a stray) until the user opens a task themselves.
-  const previous = useRef({ key: currentTaskKey, thread: threadId });
-  useEffect(() => {
-    const before = previous.current;
-    previous.current = { key: currentTaskKey, thread: threadId };
-    if (opening.current) {
-      opening.current = false;
-      return;
-    }
-    if (before.key !== currentTaskKey && before.key !== null && before.thread !== null) {
-      setStrayThread(before.thread);
-    }
-  }, [currentTaskKey, threadId]);
 
   function handleMoveEvent(event: CalendarEvent): void {
     setPrefill(`Move "${event.subject}" to `);
@@ -249,6 +233,14 @@ export default function App() {
         onQueryChange={setTaskQuery}
         activeTaskKey={currentTaskKey}
         onOpenTask={openTask}
+        sessions={sessions.data ?? []}
+        activeThreadId={threadId}
+        onOpenThread={(id) => {
+          setChatChoiceMade(true);
+          setThreadId(id);
+          setNextTurnFocusKey(null);
+        }}
+        onNewChat={openNewChat}
         helpOpen={helpOpen}
         onOpenHelp={() => setHelpOpen(true)}
         settingsOpen={settingsOpen}
@@ -265,11 +257,12 @@ export default function App() {
       <main className="min-h-0 overflow-hidden">
         <ChatView
           threadId={threadId}
-          onThreadStarted={setStrayThread}
-          draftSince={draftSince}
+          onThreadStarted={setThreadId}
+          draftSince={threadId === null ? draftSince : null}
           prefill={prefill}
           onPrefillConsumed={() => setPrefill("")}
-          focusTaskKey={focusTaskKey}
+          focusTaskKey={nextTurnFocusKey}
+          onFocusSent={() => setNextTurnFocusKey(null)}
           currentTaskKey={currentTaskKey}
           currentTask={currentTask}
         />

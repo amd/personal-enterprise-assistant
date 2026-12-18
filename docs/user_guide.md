@@ -2,7 +2,7 @@
 
 [Documentation](README.md)
 
-The app turns recent work from your connected sources into a prioritized task list. Select a task to open its chat and see the evidence behind it.
+The app turns recent work from your connected sources into a prioritized task list. Select a task to see its evidence and discuss it in the current conversation.
 
 ![Dark-mode workspace with the task list, active task chat, and calendar](images/user-guide-workspace-dark.png)
 
@@ -10,8 +10,8 @@ The app turns recent work from your connected sources into a prioritized task li
 
 ## Find your way around
 
-- **Left — Tasks.** Search or browse open tasks by project and intent. Select a row to open its chat. Use the chevrons to collapse or restore the task pane.
-- **Center — Chat.** Ask about the active task, its source, or your day. The conversation stays with that task when you switch tasks.
+- **Left — Tasks.** Search or browse open tasks by project and intent. Select a row to focus it while keeping your conversation open. Switch to **Chats** to reopen a retained conversation or start **New chat**. Use the chevrons to collapse or restore the task pane.
+- **Center — Chat.** Ask about the active task, its source, or your day. Discuss several projects in the same conversation using task handles, such as D078.
 - **Right — Calendar.** See today's agenda. Calendar changes proposed in chat must be reviewed in **Approvals** before they reach Outlook.
 - **Bottom left — Sync History, Settings, and Help.** Check past runs, adjust appearance and sources, or open the [illustrated manual](app_manual.md). **Approvals** appears when a calendar change is waiting for you.
 
@@ -26,9 +26,11 @@ Sync also refreshes cached appointments moved beyond the upcoming two-week windo
 3. Ask a question in the composer, such as “What is this waiting on?” or “Summarize the source.”
 4. Use the task card to mark it **Done** or move it to a project.
 
-Tasks are actionable follow-ups extracted from your connected work—not a second inbox. Sync refreshes them without creating duplicates or overwriting your task changes. Chat can explain tasks and help with planning; use the task card for task changes.
+Tasks are actionable follow-ups extracted from your connected work—not a second inbox. Sync refreshes them without creating duplicates or overwriting your task changes. Chat can explain tasks, mark them complete and move them between projects. You can also use the task card.
 
-**“This task” means the selected task.** Switching to another task opens that task's conversation; switching back brings its conversation back. Chat uses the stored source context, not a fresh fetch on every question. Use **Sync** to refresh your connected work.
+Use a task handle to identify work explicitly. A follow-up refers to the last clearly discussed task. If the reference is unclear, the assistant asks which task you mean. Chat uses stored source context. Use **Sync** to refresh your connected work.
+
+Task, project and personal notes are saved independently of conversations. To save a correction explicitly, say “Remember for D078 that the deadline is Thursday.” Notes keep a concise current snapshot for each topic, with the source reference and source time. Each scope has up to seven topics, each limited to 1,200 characters. Newer dated evidence replaces conflicting facts. Related action items stay in the task notes. **New chat** starts fresh while retaining those notes. In **Chats**, you can enable retention of the latest 50 conversations by creation time. When enabled, older conversations and their transcripts are permanently deleted. Saved notes, tasks and pending calendar approvals remain.
 
 Use **Done** and **Project** in the task card. A manually chosen project stays chosen on later syncs; **Let the model decide** releases that choice.
 

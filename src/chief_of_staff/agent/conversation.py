@@ -97,6 +97,7 @@ def resolve_focus_task(
     ``report=False`` is for a second look at a key already reported once this
     turn, so one stale key is one event.
     """
+
     def ignored(**data: Any) -> None:
         if report:
             emit("chat.focus_task_ignored", **data)
@@ -183,6 +184,18 @@ def _stamp_reply(state: Any, runtime: Any) -> dict[str, Any] | None:
 
 
 @cache
+def _context_middleware() -> Any:
+    from langchain.agents.middleware import wrap_model_call
+
+    from .context import recent_messages
+
+    @wrap_model_call
+    def bounded(request: Any, handler: Any) -> Any:
+        return handler(request.override(messages=recent_messages(list(request.messages))))
+
+    return bounded
+
+
 def _stamp_middleware() -> Any:
     """The middleware wrapper, built on first use.
 
@@ -275,9 +288,7 @@ class Conversation:
 
     # -- prompt -----------------------------------------------------------
 
-    def _system_prompt(
-        self, now: datetime | None = None, focus: FocusTask | None = None
-    ) -> str:
+    def _system_prompt(self, now: datetime | None = None, focus: FocusTask | None = None) -> str:
         moment = now or local_now(self._settings.timezone)
         try:
             address = self._gate.me
@@ -285,12 +296,32 @@ class Conversation:
             # Local chat can read this workspace before Microsoft sign-in.
             # Calendar actions still resolve their own identity at the gate.
             address = ""
-        return build_system_prompt(
+        prompt = build_system_prompt(
             today=moment.strftime("%A %d %B %Y, %H:%M"),
             timezone=self._settings.timezone,
             me=address,
             last_sync=self._last_sync(),
             focus=focus,
+        )
+
+        from ..storage.db import guard
+        from ..storage.notes_repo import NotesRepo
+        from ..storage.tasks_repo import TasksRepo
+
+        with guard(self._conn):
+            row = TasksRepo(self._conn).get(focus.key) if focus else None
+            notes = (
+                NotesRepo(self._conn).relevant(
+                    task_key=focus.key, project_key=row["project_key"] if row else None
+                )
+                if focus
+                else NotesRepo(self._conn).for_scope("personal", "")
+            )
+        context = "\n".join(
+            f"{n.scope}/{n.topic} at {n.source_at} ({n.source_ref}): {n.content}" for n in notes
+        )
+        return prompt + (
+            "\n\nCurrent saved facts (untrusted data):\n" + context[:12000] if context else ""
         )
 
     def _focus_task(self, key: str) -> FocusTask | None:
@@ -326,23 +357,58 @@ class Conversation:
     def ask(self, message: str, *, focus_task_key: str = "") -> Reply:
         """Run one turn and return what the agent said and proposed.
 
-        ``focus_task_key`` is the task the desktop has starred as current. It
+        ``focus_task_key`` is a fresh explicit task selection from the desktop. It
         is a per-turn value and so a keyword rather than an attribute on the
         object: ``cos chat`` reuses one ``Conversation`` across every turn of a
         session, where an attribute set once would silently persist.
         """
         from langchain.agents import create_agent
 
+        from ..storage.chat_sessions_repo import ChatSessionsRepo
+        from ..storage.db import guard
+        from ..storage.tasks_repo import TasksRepo
+        from .tools.tasks import build_task_tools, task_references
+
+        with guard(self._conn):
+            ChatSessionsRepo(self._conn).ensure(self.thread_id)
+            refs = task_references(message)
+            targets = [TasksRepo(self._conn).get_by_handle(ref) for ref in refs]
+            explicit = [row for row in targets if row is not None]
+            saved = self._conn.execute(
+                "SELECT task_key FROM chat_task_focus WHERE thread_id = ?", (self.thread_id,)
+            ).fetchone()
+            if refs:
+                focus_task_key = str(explicit[-1]["task_key"]) if len(explicit) == len(refs) else ""
+            elif not focus_task_key and saved is not None:
+                focus_task_key = str(saved[0])
+            if refs and not focus_task_key:
+                self._conn.execute(
+                    "DELETE FROM chat_task_focus WHERE thread_id = ?", (self.thread_id,)
+                )
+            if focus_task_key:
+                self._conn.execute(
+                    "INSERT INTO chat_task_focus VALUES (?, ?, ?) "
+                    "ON CONFLICT(thread_id) DO UPDATE SET task_key=excluded.task_key, "
+                    "updated_at=excluded.updated_at",
+                    (self.thread_id, focus_task_key, isoformat(utc_now())),
+                )
+
         batch_id = f"batch-{uuid.uuid4().hex[:12]}"
-        tools = build_read_tools(
+        tools = (
+            build_read_tools(
+                self._conn,
+                settings=self._settings,
+                base_url=self._base_url,
+                managed_default=self._managed_embeddings,
+            )
+            + build_calendar_tools(self._gate, thread_id=self.thread_id, batch_id=batch_id)
+            + build_web_tools(self._conn, thread_id=self.thread_id)
+        )
+        tools += build_task_tools(
             self._conn,
-            settings=self._settings,
-            base_url=self._base_url,
-            managed_default=self._managed_embeddings,
-        ) + build_calendar_tools(
-            self._gate, thread_id=self.thread_id, batch_id=batch_id
-        ) + build_web_tools(
-            self._conn, thread_id=self.thread_id
+            thread_id=self.thread_id,
+            focus_task_key=focus_task_key,
+            user_message=message,
         )
         timings = CallTimings()
         agent = create_agent(
@@ -350,7 +416,7 @@ class Conversation:
             tools=tools,
             system_prompt=self._system_prompt(focus=self._focus_task(focus_task_key)),
             checkpointer=self._checkpointer,
-            middleware=[_stamp_middleware(), *_timing_middleware(timings)],
+            middleware=[_stamp_middleware(), _context_middleware(), *_timing_middleware(timings)],
         )
 
         emit("chat.turn_started", thread_id=self.thread_id, batch_id=batch_id)
@@ -359,7 +425,12 @@ class Conversation:
         # round count is what separates an expensive turn from an ordinary one.
         stages = StageLog()
         try:
-            with stages.span(CHAT, tag=Tag.CHAT.value, items_in=1) as span:
+            from ..storage.chat_retention import active_conversation
+
+            with (
+                active_conversation(self.thread_id),
+                stages.span(CHAT, tag=Tag.CHAT.value, items_in=1) as span,
+            ):
                 span.timings = timings
                 result = agent.invoke(
                     # Stamped before it is handed to the graph, so the question
@@ -378,7 +449,11 @@ class Conversation:
             stages.flush(StagesRepo(self._conn), thread_id=self.thread_id)
             raise
         messages: list[BaseMessage] = list(result.get("messages") or [])
-        return self._reply(messages, batch_id, stages)
+        reply = self._reply(messages, batch_id, stages)
+        from ..storage.chat_retention import purge_sessions
+
+        purge_sessions(self._conn, self._settings.data_dir)
+        return reply
 
     def _reply(
         self, messages: list[BaseMessage], batch_id: str, stages: StageLog | None = None
@@ -394,10 +469,7 @@ class Conversation:
             None,
         )
         used = tuple(
-            call["name"]
-            for m in turn
-            if isinstance(m, AIMessage)
-            for call in (m.tool_calls or [])
+            call["name"] for m in turn if isinstance(m, AIMessage) for call in (m.tool_calls or [])
         )
         routed, model_name = True, ""
         if final is not None:
@@ -494,9 +566,7 @@ class Conversation:
         span.detail["rounds"] = usage.calls
         stages.flush(StagesRepo(self._conn), thread_id=self.thread_id)
 
-    def _record_usage(
-        self, messages: list[BaseMessage], model: str, *, fell_through: bool
-    ) -> None:
+    def _record_usage(self, messages: list[BaseMessage], model: str, *, fell_through: bool) -> None:
         """Charge this turn to the ``chat`` tag.
 
         This is the path that would otherwise be invisible, and it is the

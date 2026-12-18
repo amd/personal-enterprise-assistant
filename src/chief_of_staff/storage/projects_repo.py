@@ -310,6 +310,8 @@ class ProjectsRepo:
 
     def _validate_code(self, code: str, *, exclude: str | None = None) -> str:
         clean = code.strip().upper()
+        if clean == UNFILED_NAME.upper():
+            raise ProjectCodeError("Unfiled is reserved for tasks without a project.")
         if not clean or len(clean) > MAX_CODE_LENGTH or _CODE_RE.fullmatch(clean) is None:
             raise ProjectCodeError(
                 f"A project code must use 1 to {MAX_CODE_LENGTH} letters or digits."

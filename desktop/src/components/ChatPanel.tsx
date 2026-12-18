@@ -23,10 +23,11 @@ interface Props {
   prefill: string;
   onPrefillConsumed: () => void;
   /** The task starred as current in the right pane's task list, sent with each
-   * turn so the agent can resolve "this" without the user naming it. A hint
-   * only: the server ignores a key it cannot resolve to an open task, which is
-   * the common case once that list has moved on. */
+   * turn so the agent can resolve "this" without the user naming it. The
+   * owner clears this explicit override immediately after dispatch; later
+   * turns use the service's per-conversation remembered focus instead. */
   focusTaskKey: string | null;
+  onFocusSent?: () => void;
   /** Owned by `ChatView`, because the stream renders these turns and this
    * panel only produces them. */
   live: ChatMessage[];
@@ -71,6 +72,7 @@ export function ChatPanel({
   prefill,
   onPrefillConsumed,
   focusTaskKey,
+  onFocusSent,
   setLive,
   sending,
   setSending,
@@ -186,24 +188,11 @@ export function ChatPanel({
       // nowhere. Creating first costs one fast round-trip and puts the row on
       // screen with the keystroke.
       //
-      // **With the starred task, and that is what makes it one chat per task.**
-      // The server creates the session already bound to the task -- or hands
-      // back the task's existing chat -- so from this moment the task has a
-      // chat. Binding it only when the turn finished left a window of seconds
-      // in which the task still looked chat-less, and a second draft for it
-      // became a second chat.
+      // A session is independent of task focus. The first turn carries the
+      // selected task as a hint, and later turns may discuss another task in
+      // the same conversation.
       if (target === null) {
-        const session = await api
-          .createChatSession("", { taskKey: focusTaskKey })
-          .catch((cause: unknown) => {
-            // 422: the key no longer names an open task (it closed a moment
-            // ago). Every chat is about a task, so there is nowhere for this
-            // message to go; say so in plain words rather than as the API's.
-            if (cause instanceof ApiError && cause.status === 422) {
-              throw new ApiError(422, "That task is no longer open. Pick another task to chat about.");
-            }
-            throw cause;
-          });
+        const session = await api.createChatSession("");
         target = session.thread_id;
         // Only if the user is still on this draft. Creating the row is a round
         // trip, and someone who has already moved on must not be yanked back
@@ -213,24 +202,22 @@ export function ChatPanel({
         // effect sees the tail as already belonging to it when `App`
         // re-renders onto it, and leaves the message alone.
         if (stillHere) onThreadClaimed(target);
-        // The session list learns about it *now*, not after a refetch: a task
-        // has a chat from this moment, so "New chat" and the rail must
-        // already see it, and `App` derives the open chat from this list.
+        // The session list learns about it before the first turn completes so
+        // the Chats tab can reopen it immediately.
         client.setQueryData<ChatSession[]>(keys.chatSessions, (prev = []) =>
           prev.some((s) => s.thread_id === session.thread_id) ? prev : [session, ...prev],
         );
-        // A chat about the starred task is found by `App` through that list
-        // and must stay derived -- a pin would outlive the star if it moved by
-        // itself (the task closed, the fallback picked another). Only a chat
-        // about no task needs pinning to stay open.
-        if (stillHere && !session.task_key) onThreadStarted(target);
+        if (stillHere) onThreadStarted(target);
         void client.invalidateQueries({ queryKey: keys.chatSessions });
       }
 
       // Read at send time, not at mount: starring a different task between
       // typing and sending must change what this turn is about.
       onTurnStarted?.(target);
-      const reply = await api.chat(text, target, { focusTaskKey });
+      const turnFocusTaskKey = focusTaskKey;
+      const replyRequest = api.chat(text, target, { focusTaskKey: turnFocusTaskKey });
+      if (turnFocusTaskKey !== null) onFocusSent?.();
+      const reply = await replyRequest;
       // Again after the turn: the first message names the chat and the last
       // sets its place in the order, and neither is known until now.
       void client.invalidateQueries({ queryKey: keys.chatSessions });

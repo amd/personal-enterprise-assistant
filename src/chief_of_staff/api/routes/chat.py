@@ -34,6 +34,7 @@ from ...errors import CosError
 from ..deps import Config, Db, conversation_dep
 from ..schemas import (
     ChatReply,
+    ChatRetention,
     ChatSession,
     ChatSessionDeleted,
     ChatSessionDetail,
@@ -73,44 +74,11 @@ def ask(
     thread_id: Annotated[str, Body(embed=True)] = "",
     focus_task_key: Annotated[str, Body(embed=True, max_length=128)] = "",
 ) -> dict[str, Any]:
-    """One turn. Returns the answer and anything it proposed.
-
-    **One chat per task, about that task for good** (#96, #20). The turn's
-    focus is the session's bound ``task_key`` when the thread has one, and
-    the request's ``focus_task_key`` only when it does not. This route never
-    binds a thread it was handed: binding happens when a chat for a task is
-    *created* (``POST /chat/sessions`` with ``task_key``), never at the end of
-    a turn -- a turn takes seconds, and a task that looked chat-less for that
-    long got a second chat (see migration 016).
-
-    With **no** ``thread_id`` and a ``focus_task_key`` naming an open task,
-    the turn runs in that task's chat, created bound if it has none
-    (``get_or_create_for_task``) -- so an API caller cannot start a second
-    chat about a task either. That chat exists from this moment, so it stays
-    listed even if the turn then fails; that is the price of the task never
-    appearing chat-less.
-
-    ``focus_task_key`` is **kept** as an input rather than removed: it is how
-    a caller with no thread to name -- ``cos chat``, scripts against the API
-    -- says which task it means, and it still focuses an unbound thread's
-    turn. Once a thread is bound the session wins and a different per-turn
-    hint is ignored; the client's way to talk about another task is that
-    task's chat.
-    """
-    # `focus_task_key` is whatever the desktop has starred as current in its
-    # task list -- picked by the user or the fallback the client chose. A key
-    # naming a task that has since been completed or dropped is
-    # ignored rather than refused (`Conversation._focus_task`): the key is a
-    # snapshot of the user's machine, so a stale one is not a mistake they
-    # made. Capped in length but deliberately not patterned, for the same
-    # reason -- a 422 is not "ignored silently". The same holds for a bound
-    # key whose task has since gone: the turn runs unfocused, and the binding
-    # stays, because what the chat was about has not changed.
+    """One turn in a conversation that can discuss any task."""
     # The SDK eagerly imports its full schema catalogue. Keep that cost out
     # of API startup so saved tasks and conversations can be served first.
     from openai import APIConnectionError, APIError
 
-    from ...agent.conversation import resolve_focus_task
     from ...storage.chat_sessions_repo import ChatSessionsRepo
 
     if not message.strip():
@@ -119,16 +87,13 @@ def ask(
     sessions = ChatSessionsRepo(conn)
     if thread_id:
         conversation.thread_id = thread_id
-    elif focus_task_key:
-        resolved = resolve_focus_task(conn, focus_task_key, report=False)
-        if resolved is not None:
-            conversation.thread_id = sessions.get_or_create_for_task(resolved.key).thread_id
+    focus = focus_task_key
 
-    existing = sessions.get(conversation.thread_id)
-    focus = (existing.task_key if existing else None) or focus_task_key
+    from ...storage.chat_retention import active_conversation
 
     try:
-        reply = conversation.ask(message, focus_task_key=focus)
+        with active_conversation(conversation.thread_id):
+            reply = conversation.ask(message, focus_task_key=focus)
     except CosError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
     except APIError as exc:
@@ -157,6 +122,9 @@ def ask(
     # above: it was created, deliberately, before the turn.)
     sessions.ensure(conversation.thread_id)
     sessions.touch(conversation.thread_id, first_message=message)
+    from ...storage.chat_retention import purge_sessions
+
+    purge_sessions(conn, settings.data_dir)
 
     return {
         "thread_id": conversation.thread_id,
@@ -174,46 +142,29 @@ def ask(
 
 
 @router.get("/chat/sessions", response_model=list[ChatSession])
-def list_sessions(conn: Db, limit: int = 100) -> list[dict[str, Any]]:
+def list_sessions(settings: Config, conn: Db, limit: int = 100) -> list[dict[str, Any]]:
     """Most recently spoken-to first."""
+    from ...storage.chat_retention import purge_sessions
     from ...storage.chat_sessions_repo import ChatSessionsRepo
 
+    purge_sessions(conn, settings.data_dir)
     return [_session(s) for s in ChatSessionsRepo(conn).list(limit)]
 
 
 @router.post("/chat/sessions", response_model=ChatSession)
 def create_session(
+    settings: Config,
     conn: Db,
     title: Annotated[str, Body(embed=True)] = "",
     task_key: Annotated[str, Body(embed=True, max_length=128)] = "",
 ) -> dict[str, Any]:
-    """An empty conversation, ready to be sent to -- or a task's chat.
-
-    The thread id is issued here rather than on the first turn so the UI can
-    select the new chat immediately. Nothing is written to the checkpointer
-    until something is said in it.
-
-    With ``task_key``: **the** chat for that task, bound from birth, and the
-    same one on every call (``get_or_create_for_task``). Binding here rather
-    than after the first turn is what keeps a task from looking chat-less
-    while that turn runs (migration 016). ``title`` applies only if this call
-    creates the chat. A key that does not name an open task is a 422: unlike
-    ``POST /chat``'s per-turn hint, this writes a binding that never changes,
-    and the client only ever sends the open task it has starred.
-    """
-    from ...agent.conversation import resolve_focus_task
+    """Start an independent conversation, retaining an optional legacy focus."""
+    from ...storage.chat_retention import purge_sessions
     from ...storage.chat_sessions_repo import ChatSessionsRepo
 
-    sessions = ChatSessionsRepo(conn)
-    if not task_key:
-        return _session(sessions.create(title=title))
-
-    resolved = resolve_focus_task(conn, task_key, report=False)
-    if resolved is None:
-        raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, "task_key does not name an open task."
-        )
-    return _session(sessions.get_or_create_for_task(resolved.key, title=title))
+    session = ChatSessionsRepo(conn).create(title=title, task_key=task_key or None)
+    purge_sessions(conn, settings.data_dir)
+    return _session(session)
 
 
 @router.get("/chat/sessions/{thread_id}", response_model=ChatSessionDetail)
@@ -282,17 +233,35 @@ def delete_session(settings: Config, conn: Db, thread_id: str) -> dict[str, bool
     codebase makes -- see the note there on why that list is not wider than
     the checks ``LocalOnlyMiddleware`` enforces.
 
-    The session row goes first. If the checkpoint delete then fails, what is
-    left is orphaned history in ``chat.db`` that nothing lists -- invisible and
-    harmless. The other order leaves a listed chat whose transcript is gone,
-    which the user sees and cannot explain.
+    Deletion is queued so an interruption can be retried across both stores.
     """
+    from ...storage.chat_retention import purge_sessions
     from ...storage.chat_sessions_repo import ChatSessionsRepo
-    from ...storage.checkpointer import open_checkpointer
+    from ...storage.db import guard
 
-    if not ChatSessionsRepo(conn).delete(thread_id):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such chat session.")
-
-    with open_checkpointer(settings.data_dir / "chat.db") as checkpointer:
-        checkpointer.delete_thread(thread_id)
+    with guard(conn):
+        if ChatSessionsRepo(conn).get(thread_id) is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such chat session.")
+        conn.execute("INSERT OR IGNORE INTO chat_purge_queue VALUES (?)", (thread_id,))
+    purge_sessions(conn, settings.data_dir)
     return {"deleted": True}
+
+
+@router.get("/chat/retention", response_model=ChatRetention)
+def get_retention(conn: Db) -> dict[str, Any]:
+    from ...storage.chat_retention import SESSION_LIMIT, retention_enabled
+
+    return {"enabled": retention_enabled(conn), "limit": SESSION_LIMIT}
+
+
+@router.post("/chat/retention", response_model=ChatRetention)
+def set_retention(
+    settings: Config, conn: Db, enabled: Annotated[bool, Body(embed=True)]
+) -> dict[str, Any]:
+    from ...storage.chat_retention import purge_sessions
+    from ...storage.db import guard
+
+    with guard(conn):
+        conn.execute("UPDATE chat_retention SET enabled = ? WHERE singleton = 1", (enabled,))
+    purge_sessions(conn, settings.data_dir)
+    return get_retention(conn)

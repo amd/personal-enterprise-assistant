@@ -7,11 +7,11 @@ import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
 import type { TaskDetail } from "../lib/types";
-import { keys, useSetTaskStatus } from "./useApi";
+import { keys, useSetChatRetention, useSetTaskStatus } from "./useApi";
 
 vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
-  return { ...actual, api: { ...actual.api, setTaskStatus: vi.fn() } };
+  return { ...actual, api: { ...actual.api, setTaskStatus: vi.fn(), setChatRetention: vi.fn() } };
 });
 
 function detail(status: "open" | "done"): TaskDetail {
@@ -41,5 +41,21 @@ describe("useSetTaskStatus", () => {
 
     await waitFor(() => expect(client.getQueryData<TaskDetail>(keys.task("k-beyond"))?.task.status).toBe("done"));
     expect(client.getQueryState(keys.task("k-beyond"))?.isInvalidated).toBe(true);
+  });
+});
+
+describe("useSetChatRetention", () => {
+  it("persists the user acknowledgement and updates its cached setting", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(api.setChatRetention).mockResolvedValue({ enabled: true, limit: 50 });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useSetChatRetention(), { wrapper });
+
+    await act(() => result.current.mutateAsync(true));
+
+    expect(api.setChatRetention).toHaveBeenCalledWith(true);
+    expect(client.getQueryData(keys.chatRetention)).toEqual({ enabled: true, limit: 50 });
   });
 });

@@ -18,11 +18,9 @@ const STORAGE_KEY = "cos.currentTaskKey";
  * very first question of a session the one that silently loses its subject,
  * which is exactly when the user is most likely to ask one.
  *
- * `focusTaskKey` is the value the wire wants: the resolved key when there is
- * one, the key `localStorage` still holds when there is not. It is allowed to
- * be stale -- the server drops a key it does not recognise -- and that is the
- * trade this field exists to make. A null answer is never better than a stale
- * one here, because a stale one costs nothing and a null one loses the turn.
+ * `focusTaskKey` is the value the wire wants when the user actually selected
+ * a task. A passive highest-priority fallback remains useful board context,
+ * but it must not become an edit target for an ambiguous chat message.
  */
 function task(key: string, priority: number): TaskRow {
   return {
@@ -71,15 +69,13 @@ describe("useCurrentTask", () => {
     expect(result.current.focusTaskKey).toBe("k-low");
   });
 
-  it("still falls back to the highest-priority task when the stored key is stale", () => {
-    // Unchanged behaviour, pinned here because `focusTaskKey` must not
-    // reintroduce the stale key the resolution step just discarded.
+  it("does not turn a stale stored key into a fallback edit target", () => {
     window.localStorage.setItem(STORAGE_KEY, "k-gone");
 
     const { result } = renderHook(() => useCurrentTask(TASKS));
 
     expect(result.current.currentTaskKey).toBe("k-high");
-    expect(result.current.focusTaskKey).toBe("k-high");
+    expect(result.current.focusTaskKey).toBeNull();
   });
 
   it("moves both keys when the user stars something else", () => {

@@ -1413,3 +1413,8 @@ class VoiceTranscript(BaseModel):
 # sending all 27 columns of the `tasks` table. It also means a handler that
 # quietly stops producing a declared field raises here, in our tests, rather
 # than arriving as `undefined` in the UI.
+
+
+class ChatRetention(BaseModel):
+    enabled: bool
+    limit: int

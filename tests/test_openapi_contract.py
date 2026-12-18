@@ -255,4 +255,3 @@ class TestChatBodyCarriesTheSelectedTask:
             "schema.d.ts has no focus_task_key, so `npm run gen` was not run "
             f"after the last openapi.json refresh: {REFRESH}"
         )
-

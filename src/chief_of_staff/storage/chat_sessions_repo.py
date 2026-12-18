@@ -87,9 +87,7 @@ class ChatSessionsRepo:
     ) -> ChatSession:
         """A conversation with nothing said in it yet.
 
-        With ``task_key``, bound from birth -- and an ``IntegrityError`` if
-        that task already has a chat (migration 016's unique index). Prefer
-        ``get_or_create_for_task``, which turns that into the existing chat.
+        Legacy task metadata does not restrict what can be discussed.
         """
         now = isoformat(utc_now())
         session = ChatSession(
@@ -116,26 +114,6 @@ class ChatSessionsRepo:
             ),
         )
         return session
-
-    def get_or_create_for_task(self, task_key: str, *, title: str = "") -> ChatSession:
-        """The one chat about this task, created bound if there is none yet.
-
-        Race-safe by construction rather than by locking: two callers that
-        both find nothing both try to INSERT, the unique index lets exactly
-        one through, and the loser re-reads the winner's row. The caller is
-        responsible for ``task_key`` naming a real, open task. ``title``
-        applies only if this call creates the chat.
-        """
-        existing = self.for_task(task_key)
-        if existing is not None:
-            return existing
-        try:
-            return self.create(title=title, task_key=task_key)
-        except sqlite3.IntegrityError:
-            winner = self.for_task(task_key)
-            if winner is None:
-                raise
-            return winner
 
     def ensure(self, thread_id: str) -> ChatSession:
         """List this thread if it is not already listed. Idempotent."""
@@ -180,32 +158,6 @@ class ChatSessionsRepo:
             (isoformat(utc_now()), title, thread_id),
         )
         return self.get(thread_id)
-
-    def bind_task(self, thread_id: str, task_key: str) -> ChatSession | None:
-        """Record which task this chat is about -- once.
-
-        Writes only while ``task_key`` is NULL, in the statement itself, so a
-        bound chat cannot be re-pointed by any caller (#96 rule 1). An empty
-        key binds nothing. Raises ``IntegrityError`` if another chat already
-        holds the task. Not used by the turn path, which binds at creation
-        (``get_or_create_for_task``) so a task is never chat-less mid-turn.
-        """
-        if task_key:
-            self._conn.execute(
-                "UPDATE chat_sessions SET task_key = ? "
-                "WHERE thread_id = ? AND task_key IS NULL",
-                (task_key, thread_id),
-            )
-        return self.get(thread_id)
-
-    def for_task(self, task_key: str) -> ChatSession | None:
-        """The chat about this task, if there is one (at most one, since 016)."""
-        row = self._conn.execute(
-            "SELECT * FROM chat_sessions WHERE task_key = ? "
-            "ORDER BY updated_at DESC LIMIT 1",
-            (task_key,),
-        ).fetchone()
-        return ChatSession.from_row(row) if row else None
 
     def rename(self, thread_id: str, title: str) -> ChatSession | None:
         """A name the user chose. Locks it against the first-message rule."""

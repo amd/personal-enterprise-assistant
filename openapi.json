@@ -301,6 +301,19 @@
         "title": "Body_rename_session_chat_sessions__thread_id__rename_post",
         "type": "object"
       },
+      "Body_set_retention_chat_retention_post": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "Body_set_retention_chat_retention_post",
+        "type": "object"
+      },
       "Body_set_status_tasks__task_key__status_post": {
         "properties": {
           "status": {
@@ -693,6 +706,24 @@
           "at"
         ],
         "title": "ChatReply",
+        "type": "object"
+      },
+      "ChatRetention": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "limit"
+        ],
+        "title": "ChatRetention",
         "type": "object"
       },
       "ChatSession": {
@@ -3466,6 +3497,49 @@
         "title": "TaskHistoryEntry",
         "type": "object"
       },
+      "TaskNote": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "personal",
+              "project",
+              "task"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source_at": {
+            "title": "Source At",
+            "type": "string"
+          },
+          "source_ref": {
+            "title": "Source Ref",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "topic",
+          "content",
+          "source_ref",
+          "source_at",
+          "updated_at"
+        ],
+        "title": "TaskNote",
+        "type": "object"
+      },
       "TaskReview": {
         "description": "The pipeline's own review of the pull request behind a review task.\n\nOnly ever present on a task whose evidence is a GitHub pull request --\n\"review this document\" from a mail has nothing to fetch, so the field is\n`null` there rather than an empty review, which would read as a failure.",
         "properties": {
@@ -4456,49 +4530,6 @@
         ],
         "title": "VoiceTranscript",
         "type": "object"
-      },
-      "TaskNote": {
-        "properties": {
-          "content": {
-            "title": "Content",
-            "type": "string"
-          },
-          "scope": {
-            "enum": [
-              "personal",
-              "project",
-              "task"
-            ],
-            "title": "Scope",
-            "type": "string"
-          },
-          "source_at": {
-            "title": "Source At",
-            "type": "string"
-          },
-          "source_ref": {
-            "title": "Source Ref",
-            "type": "string"
-          },
-          "topic": {
-            "title": "Topic",
-            "type": "string"
-          },
-          "updated_at": {
-            "title": "Updated At",
-            "type": "string"
-          }
-        },
-        "required": [
-          "scope",
-          "topic",
-          "content",
-          "source_ref",
-          "source_at",
-          "updated_at"
-        ],
-        "title": "TaskNote",
-        "type": "object"
       }
     },
     "securitySchemes": {
@@ -5357,7 +5388,7 @@
     },
     "/chat": {
       "post": {
-        "description": "One turn. Returns the answer and anything it proposed.\n\n**One chat per task, about that task for good** (#96, #20). The turn's\nfocus is the session's bound ``task_key`` when the thread has one, and\nthe request's ``focus_task_key`` only when it does not. This route never\nbinds a thread it was handed: binding happens when a chat for a task is\n*created* (``POST /chat/sessions`` with ``task_key``), never at the end of\na turn -- a turn takes seconds, and a task that looked chat-less for that\nlong got a second chat (see migration 016).\n\nWith **no** ``thread_id`` and a ``focus_task_key`` naming an open task,\nthe turn runs in that task's chat, created bound if it has none\n(``get_or_create_for_task``) -- so an API caller cannot start a second\nchat about a task either. That chat exists from this moment, so it stays\nlisted even if the turn then fails; that is the price of the task never\nappearing chat-less.\n\n``focus_task_key`` is **kept** as an input rather than removed: it is how\na caller with no thread to name -- ``cos chat``, scripts against the API\n-- says which task it means, and it still focuses an unbound thread's\nturn. Once a thread is bound the session wins and a different per-turn\nhint is ignored; the client's way to talk about another task is that\ntask's chat.",
+        "description": "One turn in a conversation that can discuss any task.",
         "operationId": "ask_chat_post",
         "requestBody": {
           "content": {
@@ -5397,6 +5428,76 @@
           }
         ],
         "summary": "Ask",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/chat/retention": {
+      "get": {
+        "operationId": "get_retention_chat_retention_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRetention"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Get Retention",
+        "tags": [
+          "chat"
+        ]
+      },
+      "post": {
+        "operationId": "set_retention_chat_retention_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_set_retention_chat_retention_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatRetention"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Set Retention",
         "tags": [
           "chat"
         ]
@@ -5455,7 +5556,7 @@
         ]
       },
       "post": {
-        "description": "An empty conversation, ready to be sent to -- or a task's chat.\n\nThe thread id is issued here rather than on the first turn so the UI can\nselect the new chat immediately. Nothing is written to the checkpointer\nuntil something is said in it.\n\nWith ``task_key``: **the** chat for that task, bound from birth, and the\nsame one on every call (``get_or_create_for_task``). Binding here rather\nthan after the first turn is what keeps a task from looking chat-less\nwhile that turn runs (migration 016). ``title`` applies only if this call\ncreates the chat. A key that does not name an open task is a 422: unlike\n``POST /chat``'s per-turn hint, this writes a binding that never changes,\nand the client only ever sends the open task it has starred.",
+        "description": "Start an independent conversation, retaining an optional legacy focus.",
         "operationId": "create_session_chat_sessions_post",
         "requestBody": {
           "content": {
@@ -5549,7 +5650,7 @@
     },
     "/chat/sessions/{thread_id}/delete": {
       "post": {
-        "description": "Forget a conversation, transcript included.\n\nPOST rather than DELETE because the CORS policy in ``api/app.py`` allows\nGET and POST only, and widening it for one route is not a trade this\ncodebase makes -- see the note there on why that list is not wider than\nthe checks ``LocalOnlyMiddleware`` enforces.\n\nThe session row goes first. If the checkpoint delete then fails, what is\nleft is orphaned history in ``chat.db`` that nothing lists -- invisible and\nharmless. The other order leaves a listed chat whose transcript is gone,\nwhich the user sees and cannot explain.",
+        "description": "Forget a conversation, transcript included.\n\nPOST rather than DELETE because the CORS policy in ``api/app.py`` allows\nGET and POST only, and widening it for one route is not a trade this\ncodebase makes -- see the note there on why that list is not wider than\nthe checks ``LocalOnlyMiddleware`` enforces.\n\nDeletion is queued so an interruption can be retried across both stores.",
         "operationId": "delete_session_chat_sessions__thread_id__delete_post",
         "parameters": [
           {

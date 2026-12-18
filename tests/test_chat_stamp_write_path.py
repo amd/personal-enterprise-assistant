@@ -290,3 +290,49 @@ def test_real_agent_persists_tool_and_inference_counts_per_turn(db, settings, tm
     assert first.detail["tool_calls"]["count"] == 2
     assert later.detail["inference_calls"]["count"] == 1
     assert later.detail["tool_calls"]["count"] == 0
+
+def test_unified_thread_completes_last_discussed_task_after_restart(db, settings):
+    from chief_of_staff.briefing.extract import Candidate, Intent
+    from chief_of_staff.calendar.gate import CalendarGate
+    from chief_of_staff.storage.checkpointer import open_checkpointer
+    from chief_of_staff.storage.tasks_repo import TasksRepo, task_key
+
+    repo = TasksRepo(db)
+    repo.upsert_many(
+        [Candidate("first", Intent.DO, "First"), Candidate("second", Intent.DO, "Second")],
+        run_id="r",
+    )
+    first, second = task_key("first", Intent.DO), task_key("second", Intent.DO)
+    with open_checkpointer(settings.data_dir / "chat.db") as saver:
+        gate = CalendarGate(db, client=FakeGraph(), settings=settings, me=ME)
+        conversation = Conversation(
+            db,
+            ScriptedModel(
+                script=[AIMessage(content="First discussed"), AIMessage(content="Second discussed")]
+            ),
+            gate=gate,
+            checkpointer=saver,
+            settings=settings,
+            thread_id="unified",
+        )
+        conversation.ask(f"What about {repo.get(first)['handle']}?")
+        conversation.ask(f"What about {repo.get(second)['handle']}?")
+        resumed = Conversation(
+            db,
+            ScriptedModel(
+                script=[
+                    AIMessage(
+                        content="",
+                        tool_calls=[{"name": "complete_task", "args": {}, "id": "complete-last"}],
+                    ),
+                    AIMessage(content="Done"),
+                ]
+            ),
+            gate=gate,
+            checkpointer=saver,
+            settings=settings,
+            thread_id="unified",
+        )
+        resumed.ask("Mark it complete")
+    assert repo.get(first)["status"] == "open"
+    assert repo.get(second)["status"] == "done"

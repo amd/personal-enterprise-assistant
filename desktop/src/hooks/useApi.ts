@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, request } from "../lib/api";
 import { authApi } from "../lib/authApi";
-import type { ScopeKind, ScopeSource, SyncProgress, TaskDetail, VoiceConfigPatch } from "../lib/types";
+import type { ChatSession, ScopeKind, ScopeSource, SyncProgress, TaskDetail, VoiceConfigPatch } from "../lib/types";
 
 // Query keys as a flat namespace, so useSSE's invalidation list and each
 // hook's own key can never drift apart by a typo in a string literal.
@@ -33,6 +33,7 @@ export const keys = {
   voiceAsrModels: ["voice-asr-models"] as const,
   asrDownload: ["voice-asr-download"] as const,
   chatSessions: ["chat-sessions"] as const,
+  chatRetention: ["chat-retention"] as const,
   chatSession: (threadId: string) => ["chat-session", threadId] as const,
   activityLog: ["activity-log"] as const,
 };
@@ -450,6 +451,39 @@ export function useSetVoiceConfig() {
 
 export function useChatSessions() {
   return useQuery({ queryKey: keys.chatSessions, queryFn: api.chatSessions });
+}
+
+export function useChatRetention() {
+  return useQuery({ queryKey: keys.chatRetention, queryFn: api.chatRetention });
+}
+
+export function useSetChatRetention() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (enabled: boolean) => api.setChatRetention(enabled),
+    onSuccess: async (retention) => {
+      client.setQueryData(keys.chatRetention, retention);
+      if (!retention.enabled) return;
+      const cached = client.getQueryData<ChatSession[]>(keys.chatSessions) ?? [];
+      try {
+        // Retention purges by creation time, while the sidebar lists by most
+        // recent activity. Only the server's refreshed list can say which
+        // cached transcripts were actually deleted.
+        const sessions = await api.chatSessions();
+        client.setQueryData(keys.chatSessions, sessions);
+        const retained = new Set(sessions.map((session) => session.thread_id));
+        for (const session of cached) {
+          if (!retained.has(session.thread_id)) {
+            client.removeQueries({ queryKey: keys.chatSession(session.thread_id), exact: true });
+          }
+        }
+      } catch {
+        // The acknowledgement is durable even if the follow-up read failed.
+        // Mark the list stale so its next observer refetches authoritative IDs.
+        void client.invalidateQueries({ queryKey: keys.chatSessions });
+      }
+    },
+  });
 }
 
 /** A conversation's saved turns.

@@ -74,6 +74,14 @@ const REVIEW = {
 function detail(
   review: TaskDetail["review"],
   evidence: TaskDetail["evidence"] = [],
+  notes: Array<{
+    scope: "personal" | "project" | "task";
+    topic: string;
+    content: string;
+    source_ref: string;
+    source_at: string;
+    updated_at: string;
+  }> = [],
 ): TaskDetail {
   return {
     task: TASK,
@@ -82,6 +90,7 @@ function detail(
     signals: {},
     chain: null,
     review,
+    notes,
   } as unknown as TaskDetail;
 }
 
@@ -606,6 +615,43 @@ describe("the task's details", () => {
     expect(screen.getByText(TASK.detail as string)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Project" })).toBeTruthy();
     expect(screen.getByText("Loading context...")).toBeTruthy();
+  });
+
+  it("shows current task, project and personal notes with their source times", async () => {
+    const notes = [
+      {
+        scope: "task" as const,
+        topic: "release date",
+        content: "The review is due Thursday.",
+        source_ref: "mail-42",
+        source_at: "2026-12-16T10:00:00Z",
+        updated_at: "2026-12-16T10:00:00Z",
+      },
+      {
+        scope: "project" as const,
+        topic: "convention",
+        content: "Use the release checklist before requesting approval.",
+        source_ref: "meeting-7",
+        source_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-15T10:00:00Z",
+      },
+      {
+        scope: "personal" as const,
+        topic: "preference",
+        content: "Keep task titles concise.",
+        source_ref: "chat-2",
+        source_at: "2026-12-14T10:00:00Z",
+        updated_at: "2026-12-14T10:00:00Z",
+      },
+    ];
+    taskDetail.mockResolvedValue(detail(null, [], notes));
+    renderWithClient(<TaskDetails task={TASK} />);
+
+    const section = await screen.findByRole("region", { name: "Current notes" });
+    expect(section.textContent).toContain("The review is due Thursday.");
+    expect(section.textContent).toContain("Use the release checklist before requesting approval.");
+    expect(section.textContent).toContain("Keep task titles concise.");
+    expect(section.textContent).toContain("Source mail-42");
   });
 
   it("highlights the nav's search in the task's detail and its sources", async () => {

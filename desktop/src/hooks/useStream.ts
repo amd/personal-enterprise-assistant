@@ -165,34 +165,31 @@ export function useStream(
     [detail, localMessages],
   );
 
-  // Scoped to the task this conversation is about -- its bound task, or for a
-  // draft or an unbound chat the starred one, which is what its first message
-  // will bind it to. Clamping by time alone let a star made in one chat show
-  // up in every other chat started before it. A draft shows only the newest:
-  // the star that opened it, not every past selection of the same task.
-  // Shown in both demo modes: unlike the two blocks below it, it duplicates
-  // nothing the Next Up card draws.
-  // A saved chat shows its own task's notifications -- none, if it is about
-  // no task. Only a draft borrows the starred task, because that is what its
-  // first message will bind it to. Falling back to the star for a saved chat
-  // put every star into every freeform chat opened afterwards.
-  const chatTask = threadId === null ? currentTaskKey : (detail?.session?.task_key ?? null);
+  // The selected task is current context for every conversation. A saved
+  // legacy task binding remains a fallback only when no task is selected.
+  // This makes its card, notes and project controls available while a user
+  // discusses several tasks in one chat.
+  const chatTask = currentTaskKey ?? (threadId === null ? null : (detail?.session?.task_key ?? null));
+  // Selection events are historical stream entries. Keep their established
+  // conversation scope so focusing a task to inspect it does not replay that
+  // task's prior selection notices into every saved conversation.
+  const selectionTask = threadId === null ? currentTaskKey : (detail?.session?.task_key ?? null);
   // A draft speaks for the starred task only while no saved conversation
   // does; otherwise that conversation owns the task's notifications.
   const taskOwnedElsewhere =
     threadId === null &&
-    (sessions.data ?? []).some((s) => s.task_key !== null && s.task_key === chatTask);
+    (sessions.data ?? []).some((s) => s.task_key !== null && s.task_key === selectionTask);
   const selectionEntries = useMemo(
     () =>
       taskOwnedElsewhere
         ? []
         : taskSelectionsFrom(
-            selections.filter((s) => s.task.task_key === chatTask),
+            selections.filter((s) => s.task.task_key === selectionTask),
             // A draft shows the star that opened it whenever that was: its
             // `since` is when the draft appeared, which is just after the star.
             { since: threadId === null ? null : since, limit: threadId === null ? 1 : undefined },
           ),
-    [selections, since, chatTask, threadId, taskOwnedElsewhere],
+    [selections, since, selectionTask, threadId, taskOwnedElsewhere],
   );
 
   // The task this chat is about, shown in full as the chat's first block --

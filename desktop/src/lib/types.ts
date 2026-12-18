@@ -53,6 +53,7 @@ export type ChatReply = S["ChatReply"];
 export type ChatSession = S["ChatSession"];
 export type ChatTurn = S["ChatTurn"];
 export type ChatSessionDetail = S["ChatSessionDetail"];
+export type ChatRetention = S["ChatRetention"];
 
 // Scopes, models, system
 export type ScopeRow = S["ScopeRow"];

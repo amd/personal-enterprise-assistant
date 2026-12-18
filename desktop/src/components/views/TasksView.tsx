@@ -52,13 +52,9 @@ function groupId(group: ProjectGroup): string {
  * one-line explanation, which the row does not. */
 function searchText(task: TaskRow): string {
   const c = task.context;
-  return [taskHandle(task), task.title, c?.title, c?.snippet, c?.author, task.detail]
+  return [task.handle, task.title, c?.title, c?.snippet, c?.author, task.detail]
     .filter(Boolean)
     .join(" ");
-}
-
-function taskHandle(task: TaskRow): string | null {
-  return task.handle ?? null;
 }
 
 /** Which collapsible sections of the nav are closed: tree projects by
@@ -386,9 +382,9 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
         }`}
       >
         <span className="flex items-center gap-1.5 min-w-0">
-          {taskHandle(task) && (
+          {task.handle && (
             <span className="shrink-0 rounded bg-zinc-200 px-1 font-mono text-xs text-zinc-700 dark:bg-surface-raised dark:text-ink-secondary">
-              {taskHandle(task)}
+              {task.handle}
             </span>
           )}
           <span className={`truncate text-sm ${active ? "font-medium" : ""}`}>
@@ -443,9 +439,9 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
       <div className="grid grid-cols-1 @[32rem]:grid-cols-[minmax(0,1fr)_9rem] text-xs break-words">
         <div className="min-w-0 space-y-4 px-4 py-4 @[38rem]:px-5">
           {children}
-          {taskHandle(task) && (
+          {task.handle && (
             <p className="font-mono text-xs text-zinc-500 dark:text-ink-secondary">
-              Task {taskHandle(task)}
+              Task {task.handle}
             </p>
           )}
           {task.detail && (

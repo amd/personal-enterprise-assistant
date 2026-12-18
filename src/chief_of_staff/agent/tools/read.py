@@ -42,6 +42,7 @@ from ...events import emit
 from ...search import Backend
 from ...search.keyword import columns, row_to_hit
 from ...storage.db import guard
+from ...storage.notes_repo import NotesRepo
 from ...storage.projects_repo import UNFILED_NAME
 from ...storage.reviews_repo import ReviewsRepo
 from ...time_utils import isoformat, utc_now
@@ -192,6 +193,9 @@ def build_read_tools(
             return json.dumps({"error": "No such task."})
 
         resolved_key = str(row["task_key"])
+        with guard(conn):
+            notes = NotesRepo(conn).relevant(task_key=resolved_key, project_key=row["project_key"])
+
         review = ReviewsRepo(conn).get(resolved_key)
 
         evidence = _rows(
@@ -212,6 +216,16 @@ def build_read_tools(
                 "handle": row["handle"],
                 "title": row["title"],
                 "detail": _clip(row["detail"], EVIDENCE_SNIPPET),
+                "notes": [
+                    {
+                        "scope": n.scope,
+                        "topic": n.topic,
+                        "content": n.content,
+                        "source_ref": n.source_ref,
+                        "source_at": n.source_at,
+                    }
+                    for n in notes
+                ],
                 "intent": row["intent"],
                 "priority": row["priority"],
                 "status": row["status"],
@@ -318,9 +332,7 @@ def build_read_tools(
         )
 
     @tool
-    def search_items(
-        query: str, limit: int = 10, after: str = "", before: str = ""
-    ) -> str:
+    def search_items(query: str, limit: int = 10, after: str = "", before: str = "") -> str:
         """Search stored items by meaning or by words in their title or body.
 
         Covers every source that was fetched -- documents, mail, calendar,
