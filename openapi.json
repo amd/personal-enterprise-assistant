@@ -2990,6 +2990,17 @@
             "title": "Next Briefing",
             "type": "string"
           },
+          "running_as": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Running As"
+          },
           "scheduler_running": {
             "title": "Scheduler Running",
             "type": "boolean"
@@ -3716,6 +3727,22 @@
             "default": false,
             "title": "Project Locked",
             "type": "boolean"
+          },
+          "rank_baseline": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rank Baseline"
+          },
+          "rank_penalty": {
+            "default": 0,
+            "title": "Rank Penalty",
+            "type": "integer"
           },
           "rank_rationale": {
             "title": "Rank Rationale",

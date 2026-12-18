@@ -61,19 +61,18 @@ function searchText(task: TaskRow): string {
  * project id, intent bands by `<project id>:<band>`. */
 const COLLAPSED_SECTIONS_KEY = "cos.taskNav.collapsed";
 
-type Band = "reviewed" | "decide" | "rest";
+type Band = "decide" | "review" | "rest" | "waiting";
 
-// Reviewed pull requests lead: the diff has been read and there is an opinion
-// waiting. Without their own band they sort on priority like everything else
-// and land far down a long list.
 const BANDS: { id: Band; title: string }[] = [
-  { id: "reviewed", title: "Code reviewed and waiting on you" },
-  { id: "decide", title: "Needs a decision or a reply" },
-  { id: "rest", title: "Review and follow up" },
+  { id: "decide", title: "Decision or reply" },
+  { id: "review", title: "Review" },
+  { id: "rest", title: "Do and follow up" },
+  { id: "waiting", title: "Waiting or blocked" },
 ];
 
 function bandOf(task: TaskRow): Band {
-  if (task.has_review) return "reviewed";
+  if ((task.rank_penalty ?? 0) > 0) return "waiting";
+  if (task.intent === "review") return "review";
   return DECIDE_LIKE.has(task.intent) ? "decide" : "rest";
 }
 
@@ -281,7 +280,12 @@ function IntentBands({
   const sorted = [...tasks].sort((a, b) => b.priority - a.priority);
   return (
     <div className="space-y-3">
-      {BANDS.map(({ id, title }) => {
+      {[...BANDS].sort((a, b) => {
+        if (a.id === "waiting") return 1;
+        if (b.id === "waiting") return -1;
+        const score = (id: Band) => sorted.find((task) => bandOf(task) === id)?.priority ?? -1;
+        return score(b.id) - score(a.id);
+      }).map(({ id, title }) => {
         const rows = sorted.filter((t) => bandOf(t) === id);
         if (rows.length === 0) return null;
         const key = `${scope}:${id}`;
@@ -433,6 +437,10 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
   const detail = useTaskDetail(task.task_key);
   const setTaskStatus = useSetTaskStatus();
   const notes = detail.data?.notes ?? [];
+  const penalty = task.rank_penalty ?? 0;
+  const beforeAI = task.rank_baseline == null ? null : Math.max(1, task.rank_baseline - penalty);
+  const adjustment = beforeAI == null || (!task.rank_rationale && task.agent_priority === beforeAI)
+    ? null : task.agent_priority - beforeAI;
 
   return (
     <div className="@container">
@@ -449,6 +457,18 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
               <Highlight text={task.detail} />
             </p>
           )}
+          <section aria-label="Priority breakdown" className="space-y-1 rounded-md bg-zinc-100 px-3 py-2 dark:bg-surface-recessed">
+            <h3 className="font-semibold">Priority {task.priority} of 99</h3>
+            {task.rank_baseline != null && (
+              <p className="text-zinc-600 dark:text-ink-secondary">
+                Baseline {task.rank_baseline}
+                {(task.rank_penalty ?? 0) > 0 ? ` − ${task.rank_penalty} ${penalty === 25 ? "blocked" : "waiting"}` : ""}
+                {adjustment != null ? ` · AI adjustment ${adjustment >= 0 ? "+" : ""}${adjustment}` : ""}
+              </p>
+            )}
+            {task.priority_locked ? <p>Priority set by you.</p> : null}
+            {task.rank_rationale && <p className="text-sm leading-relaxed">{task.rank_rationale}</p>}
+          </section>
           {detail.isLoading && <p className="text-zinc-500 dark:text-ink-secondary">Loading context...</p>}
           {detail.error && <ErrorBanner error={detail.error} />}
           {detail.data?.review && (
@@ -468,7 +488,7 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
               priority={task.priority}
               signals={detail.data?.signals ?? {}}
               chain={detail.data?.chain ?? null}
-              rationale={task.rank_rationale}
+              rationale=""
             />
             {task.intent && (
               <HoverCard

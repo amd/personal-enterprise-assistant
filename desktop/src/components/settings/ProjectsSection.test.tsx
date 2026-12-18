@@ -78,26 +78,14 @@ beforeEach(() => {
 });
 
 describe("ProjectsSection", () => {
-  it("keeps Administrative fixed while allowing its code to change", async () => {
+  it("shows Administrative read-only with its fixed instructions and why", async () => {
     renderWithClient(<ProjectsSection />);
     const admin = await screen.findByRole("listitem", { name: "Administrative" });
 
     expect(within(admin).getByText(ADMIN_INSTRUCTIONS)).toBeTruthy();
     expect(within(admin).getByText(ADMINISTRATIVE_LOCKED)).toBeTruthy();
+    expect(within(admin).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("button", { name: /Edit Administrative|Delete Administrative/ })).toBeNull();
-
-    update.mockResolvedValue(project("administrative", "Administrative", {
-      code: "ADMIN",
-      is_default: true,
-      instructions: ADMIN_INSTRUCTIONS,
-    }));
-    fireEvent.click(within(admin).getByRole("button", { name: "Edit code" }));
-    fireEvent.change(within(admin).getByLabelText("Administrative code"), { target: { value: "ADMIN" } });
-    fireEvent.click(within(admin).getByRole("button", { name: "Save" }));
-
-    await waitFor(() => expect(update).toHaveBeenCalledWith(
-      "administrative", "Administrative", ADMIN_INSTRUCTIONS, "ADMIN",
-    ));
   });
 
   it("does not list Unfiled", async () => {
@@ -125,6 +113,7 @@ describe("ProjectsSection", () => {
     renderWithClient(<ProjectsSection />);
     fireEvent.click(await screen.findByRole("button", { name: /New project/ }));
 
+    expect(screen.queryByLabelText("Project code")).toBeNull();
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "ROCm" } });
     fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "GPU stack" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
@@ -170,7 +159,6 @@ describe("ProjectsSection", () => {
       "lemonade",
       "administrative",
       "Emails and Teams messages about the Lemonade server.",
-      "L",
     );
   });
 

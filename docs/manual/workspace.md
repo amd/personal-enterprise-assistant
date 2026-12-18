@@ -1,12 +1,16 @@
 # Tasks, chat, and calendar
 
-Use the left pane to search or browse tasks. Selecting a task opens its conversation in the center. Today's calendar appears on the right.
+Use the left pane to search or browse tasks. Select a task to see its details and discuss it in the current chat. Use **Chats** to reopen an earlier conversation. Today's calendar appears on the right.
 
 ![Workspace with the task list on the left, active conversation in the center, and calendar on the right](../images/user-guide-workspace-dark.png)
 
 ## Act on a task
 
-Open the **Active task** card to read the summary and follow its source evidence. Ask “What am I waiting for?” in the composer to explore the stored context. Switching tasks switches conversations. Returning to a task brings its conversation back.
+Select a task to read its summary, score and source evidence. Ask “What am I waiting for?” or use a task ID to switch the focus of the conversation. Starting a new chat leaves saved task and project notes in place.
+
+Tasks are grouped by the action you owe. A review, decision or reply can be urgent, as can work you need to do yourself. Waiting or blocked work appears after actionable work. Project matching order affects filing only.
+
+Scores range from 1 to 99. The baseline uses source signals, intent and timing. Waiting for someone else deducts 20 points and a blocker deducts 25. A model can adjust the result by up to 15 points using the task and its relevant notes. Manual priorities take precedence.
 
 - Choose **Done** when you finish the work.
 - Choose **Project** to file it manually. Later syncs respect your choice.

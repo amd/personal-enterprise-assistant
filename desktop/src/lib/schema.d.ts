@@ -2826,6 +2826,8 @@ export interface components {
             index: components["schemas"]["IndexState"];
             /** Next Briefing */
             next_briefing: string;
+            /** Running As */
+            running_as?: string | null;
             /** Scheduler Running */
             scheduler_running: boolean;
             /** Sync Running */
@@ -3129,6 +3131,13 @@ export interface components {
              * @default false
              */
             project_locked: boolean;
+            /** Rank Baseline */
+            rank_baseline?: number | null;
+            /**
+             * Rank Penalty
+             * @default 0
+             */
+            rank_penalty: number;
             /** Rank Rationale */
             rank_rationale: string;
             /**

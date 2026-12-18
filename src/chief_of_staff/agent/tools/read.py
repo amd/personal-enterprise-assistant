@@ -139,10 +139,10 @@ def build_read_tools(
             """
             SELECT t.task_key, t.handle, t.title, t.intent, t.priority, t.status, t.due_at,
                    t.rank_rationale, t.project_key, p.name AS project_name
-              FROM tasks t
+              FROM board_tasks t
               LEFT JOIN projects p ON p.project_key = t.project_key
              WHERE t.status = ? AND t.suppressed = 0
-             ORDER BY t.priority DESC, t.last_evidence_at DESC
+             ORDER BY (t.rank_penalty > 0), t.priority DESC, t.last_evidence_at DESC
              LIMIT ?
             """,
             (status, min(max(int(limit), 1), MAX_ROWS)),

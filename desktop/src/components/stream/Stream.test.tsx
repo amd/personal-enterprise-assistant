@@ -205,14 +205,13 @@ describe("Stream", () => {
     expect(screen.queryByText(/Ranked/)).toBeNull();
   });
 
-  it("says so when there are no syncs", () => {
+  it("points an empty chat toward a conversation or an explicit task", () => {
     render(<Stream entries={[]} />);
 
-    // The copy is new: a pane holding both chat and syncs cannot honestly say
-    // "No syncs yet" when it is really empty of both kinds.
     const text = document.body.textContent ?? "";
     expect(text).toMatch(/(chat|conversation)/i);
-    expect(text).toMatch(/sync/i);
+    expect(text).toMatch(/select a task/i);
+    expect(text).not.toMatch(/sync/i);
     expect(screen.queryByText(/No syncs yet/)).toBeNull();
   });
 

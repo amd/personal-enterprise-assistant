@@ -97,11 +97,11 @@ SELECT t.*,
        -- one and a review nobody can find is a review nobody reads.
        EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_key = t.task_key) AS has_review,
        d.created_at_json
-  FROM tasks t
+  FROM board_tasks t
   LEFT JOIN ranked r ON r.task_key = t.task_key AND r.rn = 1
   LEFT JOIN source_dates d ON d.task_key = t.task_key
  WHERE t.status = ? AND t.suppressed = 0
- ORDER BY t.priority DESC, t.last_evidence_at DESC
+ ORDER BY (t.rank_penalty > 0), t.priority DESC, t.last_evidence_at DESC
 """
 
 # Enough to tell two threads apart at a glance, not enough to read the message
@@ -268,8 +268,8 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
 
     # Who, by name, rather than a distance the reader has to decode. Resolved
     # from the people actually on this task's evidence, so it names someone
-    # who is really involved -- `signals.chain_distance` is merged across
-    # every item and cannot say which person it came from. Both the address
+    # who is really involved -- `signals.chain_distance` describes current evidence
+    # while this list may also include earlier participants. Both the address
     # and the display name are offered because Teams carries only the latter.
     member = OrgChainRepo(conn).closest_scoped(
         (item["namespace"], item["author"]) for item in rows if item["author"]
@@ -279,7 +279,7 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
         "task": dict(row),
         "evidence": evidence,
         "history": [dict(h) for h in repo.history_for(key)],
-        "signals": repo.signals_for(key),
+        "signals": repo.rank_facts(row)[0],
         "chain": None
         if member is None
         else {

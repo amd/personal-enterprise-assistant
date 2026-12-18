@@ -17,9 +17,9 @@ By default, task refresh runs every **30 minutes**. Each refresh looks back over
 
 ## Why does the email count look low?
 
-“Processed 5 emails” means the Outlook connector returned five messages after filtering for that run. It counts messages the app has already seen if they still qualify. The connector reads the **Inbox**, newest first, within the sync window. Messages moved to another folder fall outside that search. Drafts, automatic replies, meeting acknowledgements, and recognized bulk senders are skipped.
+“Processed 5 emails” means the Outlook connector returned five messages after filtering for that run. It counts messages the app has already seen if they still qualify. The connector reads the **Inbox** and **Sent Items**, newest first, within the sync window. Your replies and commitments help the app tell who owes the next action. Messages moved to other folders fall outside that search. Drafts, automatic replies, meeting acknowledgements, and recognized bulk senders are skipped.
 
-The connector requests 25 messages per page and follows subsequent pages up to the run's limit. Ordinary syncs default to 200 raw messages. Filtering happens after the limit, so a busy Inbox can use up the allowance before the app reaches older messages.
+The connector requests 25 messages per page and follows subsequent pages up to the run's limit. Ordinary syncs read up to 200 messages per folder and keep the newest 200 across both. Filtering happens after the limit, so a busy Inbox can use up the allowance before the app reaches older messages.
 
 ## A source or task is missing
 

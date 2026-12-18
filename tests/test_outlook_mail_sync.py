@@ -12,7 +12,9 @@ from unittest.mock import Mock
 
 from chief_of_staff.briefing import collect as collector
 from chief_of_staff.config import Tag
+from chief_of_staff.connectors.base import FetchContext, Outcome
 from chief_of_staff.connectors.outlook_mail import PREFER_TEXT, OutlookMailConnector
+from chief_of_staff.errors import CosError
 from chief_of_staff.integrations.graph.client import GraphClient
 from chief_of_staff.models.router import Completion
 from chief_of_staff.storage.db import connect
@@ -55,12 +57,17 @@ class InboxGraph(GraphClient):
         auth.is_authenticated.return_value = True
         super().__init__(auth=auth)
         self.messages: list[dict] = []
+        self.sent: list[dict] = []
         self.inbox_calls: list[tuple[dict, dict | None]] = []
 
     def request(self, method, path, *, params=None, json_body=None, extra_headers=None):
         assert method == "GET", "Syncing Outlook mail must never write to Graph"
         if path == "/me":
             return {"mail": MAILBOX}
+        if path == "/me/mailFolders/sentitems/messages":
+            assert params["$orderby"] == "sentDateTime desc"
+            assert params["$filter"].startswith("sentDateTime ge ")
+            return {"value": deepcopy(self.sent)}
         assert path == "/me/mailFolders/inbox/messages"
         assert params is not None
         self.inbox_calls.append((params, extra_headers))
@@ -177,5 +184,36 @@ def test_new_inbox_message_reaches_task_processing_on_next_sync(tmp_path, monkey
         assert len(graph.inbox_calls) == 2
         assert all(headers == PREFER_TEXT for _, headers in graph.inbox_calls)
         assert all("receivedDateTime ge " in params["$filter"] for params, _ in graph.inbox_calls)
+        # An outgoing question with a quoted request must not keep the old
+        # direct-address bonus, even if the model would repeat that request.
+        sent = message("reply", "new-conversation", SECOND_SYNC, body="Did you receive it?")
+        sent["from"]["emailAddress"]["address"] = MAILBOX
+        sent["sentDateTime"] = isoformat(SECOND_SYNC)
+        sent["body"]["content"] += "\nFrom: Jo\nPlease review the draft by Friday."
+        graph.sent = [sent]
+        sync(SECOND_SYNC, "third-sync")
+        row = tasks.get(task["task_key"])
+        signals, excluded, _ = tasks.rank_facts(row)
+        assert not signals["awaiting_me"] and not signals["has_deadline"]
+        assert not excluded and row["status"] == "open"
+        assert len(tasks.evidence_for(task["task_key"])) == 2
+        assert len(tasks.open_tasks()) == 2
     finally:
         db.close()
+
+
+def test_sent_and_inbox_share_the_cap_and_sent_failure_preserves_inbox():
+    client = Mock(spec=GraphClient)
+    connector = OutlookMailConnector(client)
+    ctx = FetchContext(Window(FIRST_SYNC, SECOND_SYNC, 1, "manual"), MAILBOX, max_items=1)
+    incoming = message("one", "topic", FIRST_SYNC, body="Can you approve by Friday?")
+    sent = message("two", "topic", SECOND_SYNC, body="Yes.\nFrom: Lee\nPlease approve by Friday.")
+    sent["from"]["emailAddress"]["address"] = MAILBOX
+    sent["sentDateTime"] = isoformat(SECOND_SYNC)
+    client.paged.side_effect = [[incoming], [sent], [incoming], CosError("Offline")]
+    [latest] = connector.fetch(ctx).items
+    assert latest.signals.i_authored and not latest.signals.has_deadline
+    assert latest.created_at == SECOND_SYNC
+    partial = connector.fetch(ctx)
+    assert partial.outcome == Outcome.PARTIAL
+    assert [item.external_id for item in partial.items] == ["one"]

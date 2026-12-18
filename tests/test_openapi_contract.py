@@ -204,7 +204,9 @@ class TestSchemaShape:
         Pin the field count so widening the response requires a contract change.
         The review body and project association basis stay outside this response."""
         properties = spec["components"]["schemas"]["TaskRow"]["properties"]
-        assert len(properties) == 23
+        assert len(properties) == 25
+        assert {"rank_baseline", "rank_penalty"} <= properties.keys()
+        assert "agent_excluded" not in properties
         assert "handle" in properties
         assert "first_seen_at" in properties
         for leaked in (

@@ -148,7 +148,6 @@ export default function App() {
   // hint for a direct update in that same conversation.
   const [threadId, setThreadId] = useState<string | null>(null);
   const [chatChoiceMade, setChatChoiceMade] = useState(false);
-  const [draftSince, setDraftSince] = useState(() => new Date().toISOString());
   // A focused row is an explicit one-turn override. The service remembers it
   // for this conversation after that turn; carrying the locally persisted nav
   // selection into a new or reopened chat would overwrite that context.
@@ -156,9 +155,9 @@ export default function App() {
   const openNewChat = useCallback(() => {
     setChatChoiceMade(true);
     setThreadId(null);
-    setDraftSince(new Date().toISOString());
+    setCurrentTaskKey(null);
     setNextTurnFocusKey(null);
-  }, []);
+  }, [setCurrentTaskKey]);
 
   // A saved conversation is the continuation point after restart. Once the
   // user selects a chat or starts a fresh one, their choice takes precedence.
@@ -182,7 +181,7 @@ export default function App() {
       setOpenedTask(
         task !== undefined && !baseTasks.some((row) => row.task_key === key) ? task : null,
       );
-      setCurrentTaskKey(key, { notify: false });
+      setCurrentTaskKey(key);
       setNextTurnFocusKey(key);
     },
     [setCurrentTaskKey, baseTasks],
@@ -238,6 +237,7 @@ export default function App() {
         onOpenThread={(id) => {
           setChatChoiceMade(true);
           setThreadId(id);
+          setCurrentTaskKey(null);
           setNextTurnFocusKey(null);
         }}
         onNewChat={openNewChat}
@@ -258,7 +258,6 @@ export default function App() {
         <ChatView
           threadId={threadId}
           onThreadStarted={setThreadId}
-          draftSince={threadId === null ? draftSince : null}
           prefill={prefill}
           onPrefillConsumed={() => setPrefill("")}
           focusTaskKey={nextTurnFocusKey}

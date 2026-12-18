@@ -114,9 +114,8 @@ function task(key: string, priority: number, title: string): TaskRow {
   } as unknown as TaskRow;
 }
 
-// Exactly two, and exactly one is current by default (highest priority, no
-// stored key yet) -- so there is exactly one "Set as active task" star in
-// the document and no ambiguity about which row the click below lands on.
+// Exactly two tasks make selection changes unambiguous in the navigation
+// cases below. The app deliberately starts with neither selected.
 const TASKS = [task("k-low", 10, "Low Priority Task"), task("k-high", 90, "High Priority Task")];
 
 const lastChat = () => rec.chat[rec.chat.length - 1];
@@ -311,6 +310,7 @@ describe("the left nav keeps task focus and conversation selection separate", ()
     const { unmount } = renderApp([session("t-low", "k-low")], "k-low");
     await waitFor(() => expect(lastThread()).toBe("t-low"));
     expect(lastChat().focusTaskKey).toBeNull();
+    expect(rec.pane!.activeTaskKey).toBeNull();
     unmount();
 
     renderApp([session("t-low", "k-low")], "k-high");
@@ -340,6 +340,7 @@ describe("the left nav keeps task focus and conversation selection separate", ()
 
     await waitFor(() => expect(lastThread()).toBe("t-low"));
     expect(lastChat().focusTaskKey).toBeNull();
+    expect(rec.pane!.activeTaskKey).toBeNull();
   });
 
   it("opens and reconciles a task that an age filter found beyond the unfiltered result cap", async () => {
@@ -349,8 +350,8 @@ describe("the left nav keeps task focus and conversation selection separate", ()
     await waitFor(() => expect(lastChat().focusTaskKey).toBeNull());
 
     // The row comes from the age-filtered query. It is absent from App's
-    // normal top-200 cache, so merely storing the key would fall straight
-    // back to k-high on the next render.
+    // normal top-200 cache, so the selected detail must be carried until its
+    // task-detail query says it closed.
     act(() => rec.pane!.onOpenTask("k-beyond", beyondLimit));
 
     await waitFor(() => expect(lastChat().focusTaskKey).toBe("k-beyond"));
@@ -358,12 +359,12 @@ describe("the left nav keeps task focus and conversation selection separate", ()
     await waitFor(() => expect(api.task).toHaveBeenCalledWith("k-beyond"));
 
     // A Done mutation updates this detail cache before the refreshed base
-    // list can contain a lower-priority row, so the active key must fall back.
+    // list can contain a lower-priority row, so the explicit selection clears.
     act(() => client.setQueryData(keys.task("k-beyond"), {
       task: { ...beyondLimit, status: "done" },
     }));
 
-    await waitFor(() => expect(rec.pane!.activeTaskKey).toBe("k-high"));
+    await waitFor(() => expect(rec.pane!.activeTaskKey).toBeNull());
   });
 
   it("opening a task is navigation: it leaves no 'made the active task' notification", async () => {
@@ -386,16 +387,19 @@ describe("the left nav keeps task focus and conversation selection separate", ()
 
     await waitFor(() => expect(lastThread()).toBeNull());
     expect(lastChat().focusTaskKey).toBeNull();
+    expect(rec.pane!.activeTaskKey).toBeNull();
   });
 
   it("keeps the selected conversation when its focused task closes", async () => {
     const { client } = renderApp([session("t-low", "k-low"), session("t-high", "k-high")], "k-low");
     await waitFor(() => expect(lastThread()).toBe("t-low"));
+    act(() => rec.pane!.onOpenTask("k-low"));
+    await waitFor(() => expect(rec.pane!.activeTaskKey).toBe("k-low"));
 
     // What a Done on k-low leads to: the next open-list refetch omits it.
     act(() => client.setQueryData(keys.tasks("open"), [TASKS[1]]));
 
-    await waitFor(() => expect(rec.pane!.activeTaskKey).toBe("k-high"));
+    await waitFor(() => expect(rec.pane!.activeTaskKey).toBeNull());
     expect(lastThread()).toBe("t-low");
   });
 });

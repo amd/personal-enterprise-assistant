@@ -182,14 +182,19 @@ describe("finding a reviewed task in the list", () => {
     priority: 99,
   } as TaskRow;
 
-  it("leads with reviewed pull requests, ahead of higher-priority tasks", () => {
-    // The bug this fixes: ten reviewed PRs at priority 82 sorted to rank ~74
-    // of 269. Present, and unfindable.
+  it("orders actionable categories by their highest priority", () => {
     renderWithClient(<TaskGroups tasks={[PLAIN, REVIEWED]} />);
     // Each band heading ends in its count.
     const headings = screen.getAllByRole("heading").map((h) => h.textContent ?? "");
-    expect(headings[0]).toBe("Code reviewed and waiting on you1");
-    expect(headings[1]).toBe("Needs a decision or a reply1");
+    expect(headings[0]).toBe("Decision or reply1");
+    expect(headings[1]).toBe("Review1");
+  });
+
+  it("places genuine waiting or blocked work after actionable categories", () => {
+    const waiting = { ...REVIEWED, rank_penalty: 25, priority: 99 } as TaskRow;
+    renderWithClient(<TaskGroups tasks={[waiting, { ...PLAIN, priority: 10 }]} />);
+    const headings = screen.getAllByRole("heading").map((heading) => heading.textContent);
+    expect(headings).toEqual(["Decision or reply1", "Waiting or blocked1"]);
   });
 
   it("marks the row so you can tell before opening it", () => {
@@ -391,8 +396,8 @@ describe("the project column (wide window)", () => {
   it("keeps the intent bands inside the selected project", async () => {
     renderWithClient(<TaskGroups tasks={MIXED} />);
     const panel = await screen.findByRole("tabpanel", { name: "Lemonade" });
-    expect(within(panel).getByText("Needs a decision or a reply")).toBeTruthy();
-    expect(within(panel).queryByText("Review and follow up")).toBeNull();
+    expect(within(panel).getByText("Decision or reply")).toBeTruthy();
+    expect(within(panel).queryByText("Review")).toBeNull();
   });
 
   it("remembers the chosen project across a remount", async () => {
@@ -428,7 +433,7 @@ describe("the project column (wide window)", () => {
       />,
     );
     expect(screen.queryByRole("tablist")).toBeNull();
-    expect(screen.getByText("Review and follow up")).toBeTruthy();
+    expect(screen.getByText("Review")).toBeTruthy();
     expect(screen.getByText("One")).toBeTruthy();
   });
 
@@ -518,7 +523,7 @@ describe("folding an intent band", () => {
 
   it("hides the band's rows behind its triangle and keeps the count, the other band untouched", () => {
     renderWithClient(<TaskGroups tasks={BANDED} />);
-    const decide = band(/^Needs a decision/);
+    const decide = band(/^Decision or reply/);
     expect(decide.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(decide);
@@ -537,13 +542,13 @@ describe("folding an intent band", () => {
       <TaskGroups tasks={[...BANDED, inProject("l1", "Lemonade task", 80, "lemonade")]} />,
     );
     const panel = await screen.findByRole("tabpanel", { name: "Lemonade" });
-    fireEvent.click(within(panel).getByRole("button", { name: /^Review and follow up/ }));
+    fireEvent.click(within(panel).getByRole("button", { name: /^Review/ }));
     expect(screen.queryByText("Lemonade task")).toBeNull();
   });
 
   it("reopens the band holding a task that becomes active from outside", () => {
     const view = renderWithClient(<TaskGroups tasks={BANDED} activeTaskKey="f1" />);
-    fireEvent.click(band(/^Needs a decision/));
+    fireEvent.click(band(/^Decision or reply/));
     view.rerender(
       <QueryClientProvider client={view.client}>
         <TaskGroups tasks={BANDED} activeTaskKey="r1" />
@@ -556,6 +561,18 @@ describe("folding an intent band", () => {
 // -- The task's detail, shown in its chat ------------------------------------
 
 describe("the task's details", () => {
+  it("shows the baseline, blocked deduction, AI adjustment and rationale on selection", async () => {
+    taskDetail.mockResolvedValue(detail(null));
+    renderWithClient(<TaskDetails task={{ ...TASK, rank_baseline: 90, rank_penalty: 25,
+      agent_priority: 70, priority: 70, rank_rationale: "Prepare before the release." }} />);
+    const breakdown = screen.getByRole("region", { name: "Priority breakdown" });
+    expect(within(breakdown).getByText("Priority 70 of 99")).toBeTruthy();
+    expect(within(breakdown).getByText(/Baseline 90/).textContent).toContain("25 blocked");
+    expect(within(breakdown).getByText(/AI adjustment/).textContent).toContain("+5");
+    expect(within(breakdown).getByText("Prepare before the release.")).toBeTruthy();
+    await screen.findByText(TASK.detail);
+  });
+
   it("shows the first source age and local timestamp under the active title", () => {
     const firstSeen = new Date(Date.now() - 6 * 86_400_000).toISOString();
     const task = { ...TASK, first_seen_at: firstSeen };
@@ -586,10 +603,10 @@ describe("the task's details", () => {
     }
     const priority = within(information).getByRole("button", { name: "Priority 82 of 99" });
     expect(priority.textContent).toBe("82");
-    expect(screen.queryByText(task.rank_rationale)).toBeNull();
+    expect(screen.getByText(task.rank_rationale)).toBeTruthy();
     fireEvent.focus(priority);
     const explanation = within(screen.getByRole("dialog", { name: "Priority" }));
-    expect(explanation.getByText(task.rank_rationale)).toBeTruthy();
+    expect(explanation.queryByText(task.rank_rationale)).toBeNull();
     expect(explanation.getByText("82 of 99")).toBeTruthy();
     fireEvent.keyDown(priority, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();

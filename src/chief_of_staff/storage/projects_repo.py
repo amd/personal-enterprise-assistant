@@ -149,7 +149,7 @@ class ProjectsRepo:
         unassigned = 0
         rows = self._conn.execute(
             """
-            SELECT project_key, COUNT(*) AS n FROM tasks
+            SELECT project_key, COUNT(*) AS n FROM board_tasks
              WHERE status IN ('open', 'likely_done') AND suppressed = 0
              GROUP BY project_key
             """

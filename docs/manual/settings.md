@@ -1,6 +1,6 @@
 # Settings and sources
 
-Open **Settings** at the bottom left. Select a section to change what the app watches or how it appears.
+Open **Settings** at the bottom left. **About** shows the account running the local service. Connected mailboxes can use separate accounts. Select a section to change what the app watches or how it appears.
 
 - **Appearance** changes the light or dark theme and zoom. **Ctrl+Plus** and **Ctrl+Minus** adjust zoom throughout the app. **Ctrl+0** resets it. Turn on [Demo mode](demo.md) for a task overview and model activity panel.
 - **Files** lets you choose local folders, including synced OneDrive folders. Enable **Index files shared with me** to include documents others shared through Microsoft 365 even when they have no local copy.

@@ -32,7 +32,7 @@ export const ORDER_HELP =
   "If an item fits more than one project, the one higher in this list wins. Keep each project's instructions distinct; where two overlap, move the more specific project above the broader one. Administrative always comes last.";
 
 export const ADMINISTRATIVE_LOCKED =
-  "Built in and cannot be renamed, re-instructed or deleted. Its code can still be changed.";
+  "Built in and cannot be renamed, re-instructed or deleted, so administrative work always has somewhere to go.";
 
 /**
  * Projects: the work areas the sync sorts open tasks into.
@@ -126,76 +126,17 @@ export function ProjectsSection() {
 }
 
 function AdministrativeItem({ project }: { project: ProjectRow }) {
-  const [editingCode, setEditingCode] = useState(false);
-  const [code, setCode] = useState(project.code);
-  const update = useUpdateProject();
   return (
     <li className="py-2.5 text-sm" aria-label={project.name}>
       <div className="flex items-center gap-2">
         <Lock size={12} className="text-zinc-400 dark:text-ink-secondary shrink-0" aria-hidden="true" />
         <span className="font-medium">{project.name}</span>
-        <ProjectCode code={project.code} />
         <OpenCount count={project.open_task_count} />
       </div>
       <p className="mt-1 text-xs text-zinc-600 dark:text-ink-secondary whitespace-pre-wrap">
         {project.instructions}
       </p>
       <p className="mt-1 text-xs text-zinc-500 dark:text-ink-secondary">{ADMINISTRATIVE_LOCKED}</p>
-      {editingCode ? (
-        <form
-          className="mt-2 flex max-w-xs items-start gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            update.mutate(
-              {
-                projectKey: project.project_key,
-                name: project.name,
-                instructions: project.instructions,
-                code,
-              },
-              { onSuccess: () => setEditingCode(false) },
-            );
-          }}
-        >
-          <label className="sr-only" htmlFor="administrative-code">Administrative code</label>
-          <input
-            id="administrative-code"
-            value={code}
-            onChange={(event) => {
-              setCode(event.target.value);
-              if (update.error) update.reset();
-            }}
-            className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-transparent px-2 py-1 font-mono text-xs outline-none focus:border-accent-ink dark:border-control"
-          />
-          <button
-            type="submit"
-            disabled={!code.trim() || update.isPending}
-            className="rounded bg-accent px-2 py-1 text-xs font-medium text-zinc-950 hover:bg-accent/90 disabled:opacity-50"
-          >
-            Save
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setCode(project.code);
-              update.reset();
-              setEditingCode(false);
-            }}
-            className="px-1 py-1 text-xs text-zinc-500 hover:text-zinc-700 dark:text-ink-secondary dark:hover:text-ink-primary"
-          >
-            Cancel
-          </button>
-          {update.error && <ErrorBanner error={update.error} />}
-        </form>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setEditingCode(true)}
-          className="mt-2 text-xs text-accent-ink"
-        >
-          Edit code
-        </button>
-      )}
     </li>
   );
 }
@@ -204,14 +145,6 @@ function OpenCount({ count }: { count: number }) {
   return (
     <span className="ml-auto shrink-0 text-xs tabular-nums text-zinc-500 dark:text-ink-secondary">
       {count} open
-    </span>
-  );
-}
-
-function ProjectCode({ code }: { code: string }) {
-  return (
-    <span className="rounded bg-zinc-200 px-1.5 py-0.5 font-mono text-xs text-zinc-700 dark:bg-surface-hover dark:text-ink-secondary">
-      {code}
     </span>
   );
 }
@@ -256,7 +189,6 @@ function ProjectItem({
           {rank}
         </span>
         <span className="font-medium truncate">{project.name}</span>
-        <ProjectCode code={project.code} />
         <OpenCount count={project.open_task_count} />
         <button
           type="button"
@@ -345,7 +277,6 @@ function ProjectForm({
   onDone: () => void;
 }) {
   const [name, setName] = useState(project?.name ?? "");
-  const [code, setCode] = useState(project?.code ?? "");
   const [instructions, setInstructions] = useState(project?.instructions ?? "");
   const create = useCreateProject();
   const update = useUpdateProject();
@@ -359,14 +290,12 @@ function ProjectForm({
 
   function save(): void {
     const options = { onSuccess: onDone };
-    const trimmedCode = code.trim();
-    if (mode === "create") create.mutate({ name, instructions, ...(trimmedCode ? { code: trimmedCode } : {}) }, options);
+    if (mode === "create") create.mutate({ name, instructions }, options);
     else if (project) {
       update.mutate({
         projectKey: project.project_key,
         name,
         instructions,
-        ...(trimmedCode ? { code: trimmedCode } : {}),
       }, options);
     }
   }
@@ -403,21 +332,6 @@ function ProjectForm({
             {nameError}
           </p>
         )}
-      </div>
-      <div>
-        <label htmlFor={`${idBase}-code`} className="block text-xs text-zinc-500 dark:text-ink-secondary mb-1">
-          Project code
-        </label>
-        <input
-          id={`${idBase}-code`}
-          value={code}
-          onChange={(e) => setCode(e.target.value)}
-          placeholder="Optional"
-          className="w-full bg-transparent border border-zinc-300 dark:border-control rounded-md px-2.5 py-1.5 font-mono outline-none focus:border-accent-ink placeholder:font-sans placeholder:text-zinc-400 dark:placeholder:text-ink-secondary"
-        />
-        <p className="mt-0.5 text-xs text-zinc-500 dark:text-ink-secondary">
-          A unique project label. Task handles are assigned separately.
-        </p>
       </div>
       <div>
         <label

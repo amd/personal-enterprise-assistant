@@ -33,6 +33,7 @@ The split is worth stating plainly, because every method here honours it:
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import sqlite3
 import string
@@ -40,6 +41,14 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ..briefing.extract import Candidate, Intent
+from ..briefing.ownership import (
+    MESSAGES,
+    acknowledgement,
+    dependency_penalty,
+    excludes_work,
+)
+from ..connectors.base import Item
+from ..connectors.text import contribution
 from ..time_utils import isoformat, utc_now
 from .projects_repo import project_basis
 
@@ -180,10 +189,10 @@ class TasksRepo:
         was trying to correct).
         """
         query = """
-            SELECT * FROM tasks
+            SELECT * FROM board_tasks
              WHERE status IN ('open', 'likely_done')
                AND suppressed = 0
-             ORDER BY priority DESC, last_evidence_at DESC
+             ORDER BY (rank_penalty > 0), priority DESC, last_evidence_at DESC
         """
         if limit is None:
             return list(self._conn.execute(query))
@@ -361,7 +370,28 @@ class TasksRepo:
         ).fetchone()
         return bool(row) and row["first_run"] == run_id
 
-    def apply_ranking(self, ranked: Iterable[tuple[str, int, str]], *, run_id: str) -> int:
+    def link_thread_updates(self, grouped: dict[str, list[Item]], run_id: str) -> None:
+        """A reply can retire an ask even when it produces no candidate."""
+        for row in self._conn.execute(
+            """SELECT DISTINCT t.task_key, t.cluster_key, i.source, i.thread_key
+                 FROM tasks t JOIN task_evidence e USING(task_key) JOIN items i USING(item_key)
+                WHERE t.status IN ('open','likely_done') AND t.suppressed=0
+                  AND i.thread_key IS NOT NULL"""
+        ).fetchall():
+            keys = (
+                item.item_key for item in grouped.get(row["cluster_key"], [])
+                if item.source in MESSAGES and item.source == row["source"]
+                and item.thread_key == row["thread_key"]
+            )
+            self._conn.executemany(
+                """INSERT INTO task_evidence (task_key, item_key, first_run, last_run)
+                   VALUES (?, ?, ?, ?) ON CONFLICT(task_key,item_key) DO NOTHING""",
+                ((row["task_key"], k, run_id, run_id) for k in keys),
+            )
+
+    def apply_ranking(
+        self, ranked: Iterable[tuple[str, int, str, int, int]], *, run_id: str
+    ) -> int:
         """Write agent priorities and rationales.
 
         ``agent_priority`` is always the agent's, so it records what the
@@ -370,52 +400,72 @@ class TasksRepo:
         resync statement, for the same reason.
         """
         applied = 0
-        for key, priority, rationale in ranked:
+        for key, priority, rationale, baseline, penalty in ranked:
             cursor = self._conn.execute(
                 """
                 UPDATE tasks SET
+                    rank_baseline = ?, rank_penalty = ?, agent_excluded = 0,
                     agent_priority = ?,
                     rank_rationale = ?,
                     priority = CASE WHEN priority_locked = 1 THEN priority ELSE ? END,
                     last_agent_run = ?
                 WHERE task_key = ?
                 """,
-                (priority, rationale, priority, run_id, key),
+                (baseline, penalty, priority, rationale, priority, run_id, key),
             )
             applied += cursor.rowcount
         return applied
 
-    def signals_for(self, key: str) -> dict[str, object]:
-        """The merged signals of a task's evidence.
-
-        Any evidence item carrying a signal makes it true for the task: a
-        thread where one message was addressed to the user is a thread awaiting
-        the user, regardless of what the other messages look like.
-        """
-        import json
-
-        merged: dict[str, object] = {}
+    def ranking_inputs(self) -> Iterable[tuple[sqlite3.Row, dict[str, object], int]]:
+        """Reconsider even previously filtered suggestions, using source time."""
         rows = self._conn.execute(
-            """
-            SELECT i.signals_json FROM task_evidence e
-              JOIN items i ON i.item_key = e.item_key
-             WHERE e.task_key = ?
-            """,
-            (key,),
+            "SELECT * FROM tasks WHERE status IN ('open','likely_done') AND suppressed=0 "
+            "ORDER BY priority DESC, last_evidence_at DESC"
+        ).fetchall()
+        for task in rows:
+            signals, excluded, penalty = self.rank_facts(task)
+            if excluded and not task["user_touched_at"]:
+                self._conn.execute(
+                    "UPDATE tasks SET agent_excluded=1 WHERE task_key=? AND agent_excluded=0",
+                    (task["task_key"],),
+                )
+                continue
+            yield task, signals, penalty
+
+    def rank_facts(self, task: sqlite3.Row) -> tuple[dict[str, object], bool, int]:
+        """Current signals, suggestion exclusion and dependency deduction."""
+        key = task["task_key"]
+        evidence = self._conn.execute(
+            """SELECT i.source, i.signals_json, substr(i.body,1,1500) AS body,
+                      julianday(coalesce(i.updated_at,i.created_at)) AS stamp
+                 FROM task_evidence e JOIN items i USING(item_key)
+                WHERE e.task_key=? ORDER BY stamp DESC, i.item_key DESC LIMIT 8""", (key,)
+        ).fetchall()
+        evidence = [
+            row for row in evidence if row["source"] not in MESSAGES
+            or not acknowledgement(contribution(row["body"] or ""))
+        ]
+        signals = json.loads(evidence[0]["signals_json"] or "{}") if evidence else {}
+        messages = [
+            (bool(json.loads(row["signals_json"] or "{}").get("i_authored")),
+             contribution(row["body"] or ""))
+            for row in evidence if row["source"] in MESSAGES
+        ]
+        excluded = bool(messages) and len(messages) == len(evidence) and excludes_work(
+            messages, task["title"], task["intent"]
         )
-        for row in rows:
-            for name, value in json.loads(row["signals_json"] or "{}").items():
-                if value is None:
-                    continue
-                if name == "chain_distance":
-                    current = merged.get(name)
-                    # Nearest wins: the closest person involved is the one who
-                    # makes the task urgent.
-                    if not isinstance(current, int) or value < current:
-                        merged[name] = value
-                elif value:
-                    merged[name] = value
-        return merged
+        body = contribution(evidence[0]["body"] or "") if evidence else ""
+        if excluded or signals.get("i_authored"):
+            signals["awaiting_me"] = False
+        if excluded or task["due_locked"] or "no deadline" in body.lower():
+            signals["has_deadline"] = False
+        blocker = self._conn.execute(
+            """SELECT content FROM saved_notes WHERE scope='task' AND scope_key=?
+                  AND topic='blocker' AND julianday(source_at) >= coalesce(?,0)""",
+            (key, evidence[0]["stamp"] if evidence else None),
+        ).fetchone()
+        penalty = dependency_penalty(blocker["content"] if blocker else body)
+        return signals, excluded, penalty
 
     # -- user actions -----------------------------------------------------
 

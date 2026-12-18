@@ -721,6 +721,17 @@ class TestStatusAndBriefing:
         assert response.status_code == 404
         assert "sync" in response.json()["detail"].lower()
 
+    def test_running_identity_is_authenticated_and_optional(self, client, monkeypatch):
+        monkeypatch.setattr("getpass.getuser", lambda: "sample-user")
+        assert client.get("/status", headers=AUTH).json()["running_as"] == "sample-user"
+        assert "running_as" not in client.get("/health").json()
+
+        def unavailable():
+            raise OSError
+
+        monkeypatch.setattr("getpass.getuser", unavailable)
+        assert client.get("/status", headers=AUTH).json()["running_as"] is None
+
     def test_status_reports_what_the_ui_needs(self, client):
         body = client.get("/status", headers=AUTH).json()
         assert body["counts"]["tasks"] == 1

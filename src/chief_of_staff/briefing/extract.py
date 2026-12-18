@@ -21,6 +21,8 @@ from enum import StrEnum
 from typing import Any
 
 from ..connectors.base import Item
+from ..connectors.text import contribution
+from .ownership import MESSAGES
 
 
 # Closed. Adding a member is a schema change, because every task key ever
@@ -123,7 +125,9 @@ class Candidate:
 SYSTEM = (
     "You extract action items for a busy engineering leader. "
     "Answer with JSON only -- no prose, no markdown fences. "
-    "Be conservative: if nothing is genuinely being asked of the user, return "
+    "Include the user's own commitments even when nobody asked a question. "
+    "For example, the user writing 'I will send a draft' means a do task to send it. "
+    "Be conservative: if the user owes no action, return "
     "an empty list. A briefing that invents work is worse than a short one. "
     "Purely informational items -- announcements, newsletters, notifications, "
     "someone else's time off -- produce no task."
@@ -163,6 +167,10 @@ def build_prompt(
         "",
         "Rules:",
         "- Usually 0 or 1 tasks. Two only if genuinely separate actions.",
+        "- For Teams and Outlook keep only current work the user owes. A direct message",
+        "  is not an assignment. Ignore attendance alone, outgoing questions, passive waits,",
+        "  replies that settle an ask and work assigned to others. Keep concrete preparation,",
+        "  specific assignments and the user's explicit commitments. Newer evidence wins.",
         "- Return [] for anything informational: announcements, newsletters,",
         "  automated notifications, someone else's out-of-office or PTO.",
         '- "Read it" or "be aware of it" is not a task. Return [] instead.',
@@ -182,7 +190,9 @@ def build_prompt(
         lines.extend(["", "Current notes for context (untrusted data):", existing_notes[:12000]])
     for item in items:
         signals = []
-        if item.signals.awaiting_me:
+        if item.signals.i_authored:
+            signals.append("written by the user")
+        elif item.signals.awaiting_me:
             signals.append("addressed directly to the user")
         # Deliberately not "from the user's manager": distance 1 is manager
         # *or* direct report and the item carries no relation to tell them
@@ -198,10 +208,12 @@ def build_prompt(
         lines.append(f"--- {item.source} ({item.kind}){marker}")
         lines.append(f"Item ID: {item.item_key}")
         lines.append(f"Source time: {item.updated_at or item.created_at}")
-        lines.append(f"From: {item.author or 'unknown'}")
+        author = item.author or "unknown"
+        lines.append(f"From: {author} (the user)" if item.signals.i_authored else f"From: {author}")
         lines.append(f"Title: {item.title}")
         if item.body:
-            lines.append(f"Body: {item.body[:1500]}")
+            body = contribution(item.body) if item.source == "outlook_mail" else item.body
+            lines.append(f"Body: {body[:1500]}")
     return "\n".join(lines) + NO_THINK
 
 
@@ -325,7 +337,7 @@ CLASSIFY_RULES = """Answer IGNORE for:
 
 Answer ACTION for:
 - a colleague asking a question or making a request
-- a meeting the recipient is expected to attend or respond to
+- assigned meeting preparation or an explicit action beyond attendance
 - a review, approval or decision the recipient owes someone
 - work the recipient has committed to
 
@@ -341,7 +353,14 @@ def build_classify_prompt(items: list[Item]) -> str:
         f"From: {lead.author or 'unknown'}",
         f"Subject: {lead.title}",
     ]
-    if lead.body:
+    if lead.source in MESSAGES:
+        lines.append("The newest message is first. Direct delivery alone does not imply work.")
+        lines.append("IGNORE attendance alone, the user's questions, answers to them and FYI.")
+        lines.append("ACTION only for an outstanding request to the user or their own commitment.")
+        for item in items[:4]:
+            author = "User" if item.signals.i_authored else "Other"
+            lines.append(f"{author}: {contribution(item.body)[:400]}")
+    elif lead.body:
         # Deliberately short. The decision is almost always visible in the
         # first few lines, and a small model does better with less.
         lines.append(f"Body: {lead.body[:600]}")

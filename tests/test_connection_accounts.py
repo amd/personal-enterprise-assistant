@@ -512,6 +512,8 @@ def test_reporting_chain_follows_each_work_account_in_full_and_targeted_sync(fix
             if name in denied:
                 raise AuthError("graph", "Directory access denied")
             return []
+        if path == "/me/mailFolders/sentitems/messages":
+            return []
         assert path == "/me/mailFolders/inbox/messages"
         return [
             {

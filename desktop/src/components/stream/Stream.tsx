@@ -33,8 +33,8 @@ interface Props {
 }
 
 /**
- * The chat column's one scrollable surface: the conversation and what the
- * agent did between its questions, oldest at the top.
+ * The chat column's one scrollable surface: the conversation, explicit task
+ * context, and pending approvals, oldest at the top.
  *
  * Presentation only -- it takes entries and does not fetch. That is what lets
  * the empty, loading and error states be tested without a query client, and it
@@ -132,14 +132,10 @@ export function Stream({
           <SkeletonLines />
         </div>
       ) : !changingTask && entries.length === 0 && !sending ? (
-        // The copy this replaces -- "No syncs yet. What the agent does on each
-        // sync will appear here." -- was true of a pane that held only syncs.
-        // This one holds the conversation too, so an empty one is empty of
-        // both and has to say so.
         <EmptyState
           icon={ChatCircleDots}
           title="Nothing here yet"
-          detail="Your chat and what the agent does on each sync both appear here, oldest first."
+          detail="Start a conversation or select a task to see its current context."
           action={emptyAction}
         />
       ) : (

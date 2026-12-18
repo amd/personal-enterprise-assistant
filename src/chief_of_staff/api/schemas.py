@@ -374,6 +374,8 @@ class TaskRow(BaseModel):
     priority: int
     due_at: str | None
     rank_rationale: str
+    rank_baseline: int | None = None
+    rank_penalty: int = 0
     agent_priority: int
     status: TaskStatus
     completed_at: str | None
@@ -870,6 +872,7 @@ class IndexState(BaseModel):
 
 
 class ServiceStatus(BaseModel):
+    running_as: str | None = None
     version: str
     timezone: str
     briefing_hour: int
