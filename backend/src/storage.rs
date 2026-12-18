@@ -62,6 +62,29 @@ fn apply(
     Ok(applied)
 }
 
+pub(crate) fn object(row: &rusqlite::Row<'_>) -> rusqlite::Result<serde_json::Value> {
+    use rusqlite::types::ValueRef;
+    use serde_json::{json, Map, Value};
+    let mut values = Map::new();
+    for (index, name) in row.as_ref().column_names().iter().enumerate() {
+        let value = match row.get_ref(index)? {
+            ValueRef::Null => Value::Null,
+            ValueRef::Integer(value) => json!(value),
+            ValueRef::Real(value) => json!(value),
+            ValueRef::Text(value) => json!(String::from_utf8_lossy(value)),
+            ValueRef::Blob(_) => {
+                return Err(rusqlite::Error::InvalidColumnType(
+                    index,
+                    (*name).into(),
+                    rusqlite::types::Type::Blob,
+                ))
+            }
+        };
+        values.insert((*name).into(), value);
+    }
+    Ok(Value::Object(values))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

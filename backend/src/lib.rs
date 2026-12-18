@@ -13,19 +13,36 @@ use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use std::{collections::HashMap, path::PathBuf};
 
+mod activity;
+pub mod events;
 pub mod ingest;
 mod projects;
 mod security;
+pub mod status;
 pub mod storage;
+pub mod sync;
 mod task_routes;
 pub mod tasks;
 
-pub fn router(database: PathBuf, port: u16, token: String) -> Router {
+pub fn router(
+    database: PathBuf,
+    port: u16,
+    token: String,
+    config: status::StatusConfig,
+    runtime: sync::Runtime,
+) -> Router {
     Router::new()
+        .route("/activity", get(activity::recent))
         .route("/health", get(health))
         .route("/tasks", get(list_tasks))
         .merge(task_routes::routes())
         .merge(projects::routes())
+        .merge(status::routes())
+        .merge(sync::routes())
+        .route("/events", get(events::stream))
+        .layer(axum::Extension(events::Events::default()))
+        .layer(axum::Extension(config))
+        .layer(axum::Extension(runtime))
         .layer(middleware::from_fn_with_state(
             security::Policy::new(port, token),
             security::local_only,
@@ -57,8 +74,7 @@ async fn list_tasks(
         let raw = query.get(key)?;
         let value = integer(raw);
         if value.is_none() {
-            errors.push(json!({"type":"int_parsing","loc":["query",key],
-                "msg":"Input should be a valid integer, unable to parse string as an integer","input":raw}));
+            errors.push(integer_error(key, raw));
         } else if key == "max_age_days" && value.is_some_and(|v| v <= 0) {
             errors.push(json!({"type":"greater_than","loc":["query",key],
                 "msg":"Input should be greater than 0","input":raw,"ctx":{"gt":0}}));
@@ -108,4 +124,9 @@ fn server_error() -> Response {
 
 fn error(code: StatusCode, detail: &str) -> Response {
     (code, Json(json!({"detail": detail}))).into_response()
+}
+
+fn integer_error(key: &str, raw: &str) -> Value {
+    json!({"type":"int_parsing","loc":["query",key],
+                "msg":"Input should be a valid integer, unable to parse string as an integer","input":raw})
 }

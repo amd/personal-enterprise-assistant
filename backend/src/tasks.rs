@@ -3,8 +3,9 @@
 
 //! The existing task-list contract over the shared SQLite schema.
 
+use crate::storage::object;
 use chrono::{DateTime, Datelike, NaiveDate, NaiveDateTime, SecondsFormat, Timelike, Utc};
-use rusqlite::{params, types::ValueRef, Connection, OptionalExtension, Row, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -102,7 +103,18 @@ fn earliest_source_date(serialized: Option<&str>) -> Option<DateTime<Utc>> {
         .min()
 }
 
-fn parse_date(value: &str) -> Option<DateTime<Utc>> {
+pub(crate) fn isoformat(date: DateTime<Utc>) -> String {
+    date.to_rfc3339_opts(
+        if date.timestamp_subsec_micros() == 0 {
+            SecondsFormat::Secs
+        } else {
+            SecondsFormat::Micros
+        },
+        true,
+    )
+}
+
+pub(crate) fn parse_date(value: &str) -> Option<DateTime<Utc>> {
     if let Ok(date) = DateTime::parse_from_rfc3339(value) {
         let utc = date.with_timezone(&Utc);
         return ((1..=9999).contains(&date.year()) && (1..=9999).contains(&utc.year()))
@@ -176,17 +188,7 @@ fn serialize(row: &Row<'_>, first_seen: Option<DateTime<Utc>>) -> rusqlite::Resu
         unreachable!()
     };
     task.insert("has_review".into(), json!(row.get::<_, i64>("has_review")?));
-    task.insert(
-        "first_seen_at".into(),
-        json!(first_seen.map(|date| date.to_rfc3339_opts(
-            if date.timestamp_subsec_micros() == 0 {
-                SecondsFormat::Secs
-            } else {
-                SecondsFormat::Micros
-            },
-            true,
-        ))),
-    );
+    task.insert("first_seen_at".into(), json!(first_seen.map(isoformat)));
     let source: Option<String> = row.get("ctx_source")?;
     let context = if let Some(source) = source {
         let body: Option<String> = row.get("ctx_body")?;
@@ -371,27 +373,6 @@ fn sql_value(value: &Value) -> Result<rusqlite::types::Value, TaskError> {
         }
         _ => return Err(TaskError::Database(rusqlite::Error::InvalidQuery)),
     })
-}
-
-fn object(row: &Row<'_>) -> rusqlite::Result<Value> {
-    let mut values = Map::new();
-    for (index, name) in row.as_ref().column_names().iter().enumerate() {
-        let value = match row.get_ref(index)? {
-            ValueRef::Null => Value::Null,
-            ValueRef::Integer(value) => json!(value),
-            ValueRef::Real(value) => json!(value),
-            ValueRef::Text(value) => json!(String::from_utf8_lossy(value)),
-            ValueRef::Blob(_) => {
-                return Err(rusqlite::Error::InvalidColumnType(
-                    index,
-                    (*name).into(),
-                    rusqlite::types::Type::Blob,
-                ))
-            }
-        };
-        values.insert((*name).into(), value);
-    }
-    Ok(Value::Object(values))
 }
 
 pub fn detail(conn: &Connection, key: &str) -> rusqlite::Result<Option<Value>> {

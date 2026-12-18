@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -30,18 +31,12 @@ PREFLIGHT = {
 }
 
 
-@pytest.fixture
-def servers(tmp_path, monkeypatch):
+@contextmanager
+def rust_server(candidate, *args):
     binary = os.environ.get("COS_PARITY_SERVER")
     if not binary:
         pytest.skip("Set COS_PARITY_SERVER to the built Rust parity_server executable")
-    settings = Settings(data_dir=tmp_path)
-    seed_inbox(settings.db_path, monkeypatch)
-    candidate = tmp_path / "rust.db"
-    shutil.copyfile(settings.db_path, candidate)
-    monkeypatch.setattr(deps, "get_settings", lambda: settings)
-    monkeypatch.setattr(security, "current_token", lambda: TOKEN)
-    command = [str(Path(binary).resolve()), "--database", str(candidate), "--port", "0"]
+    command = [str(Path(binary).resolve()), "--database", str(candidate), "--port", "0", *args]
     with (
         subprocess.Popen(
             command,
@@ -55,21 +50,39 @@ def servers(tmp_path, monkeypatch):
             url = pool.submit(proc.stdout.readline).result(timeout=15).strip()
             address = urlsplit(url)
             assert address.hostname == "127.0.0.1" and address.port
-            settings.api_port = address.port
-            app = create_app(settings, with_scheduler=False)
-            with (
-                TestClient(app, base_url=url) as reference,
-                httpx.Client(base_url=url, trust_env=False) as rust,
-            ):
-                yield reference, rust
+            with httpx.Client(base_url=url, trust_env=False, headers=AUTH) as client:
+                yield client
         finally:
             proc.terminate()
+
+
+@pytest.fixture
+def servers(tmp_path, monkeypatch):
+    if not os.environ.get("COS_PARITY_SERVER"):
+        pytest.skip("Build the parity server and set COS_PARITY_SERVER")
+    settings = Settings(data_dir=tmp_path, timezone="UTC")
+    seed_inbox(settings.db_path, monkeypatch)
+    candidate = tmp_path / "rust.db"
+    shutil.copyfile(settings.db_path, candidate)
+    monkeypatch.setattr(deps, "get_settings", lambda: settings)
+    monkeypatch.setattr(security, "current_token", lambda: TOKEN)
+    with rust_server(candidate) as rust:
+        rust.headers.pop("Authorization")
+        settings.api_port = rust.base_url.port
+        app = create_app(settings, with_scheduler=False)
+        with TestClient(app, base_url=str(rust.base_url)) as reference:
+            yield reference, rust
 
 
 @pytest.mark.parametrize(
     ("method", "path", "headers", "status"),
     [
         ("GET", "/health", {}, 200),
+        ("GET", "/status", AUTH, 200),
+        ("GET", "/activity", AUTH, 200),
+        ("GET", "/activity?limit=0", AUTH, 200),
+        ("GET", "/activity?limit=bad", AUTH, 422),
+        ("GET", "/events", {}, 401),
         ("GET", "/health", {"Host": "external.example"}, 403),
         ("GET", "/tasks", ORIGIN, 401),
         ("GET", "/tasks", {"Authorization": "Bearer wrong"}, 401),
@@ -283,22 +296,15 @@ def test_project_lifecycle(servers):
         assert results[0] == results[1]
 
 
-def test_two_syncs_from_empty_databases(tmp_path, monkeypatch):
-    """Replay normalized connector output. No database content is copied between backends."""
-    from contextlib import closing
+def captured_inbox(reference, monkeypatch):
+    """Capture the connector and model boundaries once for both Rust test drivers."""
     from dataclasses import asdict
 
     from chief_of_staff.config import Tag
     from chief_of_staff.connectors.outlook_mail import OutlookMailConnector
-    from chief_of_staff.storage.db import connect
-    from chief_of_staff.storage.tasks_repo import TasksRepo
     from chief_of_staff.time_utils import isoformat
     from test_outlook_mail_sync import FIRST_SYNC, SECOND_SYNC, DeterministicRouter
 
-    binary = os.environ.get("COS_PARITY_INGEST")
-    cli = os.environ.get("COS_PARITY_CLI")
-    if not binary or not cli:
-        pytest.skip("Set COS_PARITY_INGEST and COS_PARITY_CLI to the built executables")
     rounds = []
     fetch = OutlookMailConnector.fetch
 
@@ -308,15 +314,13 @@ def test_two_syncs_from_empty_databases(tmp_path, monkeypatch):
         return result
 
     monkeypatch.setattr(OutlookMailConnector, "fetch", capture)
-    reference = tmp_path / "reference.db"
-    candidate = Settings(data_dir=tmp_path).db_path
     seed_inbox(reference, monkeypatch, edit_and_repeat=True)
     assert [len(items) for items in rounds] == [1, 1, 2]
     model = DeterministicRouter()
     proposal = json.loads(model.complete(Tag.EXTRACT, "").text)[0]
     assignment = json.loads(model.complete(Tag.ASSOCIATE, "").text)["1"]
 
-    def replay(messages, run_id, at):
+    def snapshot(messages, run_id, at):
         payload = {
             "source": "outlook_mail",
             "messages": messages,
@@ -329,15 +333,40 @@ def test_two_syncs_from_empty_databases(tmp_path, monkeypatch):
                 "project_key": assignment,
             },
         }
+        return json.dumps(payload, default=isoformat)
+
+    return (
+        snapshot(rounds[0], "first-sync", FIRST_SYNC),
+        snapshot(rounds[1], "repeat", FIRST_SYNC),
+        snapshot(rounds[2], "second-sync", SECOND_SYNC),
+    )
+
+
+def test_two_syncs_from_empty_databases(tmp_path, monkeypatch):
+    """Replay normalized connector output. No database content is copied between backends."""
+    from contextlib import closing
+
+    from chief_of_staff.storage.db import connect
+    from chief_of_staff.storage.tasks_repo import TasksRepo
+
+    binary = os.environ.get("COS_PARITY_INGEST")
+    cli = os.environ.get("COS_PARITY_CLI")
+    if not binary or not cli:
+        pytest.skip("Set COS_PARITY_INGEST and COS_PARITY_CLI to the built executables")
+    reference = tmp_path / "reference.db"
+    candidate = Settings(data_dir=tmp_path).db_path
+    first, repeat, second = captured_inbox(reference, monkeypatch)
+
+    def replay(payload):
         subprocess.run(
             [binary, str(candidate)],
-            input=json.dumps(payload, default=isoformat),
+            input=payload,
             text=True,
             check=True,
             timeout=20,
         )
 
-    replay(rounds[0], "first-sync", FIRST_SYNC)
+    replay(first)
     with closing(connect(candidate)) as db:
         repo = TasksRepo(db)
         assert repo.count() == 1
@@ -349,11 +378,11 @@ def test_two_syncs_from_empty_databases(tmp_path, monkeypatch):
         check=True,
         timeout=20,
     )
-    replay(rounds[1], "repeat", FIRST_SYNC)
+    replay(repeat)
     with closing(connect(candidate)) as db:
         assert TasksRepo(db).count() == 1
         assert TasksRepo(db).get(key)["title"] == "User wording"
-    replay(rounds[2], "second-sync", SECOND_SYNC)
+    replay(second)
     with closing(connect(reference)) as ref, closing(connect(candidate)) as rust:
         assert TasksRepo(ref).get(key)["title"] == "User wording"
         for query in (
@@ -379,3 +408,69 @@ def test_project_validation(servers, path, payload):
     reference, rust = (client.post(path, headers=AUTH, json=payload) for client in servers)
     assert reference.status_code == rust.status_code == 422
     assert rust.json() == reference.json()
+
+
+def test_manual_sync_lifecycle(tmp_path, monkeypatch):
+    db = tmp_path / "empty.db"
+    with rust_server(db) as client:
+        assert client.get("/status").json()["first_sync_started"] is False
+        assert client.post("/sync").status_code == 409
+        assert client.get("/status").json()["first_sync_started"] is False
+
+    snapshot = tmp_path / "source.json"
+    first, repeat, second = captured_inbox(tmp_path / "reference.db", monkeypatch)
+    snapshot.write_text(first, encoding="utf-8")
+    with rust_server(db, "--snapshot", str(snapshot)) as client:
+        assert client.get("/tasks").json() == []
+        assert client.get("/activity").json() == []
+        with client.stream("GET", "/events") as stream:
+            assert stream.status_code == 200
+            response = client.post("/sync?hours=8")
+            assert response.json() == {"started": True, "detail": "Watch /events for progress."}
+            assert client.get("/status").json()["first_sync_started"] is True
+            events = (line for line in stream.iter_lines() if line.startswith("event:"))
+            assert next(events) == "event: sync.started"
+            assert next(events) == "event: sync.finished"
+            assert client.get("/status").json()["sync_running"] is False
+        [row] = client.get("/tasks").json()
+        assert row["priority"] == 82
+        path = "/tasks/" + row["task_key"]
+        assert client.get(path).json()["evidence"][0]["excerpt"] == "Please review the first draft."
+        client.post(
+            path + "/edit", json={"field": "title", "value": "User wording"}
+        ).raise_for_status()
+    snapshot.write_text(repeat, encoding="utf-8")
+    with rust_server(db, "--snapshot", str(snapshot)) as client:
+        assert client.get("/status").json()["first_sync_started"] is True
+        with client.stream("GET", "/events") as stream:
+            client.post("/sync?hours=8").raise_for_status()
+            assert "event: sync.finished" in stream.iter_lines()
+        [row] = client.get("/tasks").json()
+        assert row["title"] == "User wording" and row["title_locked"] == 1
+        snapshot.write_text(second, encoding="utf-8")
+        with client.stream("GET", "/events") as stream:
+            client.post("/sync?hours=8").raise_for_status()
+            assert "event: sync.finished" in stream.iter_lines()
+        rows = client.get("/tasks").json()
+        assert sorted(task["title"] for task in rows) == ["Review the project plan", "User wording"]
+
+
+def test_sync_failure_is_reported_and_releases_guard(tmp_path):
+    snapshot = tmp_path / "missing-private-path.json"
+    with rust_server(tmp_path / "empty.db", "--snapshot", str(snapshot)) as client:
+        for _ in range(2):
+            with client.stream("GET", "/events") as stream:
+                client.post("/sync?hours=8").raise_for_status()
+                frames = (
+                    json.loads(line[6:])
+                    for line in stream.iter_lines()
+                    if line.startswith("data: ")
+                )
+                started = next(frames)
+                assert started["window_hours"] == 8 and started["trigger"] == "manual"
+                finished = next(frames)
+                assert finished["outcome"] == "failed"
+                assert finished["reason"] == "collector_failed"
+                assert snapshot.name not in str(finished)
+                assert client.get("/status").json()["sync_running"] is False
+            assert client.get("/tasks").json() == []
