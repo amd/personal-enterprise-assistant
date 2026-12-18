@@ -1696,7 +1696,10 @@ export interface components {
         };
         /** Body_transcribe_voice_transcribe_post */
         Body_transcribe_voice_transcribe_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_unlock_task_tasks__task_key__unlock_post */
@@ -3013,6 +3016,8 @@ export interface components {
             evidence: components["schemas"]["Evidence"][];
             /** History */
             history: components["schemas"]["TaskHistoryEntry"][];
+            /** Notes */
+            notes?: components["schemas"]["TaskNote"][];
             review?: components["schemas"]["TaskReview"] | null;
             /** Signals */
             signals: {
@@ -3496,6 +3501,24 @@ export interface components {
             text: string;
             /** Transcript */
             transcript: string;
+        };
+        /** TaskNote */
+        TaskNote: {
+            /** Content */
+            content: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "personal" | "project" | "task";
+            /** Source At */
+            source_at: string;
+            /** Source Ref */
+            source_ref: string;
+            /** Topic */
+            topic: string;
+            /** Updated At */
+            updated_at: string;
         };
     };
     responses: never;

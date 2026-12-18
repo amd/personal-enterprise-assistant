@@ -467,6 +467,15 @@ class TaskReview(BaseModel):
     updated_at: str
 
 
+class TaskNote(BaseModel):
+    scope: Literal["personal", "project", "task"]
+    topic: str
+    content: str
+    source_ref: str
+    source_at: str
+    updated_at: str
+
+
 class TaskDetail(BaseModel):
     task: TaskRow
     evidence: list[Evidence]
@@ -478,6 +487,8 @@ class TaskDetail(BaseModel):
     #: `null` for every task that is not a GitHub pull request review, and for
     #: one that is but has not been through a review pass yet.
     review: TaskReview | None = None
+    #: Current personal, project and task notes relevant to this task.
+    notes: list[TaskNote] = Field(default_factory=list)
 
 
 class Briefing(BaseModel):

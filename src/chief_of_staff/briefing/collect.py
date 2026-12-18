@@ -39,7 +39,9 @@ from ..models.router import ModelRouter, extract_json
 from ..progress_feed import friendly_error, short_model, source_label
 from ..signals.org_chain import as_distance_map, as_id_map, lookup_chain
 from ..storage.items_repo import ItemsRepo, WriteResult
+from ..storage.notes_repo import PROJECT, TASK, NotesRepo
 from ..storage.org_chain_repo import OrgChainRepo
+from ..storage.projects_repo import ADMINISTRATIVE
 from ..storage.reviews_repo import ReviewsRepo
 from ..storage.runs_repo import TRIGGER_MANUAL, RunsRepo, run_outcome
 from ..storage.scopes_repo import ScopesRepo
@@ -57,8 +59,8 @@ from ..storage.stage_log import (
     log_line,
 )
 from ..storage.stages_repo import StagesRepo
-from ..storage.tasks_repo import TasksRepo, TaskWrite
-from ..time_utils import Window, extend_back_to, first_run_window
+from ..storage.tasks_repo import TasksRepo, TaskWrite, task_key
+from ..time_utils import Window, extend_back_to, first_run_window, parse_iso
 from .compose import SYSTEM as SUMMARY_SYSTEM
 from .compose import BriefingInput, build_compose_prompt, compose_deterministic
 from .extract import (
@@ -541,12 +543,115 @@ class ExtractOutcome:
     unparseable: int = 0
 
 
+def _occurrence_clusters(clusters: dict[str, list[Item]], repo: TasksRepo) -> dict[str, list[Item]]:
+    from .occurrences import (
+        cluster_for_timesheet_week,
+        timesheet_week,
+        timesheet_week_from_text,
+        timesheet_week_groups,
+    )
+
+    result: dict[str, list[Item]] = {}
+    for cluster, items in clusters.items():
+        current_week = timesheet_week(items)
+        groups = timesheet_week_groups(items)
+        if current_week is None and groups is None:
+            result[cluster] = items
+            continue
+        prior = repo.conn.execute(
+            "SELECT DISTINCT i.title, i.body FROM items i JOIN task_evidence e "
+            "ON e.item_key=i.item_key JOIN tasks t ON t.task_key=e.task_key "
+            "WHERE t.cluster_key=?",
+            (cluster,),
+        ).fetchall()
+        weeks = {
+            week
+            for row in prior
+            if (week := timesheet_week_from_text(row["title"], row["body"])) is not None
+        }
+        legacy = min(weeks) if weeks else (min(groups) if groups else None)
+        if groups:
+            for week, subset in groups.items():
+                result[cluster_for_timesheet_week(cluster, week, legacy)] = list(subset)
+        else:
+            result[cluster_for_timesheet_week(cluster, current_week, legacy)] = items
+    return result
+
+
+def _notes_context(notes_repo: NotesRepo | None, cluster_key: str) -> str:
+    if notes_repo is None:
+        return ""
+    return "\n".join(
+        f"- {note.topic} at {note.source_at}: {note.content}"
+        for note in notes_repo.context_for_cluster(cluster_key)
+    )
+
+
+def _save_extracted_notes(
+    notes_repo: NotesRepo, tasks_repo: TasksRepo, candidates: list[Candidate]
+) -> None:
+    """Persist concise source-backed facts after task placement finishes."""
+    for candidate in candidates:
+        key = task_key(candidate.cluster_key, candidate.intent)
+        task = tasks_repo.get(key)
+        if task is None:
+            continue
+        evidence = {
+            str(row["item_key"]): str(row["updated_at"] or row["created_at"] or "")
+            for row in tasks_repo.conn.execute(
+                "SELECT i.item_key, i.updated_at, i.created_at FROM items i "
+                "JOIN task_evidence e ON e.item_key=i.item_key WHERE e.task_key=?",
+                (key,),
+            )
+        }
+        latest = None
+        latest_at = None
+        for stamp in evidence.values():
+            if not stamp:
+                continue
+            try:
+                occurred_at = parse_iso(stamp)
+            except (TypeError, ValueError):
+                continue
+            if latest_at is None or occurred_at > latest_at:
+                latest_at, latest = occurred_at, stamp
+        task_drafts = [draft for draft in candidate.notes if draft.scope == TASK]
+        if latest and not task_drafts and candidate.why and not notes_repo.for_scope(TASK, key):
+            notes_repo.upsert(
+                TASK,
+                key,
+                "context",
+                candidate.why,
+                source_ref=f"task:{key}",
+                source_at=latest,
+            )
+        for draft in candidate.notes:
+            source_at = evidence.get(draft.item_key)
+            if not source_at:
+                continue
+            scope_key = key
+            if draft.scope == PROJECT:
+                project_key = task["project_key"]
+                if project_key in (None, ADMINISTRATIVE):
+                    continue
+                scope_key = str(project_key)
+            notes_repo.upsert(
+                draft.scope,
+                scope_key,
+                draft.topic,
+                draft.content,
+                source_ref=draft.item_key,
+                source_at=source_at,
+            )
+
+
 def extract_tasks(
     clusters: dict[str, list[Item]],
     router: ModelRouter,
     *,
     me: str = "",
     stages: StageLog | None = None,
+    notes_repo: NotesRepo | None = None,
 ) -> ExtractOutcome:
     """Turn clusters into candidate tasks.
 
@@ -609,7 +714,15 @@ def extract_tasks(
 
         try:
             with stages.span(EXTRACT, items_in=1) as extract:
-                reply = router.complete(Tag.EXTRACT, build_prompt(cluster_key, items, me=me))
+                reply = router.complete(
+                    Tag.EXTRACT,
+                    build_prompt(
+                        cluster_key,
+                        items,
+                        me=me,
+                        existing_notes=_notes_context(notes_repo, cluster_key),
+                    ),
+                )
                 payload = extract_json(reply.text)
                 extract.items_out += 1
         except (CosError, ValueError) as exc:
@@ -934,8 +1047,11 @@ def collect(
                 ctx = FetchContext(window, identity.me, identity.chain, identity.chain_ids)
                 with sync_retry_scope(entry.name):
                     deleted, refreshed, errors = _reconcile_calendar(
-                        results, items_repo, inner,
-                        bound.scoped_context(ctx) if bound else ctx, bound,
+                        results,
+                        items_repo,
+                        inner,
+                        bound.scoped_context(ctx) if bound else ctx,
+                        bound,
                     )
                 calendar_deleted_ids.extend(deleted)
                 items.extend(refreshed)
@@ -983,8 +1099,14 @@ def collect(
     extraction = ExtractOutcome()
     tasks = TaskWrite()
     if router is not None and tasks_repo is not None and items:
-        grouped = _group_by_cluster(items, items_repo)
-        extraction = extract_tasks(grouped, router, me=identity.me, stages=stages)
+        grouped = _occurrence_clusters(_group_by_cluster(items, items_repo), tasks_repo)
+        extraction = extract_tasks(
+            grouped,
+            router,
+            me=identity.me,
+            stages=stages,
+            notes_repo=NotesRepo(tasks_repo.conn),
+        )
         tasks = tasks_repo.upsert_many(extraction.candidates, run_id=run_id)
         classify_span = next((s for s in stages.spans if s.name == CLASSIFY), None)
         if classify_span is not None:
@@ -1012,6 +1134,7 @@ def collect(
 
     if router is not None and tasks_repo is not None:
         associate_tasks(tasks_repo, router, run_id=run_id, stages=stages)
+        _save_extracted_notes(NotesRepo(tasks_repo.conn), tasks_repo, extraction.candidates)
     else:
         stages.skipped(ASSOCIATE, reason="no router" if router is None else "no task store")
 

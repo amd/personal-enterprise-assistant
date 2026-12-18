@@ -29,7 +29,7 @@ import {
   type ProjectTaskRow,
 } from "../../lib/projects";
 import { firstSeenLabel, formatFull, relativeToNow } from "../../lib/time";
-import type { ChainMember, Evidence, TaskContext, TaskReview, TaskRow } from "../../lib/types";
+import type { ChainMember, Evidence, TaskContext, TaskDetail, TaskReview, TaskRow } from "../../lib/types";
 
 // Grouping is presentational only -- one query, sorted client-side into
 // bands, not a second source of truth about what "needs a decision" means.
@@ -58,7 +58,7 @@ function searchText(task: TaskRow): string {
 }
 
 function taskHandle(task: TaskRow): string | null {
-  return (task as TaskRow & { handle?: string | null }).handle ?? null;
+  return task.handle ?? null;
 }
 
 /** Which collapsible sections of the nav are closed: tree projects by
@@ -436,6 +436,7 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
 export function TaskDetails({ task, children }: { task: TaskRow; children?: ReactNode }) {
   const detail = useTaskDetail(task.task_key);
   const setTaskStatus = useSetTaskStatus();
+  const notes = detail.data?.notes ?? [];
 
   return (
     <div className="@container">
@@ -457,6 +458,7 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
           {detail.data?.review && (
             <div className="overflow-x-auto"><CodeReview review={detail.data.review} /></div>
           )}
+          {notes.length > 0 && <CurrentNotes notes={notes} />}
 
         </div>
         <aside
@@ -512,6 +514,35 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
         </aside>
       </div>
     </div>
+  );
+}
+
+function CurrentNotes({ notes }: { notes: NonNullable<TaskDetail["notes"]> }) {
+  return (
+    <section aria-label="Current notes" className="space-y-2 border-t border-zinc-200 pt-3 dark:border-separator">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-ink-secondary">Current notes</h3>
+      <ul className="space-y-2">
+        {notes.map((note) => (
+          <li key={`${note.scope}:${note.topic}:${note.updated_at}`} className="rounded-md bg-zinc-100 px-3 py-2 dark:bg-surface-recessed">
+            <p className="text-sm leading-relaxed text-zinc-700 dark:text-ink-primary">{note.content}</p>
+            <p className="mt-1 text-xs text-zinc-500 dark:text-ink-secondary">
+              {note.scope} {note.topic.replace("_", " ")} note · <time dateTime={note.source_at}>{formatFull(note.source_at)}</time>
+              {note.source_ref && (
+                <>
+                  {" · "}
+                  <span
+                    className="break-all"
+                    title={`Source: ${note.source_ref}; saved: ${formatFull(note.source_at)}`}
+                  >
+                    Source {note.source_ref.startsWith("chat:") ? "Chat" : note.source_ref}
+                  </span>
+                </>
+              )}
+            </p>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 

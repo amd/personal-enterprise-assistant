@@ -316,6 +316,26 @@ class TestApprovalsOverHttp:
 
 
 class TestTasksOverHttp:
+    def test_task_detail_carries_relevant_saved_notes(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+        from chief_of_staff.storage.projects_repo import ProjectsRepo
+
+        project = ProjectsRepo(db).create("Dashboard")
+        db.execute(
+            "UPDATE tasks SET project_key = ? WHERE task_key = ?", (project.project_key, TASK)
+        )
+        notes = NotesRepo(db)
+        notes.upsert("personal", "", "preference", "Prefer Thursday reviews", "chat:1")
+        notes.upsert("project", project.project_key, "decision", "Ship after sign-off", "mail:1")
+        notes.upsert("task", TASK, "action_items", "Verify the release candidate", "mail:2")
+
+        body = client.get(f"/tasks/{TASK}", headers=AUTH).json()
+        assert {(note["scope"], note["topic"]) for note in body["notes"]} == {
+            ("personal", "preference"),
+            ("project", "decision"),
+            ("task", "action_items"),
+        }
+
     @staticmethod
     def _add_task(db, key: str, *, priority: int = 50, status: str = "open") -> None:
         now = isoformat(utc_now())
@@ -600,7 +620,7 @@ class TestTasksOverHttp:
     def test_a_task_carries_its_evidence_and_history(self, client):
         body = client.get(f"/tasks/{TASK}", headers=AUTH).json()
         assert set(body) == {
-            "task", "evidence", "history", "signals", "chain", "review",
+            "task", "evidence", "history", "signals", "chain", "review", "notes",
         }
 
     def test_the_list_says_which_rows_have_a_review(self, client):

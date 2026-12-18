@@ -248,6 +248,7 @@ def _task_key(repo: TasksRepo, reference: str) -> str:
 
 @router.get("/tasks/{task_key}", response_model=TaskDetail)
 def get_task(task_key: str, conn: Db) -> dict[str, Any]:
+    from ...storage.notes_repo import NotesRepo
     from ...storage.org_chain_repo import OrgChainRepo
     from ...storage.reviews_repo import ReviewsRepo
 
@@ -302,6 +303,19 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
             "created_at": review.created_at,
             "updated_at": review.updated_at,
         },
+        "notes": [
+            {
+                "scope": note.scope,
+                "topic": note.topic,
+                "content": note.content,
+                "source_ref": note.source_ref,
+                "source_at": note.source_at,
+                "updated_at": note.updated_at,
+            }
+            for note in NotesRepo(conn).relevant(
+                task_key=key, project_key=row["project_key"]
+            )
+        ],
     }
 
 
@@ -324,7 +338,8 @@ def set_status(
         )
     repo = TasksRepo(conn)
     key = _task_key(repo, task_key)
-    assert repo.set_status(key, new_status)
+    if not repo.set_status(key, new_status):
+        raise HTTPException(404, "No such task.")
     return {"task": dict(repo.get(key) or {})}
 
 
@@ -361,7 +376,8 @@ def unlock_task(task_key: str, conn: Db, field: Annotated[str, Body(embed=True)]
         )
     repo = TasksRepo(conn)
     key = _task_key(repo, task_key)
-    assert repo.unlock(key, field)
+    if not repo.unlock(key, field):
+        raise HTTPException(404, "No such task.")
     return {"task": dict(repo.get(key) or {})}
 
 

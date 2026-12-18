@@ -3370,6 +3370,13 @@
             "title": "History",
             "type": "array"
           },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/TaskNote"
+            },
+            "title": "Notes",
+            "type": "array"
+          },
           "review": {
             "anyOf": [
               {
@@ -4448,6 +4455,49 @@
           "ms"
         ],
         "title": "VoiceTranscript",
+        "type": "object"
+      },
+      "TaskNote": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "personal",
+              "project",
+              "task"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "source_at": {
+            "title": "Source At",
+            "type": "string"
+          },
+          "source_ref": {
+            "title": "Source Ref",
+            "type": "string"
+          },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "topic",
+          "content",
+          "source_ref",
+          "source_at",
+          "updated_at"
+        ],
+        "title": "TaskNote",
         "type": "object"
       }
     },
