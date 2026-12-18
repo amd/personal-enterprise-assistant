@@ -398,7 +398,7 @@ wheels = [
 
 [[package]]
 name = "chief-of-staff"
-version = "0.3.14"
+version = "0.3.15"
 source = { editable = "." }
 dependencies = [
     { name = "apscheduler" },
