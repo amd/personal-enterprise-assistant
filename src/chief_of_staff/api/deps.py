@@ -24,12 +24,13 @@ from fastapi import Depends, HTTPException, status
 
 from ..auth.graph_auth import GraphAuth
 from ..calendar.gate import CalendarGate
-from ..config import Settings, get_settings
-from ..errors import ConfigError
+from ..config import Settings, Tag, get_settings
 from ..storage.db import get_connection
 
 if TYPE_CHECKING:
-    from ..models.lemonade import StatusBudget
+    from httpx import TransportError
+
+    from ..models.lemonade import LemonadeEndpoint, StatusBudget
 
 
 def settings_dep() -> Settings:
@@ -69,27 +70,29 @@ def gate_dep(
     return CalendarGate(conn, settings=settings)
 
 
-def _lemonade_base_url(*, budget: StatusBudget | None = None) -> str:
+def _lemonade_endpoint(
+    settings: Settings | None = None, *, budget: StatusBudget | None = None,
+) -> LemonadeEndpoint:
     """Where a reachable Lemonade is, or a 503 that says what to do about it."""
-    from ..models.lemonade import Bundle, BundleSource, LemonadeSupervisor
-    from .paths import bundle_root
+    from ..models.lemonade import LemonadeAuthenticationRequired
+    from ..sidecar import resolve_endpoint
 
-    settings = get_settings()
-    from ..auth.secrets import SecretStore
-
-    supervisor = LemonadeSupervisor(
-        Bundle(bundle_root(), BundleSource.from_settings(settings.lemonade)),
-        api_key=SecretStore().ensure_random("lemonade.api_key"),
-        preferred_port=settings.lemonade.preferred_port,
-        attach_ports=tuple(settings.lemonade.attach_ports),
-    )
-    existing = supervisor.find_existing(budget=budget)
-    if existing is None or not existing.base_url:
+    try:
+        endpoint = resolve_endpoint(
+            settings or get_settings(), budget=budget, raise_for_auth=True,
+        )
+    except LemonadeAuthenticationRequired as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    if endpoint is None:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
             "No reachable Lemonade. The briefing still works; chat does not.",
         )
-    return str(existing.base_url)
+    return endpoint
+
+
+def _lemonade_base_url(*, budget: StatusBudget | None = None) -> str:
+    return _lemonade_endpoint(budget=budget).base_url
 
 
 def lemonade_base_url() -> str:
@@ -103,30 +106,54 @@ def conversation_dep(
 ) -> Any:
     from ..agent.conversation import Conversation
     from ..auth.secrets import SecretStore
+    from ..models.catalogue import CatalogueEntry, read_managed_catalogue
     from ..models.chat_model import build_chat_model
+    from ..models.lemonade import endpoint_resolver
     from ..storage.checkpointer import build_checkpointer
-
-    try:
-        base_url = lemonade_base_url()
-    except ConfigError as exc:  # pragma: no cover -- surfaced as 503 above
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(exc)) from exc
-
     from .routes.model_activities import coordinator, ensure_purpose_ready, grouped_requirements
 
-    specs = ensure_purpose_ready(settings, "chat", base_url)
-    pending = [
-        row for host, required in grouped_requirements(
-            settings, "chat", base_url, specs=specs,
-        ).items()
-        for row in coordinator(host).prepare(required)
-    ]
+    configured = settings.models.assignments[Tag.CHAT]
+    endpoint = _lemonade_endpoint(settings) if not configured.host else None
+    base_url = configured.host or (endpoint.base_url if endpoint is not None else "")
+    api_key = SecretStore().get("lemonade.api_key")
+
+    def read_catalogue(_: str) -> tuple[str, dict[str, CatalogueEntry]]:
+        nonlocal endpoint
+
+        assert endpoint is not None
+        endpoint, entries = read_managed_catalogue(settings, endpoint, api_key)
+        return endpoint.base_url, {entry.name: entry for entry in entries}
+
+    specs = ensure_purpose_ready(
+        settings, "chat", base_url, read_catalogue=read_catalogue if endpoint is not None else None,
+    )
+    chat_spec = specs[Tag.CHAT]
+    if chat_spec.host:
+        endpoint = None
+        base_url = chat_spec.host
+    elif endpoint is not None:
+        base_url = endpoint.base_url
+
+    def invalidate_on_disconnect(_: TransportError) -> None:
+        if endpoint is not None:
+            endpoint_resolver.invalidate(endpoint)
+
+    pending = []
+    for host, required in grouped_requirements(
+        settings, "chat", base_url, specs=specs,
+    ).items():
+        callback = invalidate_on_disconnect if endpoint is not None and host == base_url else None
+        pending.extend(coordinator(host).prepare(
+            required,
+            on_transport_failure=callback,
+        ))
     if any(row["status"] != "ready" for row in pending):
         raise HTTPException(
             status.HTTP_409_CONFLICT,
             {"reason": "model_not_ready", "activities": pending},
         )
     model = build_chat_model(
-        base_url, settings.models, api_key=SecretStore().get("lemonade.api_key")
+        base_url, settings.models, api_key=api_key
     )
     checkpointer, _ = build_checkpointer(settings.data_dir / "chat.db")
     return Conversation(
@@ -136,6 +163,8 @@ def conversation_dep(
         checkpointer=checkpointer,
         settings=settings,
         base_url=base_url,
+        endpoint=endpoint,
+        managed_embeddings=True,
     )
 
 

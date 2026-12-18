@@ -55,7 +55,13 @@ import threading
 from .config import Settings
 from .diagnostics import failure
 from .events import emit
-from .models.lemonade import LemonadeSupervisor, Mode
+from .models.lemonade import (
+    LemonadeEndpoint,
+    LemonadeSupervisor,
+    Mode,
+    StatusBudget,
+    endpoint_resolver,
+)
 
 
 def build_supervisor(settings: Settings) -> LemonadeSupervisor:
@@ -71,6 +77,26 @@ def build_supervisor(settings: Settings) -> LemonadeSupervisor:
         attach_ports=tuple(settings.lemonade.attach_ports),
         startup_timeout_s=settings.lemonade.startup_timeout_s,
     )
+
+
+def resolve_endpoint(
+    settings: Settings,
+    *,
+    budget: StatusBudget | None = None,
+    raise_for_auth: bool = False,
+) -> LemonadeEndpoint | None:
+    """The process-local default endpoint for this discovery configuration."""
+    return endpoint_resolver.resolve(
+        build_supervisor(settings), budget=budget, raise_for_auth=raise_for_auth,
+    )
+
+
+def recover_endpoint(
+    settings: Settings, failed: LemonadeEndpoint, *, budget: StatusBudget | None = None
+) -> LemonadeEndpoint | None:
+    """Forget a disconnected default endpoint and discover its replacement."""
+    endpoint_resolver.invalidate(failed)
+    return resolve_endpoint(settings, budget=budget)
 
 
 def _reassert_cloud_provider(base_url: str, settings: Settings) -> None:
@@ -148,6 +174,7 @@ def start_in_background(supervisor: LemonadeSupervisor, settings: Settings) -> t
         # `base_url=None` (`find_existing`), and there is no address to
         # register anything against.
         if status.healthy and status.base_url:
+            endpoint_resolver.remember(supervisor, status)
             _reassert_cloud_provider(status.base_url, settings)
 
     thread = threading.Thread(target=run, name="lemonade-autostart", daemon=True)

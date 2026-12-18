@@ -116,7 +116,7 @@ def test_sync_recovers_when_a_connected_source_fetches_nothing(monkeypatch, sett
     monkeypatch.setattr(jobs, "get_connection", lambda _path: conn)
     monkeypatch.setattr(jobs, "_lemonade_url", lambda _settings: work.append("probe") or "")
     monkeypatch.setattr(jobs, "_router", lambda *_args: work.append("router") or object())
-    monkeypatch.setattr(jobs, "index_pass", lambda *_args: work.append("index") or 0)
+    monkeypatch.setattr(jobs, "index_pass", lambda *_args, **_kwargs: work.append("index") or 0)
 
     missing = run_sync(settings=settings, extract=True, review=False)
     selected.append(source)

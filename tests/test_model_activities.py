@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -312,7 +313,10 @@ def test_snapshot_shares_one_budget_with_discovery_and_every_configured_host(mon
         pass
 
     class Manager:
-        def reconcile(self, requirements: list[ModelRequirement], *, budget: object) -> bool:
+        def reconcile(
+            self, requirements: list[ModelRequirement], *, budget: object,
+            on_transport_failure=None,
+        ) -> bool:
             seen.append(budget)
             return True
 
@@ -324,8 +328,8 @@ def test_snapshot_shares_one_budget_with_discovery_and_every_configured_host(mon
     monkeypatch.setattr(model_activities, "StatusBudget", Budget)
     monkeypatch.setattr(
         model_activities,
-        "_lemonade_base_url",
-        lambda *, budget: seen.append(budget) or "http://primary",
+        "_lemonade_endpoint",
+        lambda _, *, budget: seen.append(budget) or SimpleNamespace(base_url="http://primary"),
     )
     monkeypatch.setattr(
         model_activities,
@@ -351,7 +355,10 @@ def test_snapshot_returns_503_for_an_empty_failed_status_then_recovers(monkeypat
     class Manager:
         available = False
 
-        def reconcile(self, requirements: list[ModelRequirement], *, budget: object) -> bool:
+        def reconcile(
+            self, requirements: list[ModelRequirement], *, budget: object,
+            on_transport_failure=None,
+        ) -> bool:
             return self.available
 
         def snapshot(self) -> list[dict[str, Any]]:
@@ -360,7 +367,11 @@ def test_snapshot_returns_503_for_an_empty_failed_status_then_recovers(monkeypat
     manager = Manager()
     requirement = ModelRequirement("tiny", "chat")
     monkeypatch.setattr(model_activities, "StatusBudget", Budget)
-    monkeypatch.setattr(model_activities, "_lemonade_base_url", lambda **_: "http://fixture")
+    monkeypatch.setattr(
+        model_activities,
+        "_lemonade_endpoint",
+        lambda *_, **__: SimpleNamespace(base_url="http://fixture"),
+    )
     monkeypatch.setattr(
         model_activities,
         "grouped_requirements",
@@ -375,6 +386,57 @@ def test_snapshot_returns_503_for_an_empty_failed_status_then_recovers(monkeypat
 
     manager.available = True
     assert model_activities.snapshot(Settings(data_dir=tmp_path)) == {"activities": []}
+
+
+def test_status_recovery_keeps_explicit_host_rows_and_reads_the_replacement_once(
+    monkeypatch, tmp_path,
+):
+    from chief_of_staff.api.routes import model_activities
+    from chief_of_staff.config import Settings
+
+    old = "http://previous"
+    new = "http://replacement"
+    default = ModelRequirement("default", "chat")
+    pinned = ModelRequirement("pinned", "chat")
+    seen: list[tuple[str, object, list[str]]] = []
+
+    def groups(_settings, purpose, base):
+        if purpose != "chat":
+            return {}
+        return {old: [default, pinned]} if base == old else {base: [default], old: [pinned]}
+
+    class Manager:
+        def __init__(self, host):
+            self.host = host
+            self.models = []
+
+        def reconcile(self, required, *, budget, on_transport_failure=None):
+            self.models = [row.model for row in required]
+            seen.append((self.host, budget, self.models))
+            if self.host == old:
+                on_transport_failure(httpx.ConnectError("closed"))
+                return False
+            return True
+
+        def snapshot(self):
+            return [{"model": model, "host": self.host} for model in self.models]
+
+    monkeypatch.setattr(model_activities, "grouped_requirements", groups)
+    monkeypatch.setattr(model_activities, "coordinator", Manager)
+    monkeypatch.setattr(
+        model_activities, "_lemonade_endpoint", lambda *_, **__: SimpleNamespace(base_url=old),
+    )
+    monkeypatch.setattr(
+        "chief_of_staff.sidecar.recover_endpoint", lambda *_, **__: SimpleNamespace(base_url=new),
+    )
+
+    assert model_activities.snapshot(Settings(data_dir=tmp_path)) == {
+        "activities": [{"model": "default", "host": new}, {"model": "pinned", "host": old}],
+    }
+    assert [(host, models) for host, _, models in seen] == [
+        (old, ["default", "pinned"]), (new, ["default"]),
+    ]
+    assert seen[0][1] is seen[1][1]
 
 
 def test_npu_preparation_never_silently_evicts_another_consumer(backend, monkeypatch):
@@ -639,7 +701,11 @@ def test_retry_reconstructs_configured_activity_after_backend_restart(
                 return httpx.get(url, headers=kwargs.get("headers"), timeout=kwargs.get("timeout"))
 
         monkeypatch.setattr(model_activities, "StatusBudget", SyncStatusBudget)
-        monkeypatch.setattr(model_activities, "_lemonade_base_url", lambda **_: "http://fixture")
+        monkeypatch.setattr(
+            model_activities,
+            "_lemonade_endpoint",
+            lambda *_, **__: SimpleNamespace(base_url="http://fixture"),
+        )
         assert model_activities.snapshot(Settings(data_dir=tmp_path)) == {"activities": []}
         result = model_activities.retry(
             activity_id, Settings(data_dir=tmp_path), "http://fixture"

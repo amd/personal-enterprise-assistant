@@ -32,6 +32,7 @@ import sqlite3
 import struct
 import time
 import wave
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -112,7 +113,8 @@ def client(settings, db, monkeypatch):
     app.dependency_overrides[settings_dep] = lambda: settings
     app.dependency_overrides[lemonade_base_url] = lambda: BASE_URL
     monkeypatch.setattr(
-        "chief_of_staff.api.routes.model_activities._lemonade_base_url", lambda **_: BASE_URL
+        "chief_of_staff.api.routes.model_activities._lemonade_endpoint",
+        lambda *_, **__: SimpleNamespace(base_url=BASE_URL),
     )
 
     class SyncStatusBudget:

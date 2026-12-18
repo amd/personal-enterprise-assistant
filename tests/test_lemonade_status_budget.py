@@ -314,3 +314,107 @@ async def test_blocked_dns_lookup_does_not_delay_the_shared_wall_clock_deadline(
         assert client.closed
     finally:
         release_lookup.set()
+
+
+def test_endpoint_resolver_reuses_a_verified_result_across_supervisors(monkeypatch, tmp_path):
+    resolver = module.LemonadeEndpointResolver()
+    calls: list[tuple[int, tuple[int, ...]]] = []
+
+    def found(self, *, budget=None):
+        calls.append((self._preferred_port, self._attach_ports))
+        return module.LemonadeStatus(
+            module.Mode.ATTACHED, "http://127.0.0.1:38451", port=38451
+        )
+
+    monkeypatch.setattr(module.LemonadeSupervisor, "find_existing", found)
+    first = module.LemonadeSupervisor(
+        module.Bundle(tmp_path), api_key="key", preferred_port=38451, attach_ports=(38452,)
+    )
+    second = module.LemonadeSupervisor(
+        module.Bundle(tmp_path), api_key="key", preferred_port=38451, attach_ports=(38452,)
+    )
+
+    endpoint = resolver.resolve(first)
+
+    assert endpoint is not None
+    assert resolver.resolve(second) == endpoint
+    assert calls == [(38451, (38452,))]
+
+
+def test_endpoint_resolver_rechecks_when_the_discovery_configuration_changes(monkeypatch, tmp_path):
+    resolver = module.LemonadeEndpointResolver()
+    calls: list[int] = []
+
+    def found(self, *, budget=None):
+        calls.append(self._preferred_port)
+        return module.LemonadeStatus(
+            module.Mode.ATTACHED,
+            f"http://127.0.0.1:{self._preferred_port}",
+            port=self._preferred_port,
+        )
+
+    monkeypatch.setattr(module.LemonadeSupervisor, "find_existing", found)
+    first = module.LemonadeSupervisor(
+        module.Bundle(tmp_path), api_key="key", preferred_port=38451
+    )
+    changed = module.LemonadeSupervisor(
+        module.Bundle(tmp_path), api_key="key", preferred_port=38452
+    )
+
+    first_endpoint = resolver.resolve(first)
+    changed_endpoint = resolver.resolve(changed)
+    assert first_endpoint is not None
+    assert changed_endpoint is not None
+    assert first_endpoint.base_url == "http://127.0.0.1:38451"
+    assert changed_endpoint.base_url == "http://127.0.0.1:38452"
+    assert calls == [38451, 38452]
+
+
+def test_endpoint_resolver_does_not_let_a_stale_failure_clear_newer_discovery(tmp_path):
+    resolver = module.LemonadeEndpointResolver()
+    supervisor = module.LemonadeSupervisor(
+        module.Bundle(tmp_path), api_key="key", preferred_port=38451
+    )
+    first = resolver.remember(
+        supervisor,
+        module.LemonadeStatus(module.Mode.ATTACHED, "http://127.0.0.1:38451", port=38451),
+    )
+
+    assert first is not None
+    assert resolver.invalidate(first)
+    second = resolver.remember(
+        supervisor,
+        module.LemonadeStatus(module.Mode.ATTACHED, "http://127.0.0.1:38451", port=38451),
+    )
+
+    assert second is not None
+    assert second is not first
+    assert not resolver.invalidate(first)
+    assert resolver.resolve(supervisor) == second
+
+
+def test_waiting_status_request_does_not_block_past_its_discovery_budget(monkeypatch, tmp_path):
+    resolver = module.LemonadeEndpointResolver()
+    supervisor = module.LemonadeSupervisor(module.Bundle(tmp_path), api_key="test-key")
+    started = threading.Event()
+    release = threading.Event()
+    results: list[module.LemonadeEndpoint | None] = []
+
+    def find_existing(self, *, budget=None):
+        started.set()
+        assert release.wait(timeout=5)
+        return module.LemonadeStatus(module.Mode.ATTACHED, "http://127.0.0.1:13305", port=13305)
+
+    monkeypatch.setattr(module.LemonadeSupervisor, "find_existing", find_existing)
+    worker = threading.Thread(target=lambda: results.append(resolver.resolve(supervisor)))
+    worker.start()
+    try:
+        assert started.wait(timeout=2)
+        assert resolver.resolve(supervisor, budget=module.StatusBudget(0)) is None
+    finally:
+        release.set()
+        worker.join(timeout=5)
+
+    assert len(results) == 1
+    assert results[0] is not None
+    assert resolver.resolve(supervisor) is results[0]

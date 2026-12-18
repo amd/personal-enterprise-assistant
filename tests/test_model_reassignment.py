@@ -28,6 +28,7 @@ model it was told to".
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import httpx
@@ -43,7 +44,7 @@ from chief_of_staff.config import (
     WireFormat,
 )
 from chief_of_staff.deployment import load_deployment
-from chief_of_staff.errors import AssignmentRejected
+from chief_of_staff.errors import AssignmentRejected, UpstreamError
 from chief_of_staff.models.assignments import hydrate, reassign, reset
 from chief_of_staff.models.catalogue import (
     available_models,
@@ -1470,7 +1471,8 @@ class TestOverHttp:
             "chief_of_staff.api.security.current_token", lambda: self.TOKEN
         )
         monkeypatch.setattr(
-            "chief_of_staff.api.deps.lemonade_base_url", lambda: BASE_URL
+            "chief_of_staff.api.deps._lemonade_endpoint",
+            lambda _: SimpleNamespace(base_url=BASE_URL),
         )
         settings = Settings(data_dir=tmp_path, api_port=8765)
         app = create_app(settings, with_scheduler=False)
@@ -1758,6 +1760,46 @@ class TestOverHttp:
 
     def test_a_delete_of_an_unknown_tag_is_refused(self, client):
         assert client.delete("/models/nope", headers=self.auth()).status_code == 422
+
+
+def test_router_recovers_for_new_calls_without_replaying_a_completion(tmp_path, respx_mock):
+    settings = Settings(data_dir=tmp_path)
+    settings.lemonade.preferred_port = 38461
+    settings.lemonade.attach_ports = [38462]
+    settings.models.embedding_dim = 1
+    old = "http://127.0.0.1:38461"
+    new = "http://127.0.0.1:38462"
+    old_health = respx_mock.get(f"{old}/api/v1/health").mock(side_effect=[
+        httpx.Response(200, json={"version": "test"}), httpx.ConnectError("offline"),
+    ])
+    new_health = respx_mock.get(f"{new}/api/v1/health").respond(json={"version": "test"})
+    dropped = respx_mock.post(f"{old}/api/v1/chat/completions").mock(
+        side_effect=httpx.ReadError("response lost"),
+    )
+    replacement = respx_mock.post(f"{new}/api/v1/chat/completions").respond(json={
+        "model": target_for(settings.models, Tag.SUMMARIZE),
+        "choices": [{"message": {"content": "pong"}, "finish_reason": "stop"}],
+    })
+    embeddings = respx_mock.post(f"{new}/api/v1/embeddings").respond(json={
+        "data": [{"index": 0, "embedding": [1.0]}],
+    })
+    router = ModelRouter(old, settings.models, settings_context=settings)
+
+    with pytest.raises(UpstreamError):
+        router.complete(Tag.SUMMARIZE, "synthetic ping")
+    assert dropped.call_count == 1
+    assert replacement.call_count == new_health.call_count == 0
+
+    settings.models.assignments[Tag.RANK] = settings.models.assignments[Tag.RANK].model_copy(
+        update={"host": old},
+    )
+    assert router.embed(["synthetic embedding"]) == [[1.0]]
+    with pytest.raises(UpstreamError):
+        router.complete(Tag.RANK, "synthetic explicit-host ping")
+    router.complete(Tag.SUMMARIZE, "synthetic new request")
+
+    assert dropped.call_count == old_health.call_count == 2
+    assert replacement.call_count == embeddings.call_count == new_health.call_count == 1
 
 
 # -- against the live server (read-only) ------------------------------------

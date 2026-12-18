@@ -11,14 +11,16 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from typing import Any
 
 import httpx
 from fastapi import APIRouter, HTTPException, status
 
 from ...config import ModelSpec, Provider, Settings, Tag
-from ...errors import AssignmentRejected, CosError
-from ...models.catalogue import CatalogueEntry, target_of
+from ...errors import AssignmentRejected, CosError, UpstreamError
+from ...models.catalogue import CatalogueEntry, read_managed_catalogue, target_of
+from ...models.lemonade import LemonadeEndpoint
 from ...models.profile_routing import ProfileAssignment
 from ...storage.model_routes_repo import RouteUse
 from ..deps import Config, Db
@@ -33,19 +35,39 @@ from ..schemas import (
 router = APIRouter(tags=["models"])
 
 
-def _live_catalogue() -> list[CatalogueEntry] | None:
+def _live_catalogue(settings: Settings) -> list[CatalogueEntry] | None:
     from ...auth.secrets import SecretStore
-    from ...models.catalogue import available_models
-    from ..deps import lemonade_base_url
+    from ..deps import _lemonade_endpoint
 
     try:
-        entries = available_models(
-            lemonade_base_url(), api_key=SecretStore().get("lemonade.api_key")
+        _, entries = read_managed_catalogue(
+            settings, _lemonade_endpoint(settings), SecretStore().get("lemonade.api_key"),
         )
     except (HTTPException, httpx.HTTPError, CosError, ValueError):
         return None
     # Empty also means unreadable; only a nonempty catalogue proves a model missing.
     return entries or None
+
+
+@dataclass
+class _AssignmentCatalogue:
+    settings: Settings
+    endpoint: LemonadeEndpoint | None
+    api_key: str | None
+    entries: list[CatalogueEntry] | None = None
+
+    def read(self, _: str) -> tuple[str, dict[str, CatalogueEntry]]:
+        if self.endpoint is None:
+            raise UpstreamError("lemonade", 0, "could not read the model catalogue")
+        try:
+            self.endpoint, self.entries = read_managed_catalogue(
+                self.settings, self.endpoint, self.api_key,
+            )
+        except httpx.TransportError:
+            self.endpoint = None
+            self.entries = []
+            raise
+        return self.endpoint.base_url, {entry.name: entry for entry in self.entries}
 
 
 def _locations(conn: sqlite3.Connection) -> dict[str, str]:
@@ -131,8 +153,12 @@ def _assignment_row(
     }
 
 
-@router.get("/models", response_model=ModelStatus)
-def list_models(conn: Db, settings: Config) -> dict[str, Any]:
+def _model_status(
+    conn: sqlite3.Connection,
+    settings: Settings,
+    *,
+    catalogue: list[CatalogueEntry] | None = None,
+) -> dict[str, Any]:
     from ...models.profile_routing import active_routing_snapshot
     from ...storage.model_routes_repo import ModelRoutesRepo
     from ...storage.settings_repo import SettingsRepo
@@ -159,8 +185,8 @@ def list_models(conn: Db, settings: Config) -> dict[str, Any]:
             for tag, spec in settings.models.assignments.items()
         ]
         routing = None
-    catalogue = _live_catalogue()
-    live_targets = {entry.name for entry in catalogue} if catalogue is not None else None
+    entries = catalogue if catalogue is not None else _live_catalogue(settings)
+    live_targets = {entry.name for entry in entries} if entries else None
     return {
         "cloud_provider": settings.models.cloud_provider_name,
         "assignments": [
@@ -171,13 +197,20 @@ def list_models(conn: Db, settings: Config) -> dict[str, Any]:
             for assignment in assignments
         ],
         "available": _available_from_entries(
-            settings, catalogue, locations, (row.spec for row in assignments),
+            settings, entries, locations, (row.spec for row in assignments),
         ),
         "routing": routing,
     }
 
 
-def _resolve_pending_profile(conn: sqlite3.Connection, settings: Settings) -> None:
+@router.get("/models", response_model=ModelStatus)
+def list_models(conn: Db, settings: Config) -> dict[str, Any]:
+    return _model_status(conn, settings)
+
+
+def _resolve_pending_profile(
+    conn: sqlite3.Connection, settings: Settings,
+) -> list[CatalogueEntry] | None:
     """Try the selected profile's imported choices through normal validation."""
     from ...auth.secrets import SecretStore
     from ...models.profile_routing import (
@@ -185,16 +218,16 @@ def _resolve_pending_profile(conn: sqlite3.Connection, settings: Settings) -> No
         record_pending_error,
         resolve_pending_assignment,
     )
-    from ..deps import lemonade_base_url
+    from ..deps import _lemonade_endpoint
 
     active = active_routing_snapshot(settings.models)
     if active is None:
-        return
+        return None
     pending = [tag for tag, row in active.assignments.items() if row.pending_model]
     if not pending:
-        return
+        return None
     try:
-        base_url = lemonade_base_url()
+        endpoint = _lemonade_endpoint(settings)
     except HTTPException as exc:
         for tag in pending:
             record_pending_error(
@@ -202,10 +235,15 @@ def _resolve_pending_profile(conn: sqlite3.Connection, settings: Settings) -> No
                 f"Saved browser choice could not be verified: {exc.detail}",
                 settings_context=settings,
             )
-        return
+        return []
     key = SecretStore().get("lemonade.api_key")
+    catalogue = _AssignmentCatalogue(settings, endpoint, key)
     for tag in pending:
-        resolve_pending_assignment(settings, conn, active.selected, tag, base_url, api_key=key)
+        resolve_pending_assignment(
+            settings, conn, active.selected, tag, endpoint.base_url,
+            api_key=key, read_catalogue=catalogue.read,
+        )
+    return catalogue.entries
 
 
 @router.put("/models/profile", response_model=ModelStatus)
@@ -214,10 +252,10 @@ def select_profile(body: ModelProfileRequest, conn: Db, settings: Config) -> dic
 
     try:
         activate_profile(settings, conn, body.profile)
-        _resolve_pending_profile(conn, settings)
+        catalogue = _resolve_pending_profile(conn, settings)
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    return list_models(conn, settings)
+    return _model_status(conn, settings, catalogue=catalogue)
 
 
 @router.post("/models/profile/import", response_model=ModelStatus)
@@ -228,10 +266,10 @@ def import_profile_preferences(
 
     try:
         import_browser_preferences(settings, conn, body.selected, body.overrides)
-        _resolve_pending_profile(conn, settings)
+        catalogue = _resolve_pending_profile(conn, settings)
     except ValueError as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    return list_models(conn, settings)
+    return _model_status(conn, settings, catalogue=catalogue)
 
 
 @router.put("/models/{tag}", response_model=ModelStatus)
@@ -241,14 +279,19 @@ def assign_model(
     """Validate and persist one choice before applying it to running assignments."""
     from ...auth.secrets import SecretStore
     from ...models.assignments import reassign
-    from ..deps import lemonade_base_url
+    from ..deps import _lemonade_endpoint
 
     chosen = _tag(tag)
-    base_url = lemonade_base_url()  # An unreachable sidecar is a 503 before any mutation.
+    endpoint = _lemonade_endpoint(settings)  # A 503 before any mutation if undiscoverable.
+    api_key = SecretStore().get("lemonade.api_key")
+    catalogue = _AssignmentCatalogue(settings, endpoint, api_key)
+
     try:
         reassign(
-            conn, settings.models, base_url, chosen, body.model,
-            api_key=SecretStore().get("lemonade.api_key"), settings_context=settings,
+            conn, settings.models, endpoint.base_url, chosen, body.model,
+            api_key=api_key,
+            settings_context=settings,
+            read_catalogue=catalogue.read,
         )
     except AssignmentRejected as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
@@ -257,7 +300,7 @@ def assign_model(
             status.HTTP_502_BAD_GATEWAY,
             f"Could not confirm that model, so nothing changed: {exc}",
         ) from exc
-    return list_models(conn, settings)
+    return _model_status(conn, settings, catalogue=catalogue.entries)
 
 
 def _tag(tag: str) -> Tag:
@@ -292,4 +335,4 @@ def list_available_models(settings: Config) -> list[dict[str, Any]]:
         [row.spec for row in active.assignments.values()]
         if active is not None else list(settings.models.assignments.values())
     )
-    return _available_from_entries(settings, _live_catalogue(), locations, specs)
+    return _available_from_entries(settings, _live_catalogue(settings), locations, specs)

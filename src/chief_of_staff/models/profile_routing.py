@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, cast
 
+import httpx
 from pydantic import BaseModel, Field
 
 from ..config import ModelSettings, ModelSpec, Provider, Settings, Tag, WireFormat
@@ -28,6 +29,7 @@ from ..errors import AssignmentRejected, CosError, UpstreamError
 from ..storage.connection_accounts import ConnectionAccount
 from ..storage.db import guard, transaction
 from ..storage.settings_repo import SettingsRepo
+from .catalogue import CatalogueEntry, CatalogueReader
 
 ProfileId = Literal["private", "balanced", "turbo"]
 Location = Literal["local", "cloud", "onprem"]
@@ -462,8 +464,19 @@ def _signature(models: ModelSettings, spec: ModelSpec, base_url: str) -> str:
 
 def ensure_ready(
     models: ModelSettings, tag: Tag, base_url: str, *, api_key: str | None = None,
+    read_catalogue: CatalogueReader | None = None,
 ) -> ModelSpec:
     """Use a cached validation result before any deployment/database access."""
+    if read_catalogue is not None:
+        original_reader = read_catalogue
+
+        def read_from_current_endpoint(url: str) -> tuple[str, dict[str, CatalogueEntry]]:
+            nonlocal base_url
+            base_url, catalogue = original_reader(url)
+            return base_url, catalogue
+
+        read_catalogue = read_from_current_endpoint
+
     for _attempt in range(3):
         with _runtime_lock:
             runtime = models._routing_runtime
@@ -493,7 +506,7 @@ def ensure_ready(
 
             failure = resolve_pending_assignment(
                 runtime.owner, get_connection(runtime.owner.db_path), runtime.selected,
-                tag, base_url, api_key=api_key,
+                tag, base_url, api_key=api_key, read_catalogue=read_catalogue,
             )
             if failure is not None:
                 with _runtime_lock:
@@ -512,7 +525,10 @@ def ensure_ready(
 
             adjusted = validate_spec(
                 models, tag, row.spec, base_url, api_key=api_key, settings_context=runtime.owner,
+                read_catalogue=read_catalogue,
             )
+        except httpx.TransportError as exc:
+            raise UpstreamError("lemonade", 0, "could not read the model catalogue") from exc
         except (AssignmentRejected, UpstreamError, ValueError) as exc:
             with _runtime_lock:
                 current = models._routing_runtime
@@ -612,6 +628,7 @@ def import_browser_preferences(
 def resolve_pending_assignment(
     settings: Settings, conn: sqlite3.Connection, profile: ProfileId, tag: Tag,
     base_url: str, *, api_key: str | None = None,
+    read_catalogue: CatalogueReader | None = None,
 ) -> str | None:
     """Validate one browser choice via the same reassignment code as the UI."""
     runtime = active_routing_snapshot(settings.models)
@@ -625,8 +642,9 @@ def resolve_pending_assignment(
         reassign(
             conn, settings.models, base_url, tag, wanted,
             api_key=api_key, profile=profile, settings_context=settings,
+            read_catalogue=read_catalogue,
         )
-    except (CosError, ValueError) as exc:
+    except (CosError, httpx.HTTPError, ValueError) as exc:
         message = f"Saved browser choice could not be verified: {exc}"
         record_pending_error(
             conn, profile, tag.value, message, settings_context=settings, expected=wanted,

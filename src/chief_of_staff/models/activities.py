@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from hashlib import sha256
 from math import isfinite
@@ -87,7 +88,11 @@ class ModelActivities:
         return sha256(f"{self.base_url}|{model}".encode()).hexdigest()[:24]
 
     def reconcile(
-        self, requirements: list[ModelRequirement], *, budget: StatusBudget | None = None
+        self,
+        requirements: list[ModelRequirement],
+        *,
+        budget: StatusBudget | None = None,
+        on_transport_failure: Callable[[httpx.TransportError], None] | None = None,
     ) -> bool:
         """Recover configured server jobs without starting unrelated downloads."""
         try:
@@ -113,21 +118,27 @@ class ModelActivities:
                         worker = self._workers.get(model)
                         if worker is None or not worker.is_alive():
                             self._start(requirement)
-        except (
-            httpx.HTTPError, StatusBudgetExhausted, PreparationError, ValueError, TypeError
-        ) as exc:
-            detail = "Lemonade status is temporarily unavailable. Please retry."
-            if budget is None:
-                if isinstance(exc, httpx.HTTPError):
-                    detail = f"Lemonade disconnected: {exc}"
-                else:
-                    detail = str(exc)
-            with self._lock:
-                for model, row in list(self._rows.items()):
-                    if row["status"] != "failed":
-                        self._set(model, "unknown", detail)
+        except httpx.HTTPError as exc:
+            if isinstance(exc, httpx.TransportError) and on_transport_failure is not None:
+                on_transport_failure(exc)
+            self._mark_unavailable(exc, budget=budget)
+            return False
+        except (StatusBudgetExhausted, PreparationError, ValueError, TypeError) as exc:
+            self._mark_unavailable(exc, budget=budget)
             return False
         return True
+
+    def _mark_unavailable(self, exc: Exception, *, budget: StatusBudget | None) -> None:
+        detail = "Lemonade status is temporarily unavailable. Please retry."
+        if budget is None:
+            if isinstance(exc, httpx.HTTPError):
+                detail = f"Lemonade disconnected: {exc}"
+            else:
+                detail = str(exc)
+        with self._lock:
+            for model, row in list(self._rows.items()):
+                if row["status"] != "failed":
+                    self._set(model, "unknown", detail)
 
     def _set(
         self, model: str, state: str, detail: str | None = None, *,
@@ -144,7 +155,12 @@ class ModelActivities:
                 **extra,
             }
 
-    def prepare(self, requirements: list[ModelRequirement]) -> list[dict[str, Any]]:
+    def prepare(
+        self,
+        requirements: list[ModelRequirement],
+        *,
+        on_transport_failure: Callable[[httpx.TransportError], None] | None = None,
+    ) -> list[dict[str, Any]]:
         with self._lock:
             refresh = any(
                 self._rows.get(r.model, {}).get("status") == "ready" for r in requirements
@@ -159,10 +175,16 @@ class ModelActivities:
                     self._requirements[model] = requirement
                     self._rows.pop(model, None)
                 if model not in self._rows or self._rows[model]["status"] == "unknown":
-                    self._start(requirement)
+                    self._start(requirement, on_transport_failure=on_transport_failure)
             return [dict(self._rows[r.model]) for r in requirements]
 
-    def _start(self, requirement: ModelRequirement, *, retry: bool = False) -> None:
+    def _start(
+        self,
+        requirement: ModelRequirement,
+        *,
+        retry: bool = False,
+        on_transport_failure: Callable[[httpx.TransportError], None] | None = None,
+    ) -> None:
         model = requirement.model
         worker = self._workers.get(model)
         if worker is not None and worker.is_alive():
@@ -172,7 +194,9 @@ class ModelActivities:
         self._set(model, "loading", f"Checking {model}")
         generation = self._generation.get(model, 0)
         worker = threading.Thread(
-            target=self._run, args=(requirement, generation, retry), daemon=True,
+            target=self._run,
+            args=(requirement, generation, retry, on_transport_failure),
+            daemon=True,
             name=f"model-prepare-{model}",
         )
         self._workers[model] = worker
@@ -195,9 +219,15 @@ class ModelActivities:
                 "See model activities for progress or Retry.",
             )
 
-    def wait(self, requirement: ModelRequirement, *, timeout: float = 300.0) -> None:
+    def wait(
+        self,
+        requirement: ModelRequirement,
+        *,
+        timeout: float = 300.0,
+        on_transport_failure: Callable[[httpx.TransportError], None] | None = None,
+    ) -> None:
         """Background consumers share preparation without starting inference early."""
-        self.prepare([requirement])
+        self.prepare([requirement], on_transport_failure=on_transport_failure)
         deadline = time.monotonic() + timeout
         while not self._stop.is_set():
             row = next(r for r in self.snapshot() if r["model"] == requirement.model)
@@ -365,7 +395,13 @@ class ModelActivities:
                     )
             self._set(model, "ready", generation=generation)
 
-    def _run(self, requirement: ModelRequirement, generation: int, retry: bool = False) -> None:
+    def _run(
+        self,
+        requirement: ModelRequirement,
+        generation: int,
+        retry: bool = False,
+        on_transport_failure: Callable[[httpx.TransportError], None] | None = None,
+    ) -> None:
         model = requirement.model
         pulled = False
         observed_job = False
@@ -474,6 +510,8 @@ class ModelActivities:
                 self._load(requirement, rows, generation)
                 return
         except httpx.HTTPError as exc:
+            if isinstance(exc, httpx.TransportError) and on_transport_failure is not None:
+                on_transport_failure(exc)
             self._set(model, "unknown", f"Lemonade disconnected: {exc}", generation=generation)
         except (PreparationError, ValueError, TypeError, AssignmentRejected) as exc:
             self._set(model, "failed", str(exc), generation=generation)

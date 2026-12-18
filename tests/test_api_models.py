@@ -27,12 +27,15 @@ reply is computed from.
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
+import httpx
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from chief_of_staff.api.app import create_app
-from chief_of_staff.api.deps import db_dep, settings_dep
+from chief_of_staff.api.deps import _lemonade_endpoint, db_dep, settings_dep
 from chief_of_staff.config import ModelSpec, Provider, Settings, Tag
 from chief_of_staff.errors import AssignmentRejected
 from chief_of_staff.storage.db import connect
@@ -55,10 +58,10 @@ def no_lemonade(monkeypatch):
     Every test that does not care about the catalogue gets this, so no test
     in this file ever reaches the network by default.
     """
-    def unreachable() -> str:
+    def unreachable(_settings):
         raise HTTPException(503, "No reachable Lemonade.")
 
-    monkeypatch.setattr("chief_of_staff.api.deps.lemonade_base_url", unreachable)
+    monkeypatch.setattr("chief_of_staff.api.deps._lemonade_endpoint", unreachable)
 
 
 @pytest.fixture
@@ -153,7 +156,9 @@ class TestAssigning:
         assert settings.models.assignments[Tag.RANK] == before
 
     def test_an_unknown_task_type_is_named_as_such(self, client, monkeypatch):
-        monkeypatch.setattr("chief_of_staff.api.deps.lemonade_base_url", lambda: "http://x")
+        monkeypatch.setattr(
+            "chief_of_staff.api.deps._lemonade_endpoint", lambda _: Mock(base_url="http://x"),
+        )
         response = client.put("/models/not-a-tag", json={"model": "x"}, headers=AUTH)
         assert response.status_code == 422
         assert "not-a-tag" in response.json()["detail"]
@@ -161,7 +166,9 @@ class TestAssigning:
     def test_a_rejected_model_is_a_422_with_the_reason(self, client, monkeypatch):
         """The picker can offer a model the server then refuses -- a stale
         list, or a provider that went away -- so the reason has to travel."""
-        monkeypatch.setattr("chief_of_staff.api.deps.lemonade_base_url", lambda: "http://x")
+        monkeypatch.setattr(
+            "chief_of_staff.api.deps._lemonade_endpoint", lambda _: Mock(base_url="http://x"),
+        )
         monkeypatch.setattr(
             "chief_of_staff.models.assignments.reassign",
             lambda *a, **k: (_ for _ in ()).throw(
@@ -175,7 +182,9 @@ class TestAssigning:
     def test_a_server_that_could_not_confirm_the_model_is_a_502(self, client, monkeypatch):
         from chief_of_staff.errors import UpstreamError
 
-        monkeypatch.setattr("chief_of_staff.api.deps.lemonade_base_url", lambda: "http://x")
+        monkeypatch.setattr(
+            "chief_of_staff.api.deps._lemonade_endpoint", lambda _: Mock(base_url="http://x"),
+        )
         monkeypatch.setattr(
             "chief_of_staff.models.assignments.reassign",
             lambda *a, **k: (_ for _ in ()).throw(UpstreamError("lemonade", 0, "down")),
@@ -190,7 +199,9 @@ class TestAssigning:
         """Not the request echoed back: the reply is read from `settings`
         after `reassign` applied the change, so it reports what is actually
         there rather than vouching for the request."""
-        monkeypatch.setattr("chief_of_staff.api.deps.lemonade_base_url", lambda: "http://x")
+        monkeypatch.setattr(
+            "chief_of_staff.api.deps._lemonade_endpoint", lambda _: Mock(base_url="http://x"),
+        )
 
         def applied(conn, models, base_url, tag, name, **kwargs):
             models.assignments[tag] = ModelSpec(
@@ -201,7 +212,7 @@ class TestAssigning:
 
         monkeypatch.setattr("chief_of_staff.models.assignments.reassign", applied)
         monkeypatch.setattr(
-            "chief_of_staff.api.routes.models._live_catalogue", lambda: None
+            "chief_of_staff.api.routes.models._live_catalogue", lambda _: None
         )
 
         body = client.put(
@@ -209,6 +220,59 @@ class TestAssigning:
         ).json()
         row = by_tag(body)["rank"]
         assert row["target"] == "amdoai.gpt-5-nano"
+
+
+def test_assignment_reads_again_after_a_verified_port_disconnects(
+    client, settings, monkeypatch, respx_mock,
+):
+    settings.lemonade.preferred_port = 38451
+    settings.lemonade.attach_ports = [38452]
+    monkeypatch.setattr("chief_of_staff.api.deps._lemonade_endpoint", _lemonade_endpoint)
+    old = "http://127.0.0.1:38451"
+    new = "http://127.0.0.1:38452"
+    probe = respx_mock.get(f"{old}/api/v1/health").mock(side_effect=[
+        httpx.Response(404), httpx.ConnectError("offline"),
+    ])
+    liveness = respx_mock.get(f"{old}/live").respond(json={"version": "test"})
+    failed = respx_mock.get(f"{old}/api/v1/models").mock(
+        side_effect=httpx.ReadError("connection dropped"),
+    )
+    replacement = respx_mock.get(f"{new}/api/v1/health").respond(json={"version": "test"})
+    model = {"id": "test-model", "labels": ["chat"], "downloaded": True}
+    models = respx_mock.get(f"{new}/api/v1/models").respond(json={"data": [model]})
+    system = respx_mock.get(f"{new}/api/v1/system-info").respond(json={"cloud": {"providers": []}})
+
+    saved = client.put("/models/rank", json={"model": "test-model"}, headers=AUTH)
+
+    assert saved.status_code == 200
+    assert by_tag(saved.json())["rank"]["target"] == "test-model"
+    assert failed.call_count == replacement.call_count == 1
+    assert models.call_count == system.call_count == 1
+
+    models.respond(status_code=401)
+    refused = client.put("/models/rank", json={"model": "other-model"}, headers=AUTH)
+    assert refused.status_code == 502
+    assert settings.models.assignments[Tag.RANK].model == "test-model"
+    assert probe.call_count == 2
+    assert liveness.call_count == 1
+    assert replacement.call_count == 1
+
+
+def test_cold_catalogue_distinguishes_a_rejected_key_from_an_outage(
+    client, settings, monkeypatch, respx_mock,
+):
+    settings.lemonade.preferred_port = 38471
+    settings.lemonade.attach_ports = []
+    monkeypatch.setattr("chief_of_staff.api.deps._lemonade_endpoint", _lemonade_endpoint)
+    base = "http://127.0.0.1:38471"
+    health = respx_mock.get(f"{base}/api/v1/health").respond(status_code=401)
+
+    rejected = client.put("/models/rank", json={"model": "test-model"}, headers=AUTH)
+    assert rejected.status_code == 502
+    assert "requires a key" in rejected.json()["detail"]
+    health.mock(side_effect=httpx.ConnectError("offline"))
+    unavailable = client.put("/models/rank", json={"model": "test-model"}, headers=AUTH)
+    assert unavailable.status_code == 503
 
 
 class TestLastUsed:
