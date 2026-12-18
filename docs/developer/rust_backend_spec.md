@@ -92,7 +92,7 @@ For each scenario, first reproduce the reference behavior using an isolated fixt
 
 The comparison harness runs the reference and Rust versions with independent copies of identical synthetic state, a fixed clock, scripted connector replies, and scripted model replies. It compares normalized HTTP responses, SSE events, CLI output and exit codes, selected database invariants, and side effects. Generated identifiers, timestamps, paths, and process identifiers may be normalized only when the normalization is documented with the evidence.
 
-Authenticated synchronization is not a prerequisite for a scenario to pass. It remains separately marked untested until a permitted live integration run records its result. Tests never access a developer's real account, installation, credential store, or data directory.
+Record synthetic and authenticated synchronization as separate scenarios. Only an authorized live run can establish that an authenticated scenario passed. Automated fixtures must never access a developer's real account, installation, credential store, or data directory.
 
 ## Agent workflow
 

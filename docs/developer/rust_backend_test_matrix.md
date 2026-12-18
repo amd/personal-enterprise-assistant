@@ -32,7 +32,7 @@ Each completed row records the reference and Rust revisions, fixture name and ch
 | Scenario | Reference result | Rust result | Status | Evidence |
 | --- | --- | --- | --- | --- |
 | `cos serve` starts the local service and health endpoint | Planned | Planned | Planned | `TBD` |
-| Seeded read-only task and local API comparison, including authentication, validation and task ordering | Reference API | Rust parity server | Planned | [Commands](windows_parity.md) |
+| Seeded read-only task and local API comparison, including authentication, validation and task ordering | Reference API | Rust parity server | Passed | [Windows run](windows_parity.md#windows-checkpoint-on-2026-12-18) |
 | Tauri shell obtains the API token through `cos internal api-token` and unchanged UI renders service data | Planned | Planned | Planned | `TBD` |
 | Bearer authentication, Host and Origin checks, and CORS preflight | Planned | Planned | Planned | `TBD` |
 | OpenAPI document, generated TypeScript types, route methods, response shapes, status codes, and errors | Planned | Planned | Planned | `TBD` |
@@ -44,7 +44,7 @@ Each completed row records the reference and Rust revisions, fixture name and ch
 
 | Scenario | Reference result | Rust result | Status | Evidence |
 | --- | --- | --- | --- | --- |
-| Empty database creation, numbered migrations, and atomic migration failure | Planned | Planned | Planned | `TBD` |
+| Empty database creation, numbered migrations, and atomic migration failure | 24 migrations | Reopened in both directions, injected failure rolled back in Rust | Passed | [Windows run](windows_parity.md#windows-checkpoint-on-2026-12-18) |
 | Open populated reference database and preserve rows, indexes, settings, projects, and history | Planned | Planned | Planned | `TBD` |
 | Backup, restart, restore, and interrupted migration recovery | Planned | Planned | Planned | `TBD` |
 | Task key, intent, evidence hash, deduplication, aliases, revision, and signal refresh | Planned | Planned | Planned | `TBD` |
@@ -57,6 +57,8 @@ Each completed row records the reference and Rust revisions, fixture name and ch
 
 | Scenario | Reference result | Rust result | Status | Evidence |
 | --- | --- | --- | --- | --- |
+| Replay normalized mail, edit with the CLI, restart, replay and ingest a second message | Python collection | Rust ingestion and CLI | Passed | [Windows run](windows_parity.md#windows-checkpoint-on-2026-12-18) |
+| Show both resulting task titles through the unchanged desktop | Both visible | Both visible, fewer controls overall | Passed | [Display check](windows_parity.md#windows-checkpoint-on-2026-12-18) |
 | First sync with scripted mail produces one task and evidence in the UI and `cos tasks list` | Planned | Planned | Planned | `TBD` |
 | Edit the task, restart, resync, and retain exactly one edited task | Planned | Planned | Planned | `TBD` |
 | Add a second independent message and produce two tasks | Planned | Planned | Planned | `TBD` |

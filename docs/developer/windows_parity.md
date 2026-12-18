@@ -15,20 +15,53 @@ Run each backend from empty state behind the unchanged desktop. Start first sync
 
 Repeat with a connected test account where available. Use read-only mailbox access. Report sign-in, fetch, ingestion, task display and restart separately. Record a blocked sign-in as untested for the dependent steps. Never substitute a connectivity probe for a successful fetch.
 
-## Run the HTTP comparison
+## Run the HTTP and CLI comparisons
 
 Use the [developer setup](development.md) in a separate worktree at the reference commit. Run these commands in the candidate worktree, replacing the reference path with the actual checkout. The reference interpreter must have the reference package installed in editable mode. The candidate supplies the test driver and the Rust executable.
 
 ```powershell
 $reference = '..\cos103-reference\.venv\Scripts\python.exe'
-cargo build --locked --manifest-path backend/Cargo.toml --example parity_server
+cargo test --locked --manifest-path backend/Cargo.toml
+if ($LASTEXITCODE) { throw 'Rust tests failed' }
+cargo build --locked --manifest-path backend/Cargo.toml --example parity_server --example replay --bin cos
 if ($LASTEXITCODE) { throw 'Rust build failed' }
 $env:COS_PARITY_SERVER = (Resolve-Path backend/target/debug/examples/parity_server.exe).Path
+$env:COS_PARITY_INGEST = (Resolve-Path backend/target/debug/examples/replay.exe).Path
+$env:COS_PARITY_CLI = (Resolve-Path backend/target/debug/cos.exe).Path
 try {
     & $reference -m pytest tests/test_rust_parity.py -o addopts= -q
 } finally {
-    Remove-Item Env:COS_PARITY_SERVER
+    Remove-Item Env:COS_PARITY_SERVER, Env:COS_PARITY_CLI, Env:COS_PARITY_INGEST
 }
 ```
 
-The test starts the reference in process with FastAPI's test client and connects over HTTP to the Rust process on a dynamically assigned loopback port. Only the test executable receives the synthetic token. On a host without a Rust toolchain, transfer the verified executable and set `COS_PARITY_SERVER` to its location. An ordinary Python suite run without this variable skips the comparison.
+The test starts the reference in process with FastAPI's test client and connects over HTTP to the Rust process on a dynamically assigned loopback port. Only the test executable receives the synthetic token. The CLI test uses the reference interpreter's adjacent `cos.exe` and a separate Rust executable with independent data directories. On a host without a Rust toolchain, transfer the three verified executables and set the variables to their locations. An ordinary Python suite run without these variables skips the comparisons.
+
+Compare JSON in sorted key order without coercing booleans to numbers. Validate generated project, history and completion timestamps as UTC before replacing their values for comparison. The CLI history table displays timestamps to the second. Normalize those timestamps and validate each database status heading against its own path before comparing the tables. Run CLI tests with a 120-column terminal and color disabled.
+
+The replay test starts with two empty databases. It captures normalized messages from the reference Outlook connector using `InboxGraph`, replays the scripted extraction and project assignment from `DeterministicRouter`, and lets Rust compute fresh task priorities from the normalized signals. Each Rust replay runs in a new process. The Rust CLI edits the first task before the repeated collection and the second independent message. Compare task identity, title and lock, content hashes, evidence, priority and project assignment. These checks exercise persistence after normalization. Connector transport, model calls, overdue and stale task adjustments, and model-assisted ranking require separate coverage.
+
+## Reference run on 2026-12-18
+
+The Windows reference build produced the desktop executable and both frozen backend launchers. The frontend passed 683 tests. Python passed 2,830 tests, skipped 30 and failed one OpenAPI comparison. The generated voice file field adds `format: binary`. Strict mypy also rejected a possible null image payload in `files_images.py` at line 169. See the [reference record](https://github.com/amd/chief-of-staff/issues/103#issuecomment-7846217203).
+
+## Windows checkpoint on 2026-12-18
+
+The [candidate implementation](https://github.com/amd/chief-of-staff/commit/c43584d4a32004610fef4dac192f93f738d6360f) passed all 28 HTTP, CLI and replay comparisons against the fixed reference on two independent Windows x64 hosts running build 26300. The same three executables ran on both hosts. The second host also ran the 24 reference connector and first-sync cases in the same invocation, for 52 passes. The local Rust suite passed 15 library tests and 9 ingestion tests. Formatting, Clippy with warnings denied and Ruff passed.
+
+| Input or executable | SHA-256 of the tested Windows file |
+| --- | --- |
+| `tests/test_outlook_mail_sync.py` | `f2e70a5f2df4a96bdcd6a2e6cbfc17a0ac9913d0485d15923cf4ec4029c87bb9` |
+| `cos.exe` | `3f85e036fdfc8b429d1fea2f44ad3caaecd2290027cf5a50fce48e286b6b1068` |
+| `parity_server.exe` | `1a9ffa0cc3e2760b69e55c9dddae0e7a955bc7d74c021c0dce08009b47f4674e` |
+| `replay.exe` | `106bc01cf0d13a19b8af4caf3fda82fb3888ed710c6f51f9bf83576b1230beaa` |
+
+The replay created one task, preserved the edited title across a replay and fresh process, and produced two tasks on the next independent message. The comparison covered stable keys, content hashes, item revision numbers, evidence links, intent, status, title, title lock, detail, priority and project. A separate Rust test exercised a failed source alongside a healthy one. A failing migration test verified rollback of schema, data and migration version.
+
+On the first host, the unchanged release desktop displayed both “Review the project plan” and “User wording” with each backend. Windows UI Automation found both names in both runs. The task API and both CLIs reported two tasks. The accessible control counts differed, 87 with Python and 65 with Rust. This check covered task visibility only. It did not click through first sync or verify every control.
+
+To repeat the display check, use copies of `reference.db` and `cos-v2.db` from the two-sync test as the respective `cos-v2.db` files in separate test directories. Build the reference shell with the updater public key from packaging, empty endpoints and no bundle. An unconfigured release build exits during updater initialization. Run one server at a time on an unused loopback port 8765, disable the scheduler and use separate WebView2 data directories. Set `COS_NO_AUTOSTART=1` and point `COS_BIN` to a test-only token bridge returning the same synthetic token used by the isolated server. The test bridge does not exercise Windows credential storage.
+
+Live mailbox sync through Rust, full desktop interaction, production startup, update trust and the installer lifecycle remain untested. The installed app still uses the reference backend.
+
+The candidate Python suite recorded 2,829 passes, 58 skips and two failures. The 28 comparisons skipped without explicit executable paths ran separately above. The OpenAPI mismatch reproduced the reference failure. One MSI preflight updater case returned 1603 on a repeated close request. All 18 tests in `tests/test_msi_preflight.py` passed when rerun separately. The cause of the intermittent failure is unresolved.
