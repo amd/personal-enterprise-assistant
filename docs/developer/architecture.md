@@ -10,6 +10,8 @@ for the briefing. Chat can explain a priority using its source items. Users can 
 complete tasks and review proposed calendar changes. The service records briefing latency
 and model usage per run.
 
+This guide describes both the current reference implementation and the proposed Rust replacement design for issue [#103](https://github.com/amd/chief-of-staff/issues/103). The reference behavior remains authoritative until its Rust replacement has recorded parity evidence. The full migration contract and scenario inventory are in [Rust backend parity specification](rust_backend_spec.md) and [Rust backend test matrix](rust_backend_test_matrix.md).
+
 ```mermaid
 flowchart LR
     Sources[Configured sources] --> Sync[Collect, group and rank]
@@ -23,11 +25,41 @@ flowchart LR
     Chat <--> Lemonade
 ```
 
-## How it works
+## Rust replacement architecture
+
+The replacement retains the product boundaries in the diagram above. The desktop continues to use the local API, and the `cos` CLI and service use the same backend services. SQLite remains the local source of truth. Rust changes the implementation behind these boundaries while preserving the UI, public API, CLI, installer, and deployment-profile contract.
+
+```mermaid
+flowchart TB
+    Desktop[Unchanged Tauri and React desktop] --> Api[Local API]
+    Cli[cos and cosw launchers] --> CliLayer[CLI translation]
+    Api --> Services[Shared backend services]
+    CliLayer --> Services
+    Services --> Domain[Portable domain rules]
+    Services --> Storage[SQLite storage and migrations]
+    Services --> Connectors[Connectors and sync]
+    Services --> Agent[Models, chat, tools, and approvals]
+    Services --> Search[Search and indexing]
+    Services --> Platform[Platform interfaces]
+    Platform --> Windows[Windows adapters]
+    Storage --> Database[(Existing local SQLite data)]
+    Connectors --> Sources[Connected sources]
+    Agent --> Lemonade[Lemonade and cloud providers]
+```
+
+The `backend/` workspace begins with the `cos-backend` package. Its portable library owns domain rules, storage, service orchestration, API, CLI, connectors, models, agent behavior, search, and scheduling. The executable launchers call the same library. Platform code sits behind small interfaces for paths, credentials, process ownership, logon startup, clock and scheduling hooks, installer layout, and diagnostics. The Windows adapter implements the current product requirements without putting platform choices into domain rules.
+
+The first vertical slice proves only a seeded read-only task path using portable domain and SQLite components. It then compares selected public API behavior. It grows through deterministic task ingestion on Windows before connected workflows, agent behavior, and packaging. Each slice starts with a reference observation and a failing Rust test, then records comparison evidence after the focused regression passes.
+
+SQLite migration remains forward-only and atomic. Rust may not write a populated reference database until fixtures demonstrate opening it, preserving its data, recovering from an injected migration failure, and preserving user-owned task fields through resync. Existing credentials, chats, and pending approvals need explicit compatibility evidence before their writers are replaced.
+
+Windows is the required integration target for this issue. The core stays portable through the adapter boundary. Future support for another operating system needs its own implementation and validation work.
+
+## Reference implementation
 
 A fixed LangGraph pipeline runs each morning at 7am local (24h lookback, 72h on
 Mondays): it fans out across every configured source, deduplicates what it finds,
-extracts and ranks tasks, and composes a briefing. A DeepAgents conversation agent
+extracts and ranks tasks, and composes a briefing. A LangChain conversation agent built with `create_agent` and LangGraph checkpoints
 then answers questions about it and can propose calendar changes.
 
 A lighter pass (`task_refresh_minutes`, 30 by default) fetches, classifies, extracts

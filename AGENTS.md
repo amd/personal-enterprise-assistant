@@ -1,6 +1,6 @@
 # Working on Chief of Staff
 
-Chief of Staff turns activity from connected accounts into a daily briefing and a task list. The Windows app and the `cos` CLI share the same Python pipeline and SQLite store. Start with the [user workflow](README.md) or the [architecture](docs/developer/architecture.md).
+Chief of Staff turns activity from connected accounts into a daily briefing and a task list. The current reference app and `cos` CLI share the Python pipeline and SQLite store. The target architecture is documented in [Architecture](docs/developer/architecture.md). Start with the [user workflow](README.md) or the architecture guide.
 
 ## How to work
 
@@ -10,6 +10,20 @@ Chief of Staff turns activity from connected accounts into a daily briefing and 
 4. **Keep the change focused.** Make the smallest complete change. Include only the supporting work it needs. Leave out unrelated cleanup and abstractions for hypothetical uses.
 5. **Check the result.** Exercise the affected workflow and a likely failure case. Inspect visual changes in the running app. For performance claims, compare the same workload on the same hardware before and after. Review the whole diff.
 6. **Report what you verified.** Summarize the change, which checks passed, failed or skipped, and what remains untested. Distinguish simulated tests from live runs.
+
+## Rust backend rewrite workflow
+
+These rules apply to work for issue [#103](https://github.com/amd/chief-of-staff/issues/103). The issue, [Rust backend parity specification](docs/developer/rust_backend_spec.md), [Rust backend test matrix](docs/developer/rust_backend_test_matrix.md), and [Windows parity procedure](docs/developer/windows_parity.md) are the shared scope and evidence record.
+
+1. Compare against the fixed reference revision `33b418cb9631dee48584fcd0e5996a55d6993596` until the issue documentation records an approved replacement reference. Keep known reference failures separate from Rust failures.
+2. Assign each contributor a defined scenario and exclusive files or worktree. Report changed artifacts, commands, evidence, remaining gaps, and `PASS`, `BLOCKED`, or `FAILED`.
+3. Start every behavior change with a reference observation and a failing Rust unit, integration, or contract test. Implement the smallest behavior that passes, then run focused regressions before continuing.
+4. Run reference and Rust programs against independent copies of the same synthetic data, fixed clock, scripted connector replies, and scripted model replies. Compare normalized HTTP and SSE output, CLI output and exit codes, database invariants, and side effects. Record the revisions, commands, inputs, normalizations, environment, and result in the parity record.
+5. Begin executable integration coverage with Windows task ingestion. Verify first sync, evidence, desktop and CLI task visibility, edit, restart, resync, a second independent item, and isolation of a failed source before expanding the migration.
+6. Keep platform services behind narrow interfaces. Windows remains the required integration target. Do not add platform-specific business rules to portable domain or service code.
+7. Preserve the existing desktop API token bridge, local API security checks, public REST and CLI contracts, SQLite data, calendar approval boundary, MSI upgrade identity, signed updater metadata and trust, and deployment-profile wrapper behavior unless the issue records an approved deviation.
+8. Do not use real accounts, real credentials, user data, or a real installation in automated tests. Mark authorized live connector checks separately as untested until evidence is recorded.
+9. Use one aggregate draft pull request for the issue. Do not merge or enable auto-merge. Keep unrelated feature work out of its commits.
 
 ## Where to start
 
