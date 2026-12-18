@@ -59,9 +59,9 @@ Each completed row records the reference and Rust revisions, fixture name and ch
 | --- | --- | --- | --- | --- |
 | Replay normalized mail, edit with the CLI, restart, replay and ingest a second message | Python collection | Rust ingestion and CLI | Passed | [Windows run](windows_parity.md#windows-checkpoint-on-2026-12-18) |
 | Show both resulting task titles through the unchanged desktop | Both visible | Both visible, fewer controls overall | Passed | [Display check](windows_parity.md#windows-checkpoint-on-2026-12-18) |
-| First sync with scripted mail produces one task and evidence in the UI and `cos tasks list` | Planned | Planned | Planned | `TBD` |
-| Edit the task, restart, resync, and retain exactly one edited task | Planned | Planned | Planned | `TBD` |
-| Add a second independent message and produce two tasks | Planned | Planned | Planned | `TBD` |
+| First sync with scripted mail produces one task and evidence in the UI and `cos tasks list` | One task and source excerpt | One task and source excerpt | Passed | [Simulated desktop run](windows_parity.md#manual-sync-on-2026-12-18) |
+| Edit the task, restart, resync, and retain exactly one edited task | One edited task with title lock | One edited task with title lock | Passed | [Simulated desktop run](windows_parity.md#manual-sync-on-2026-12-18) |
+| Add a second independent message and produce two tasks | Two tasks and distinct excerpts | Two tasks and distinct excerpts | Passed | [Simulated desktop run](windows_parity.md#manual-sync-on-2026-12-18) |
 | One source fails while healthy sources still update | Planned | Planned | Planned | `TBD` |
 | First-sync gate blocks scheduled work until an explicit start | Planned | Planned | Planned | `TBD` |
 

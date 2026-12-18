@@ -58,10 +58,29 @@ The [candidate implementation](https://github.com/amd/chief-of-staff/commit/c435
 
 The replay created one task, preserved the edited title across a replay and fresh process, and produced two tasks on the next independent message. The comparison covered stable keys, content hashes, item revision numbers, evidence links, intent, status, title, title lock, detail, priority and project. A separate Rust test exercised a failed source alongside a healthy one. A failing migration test verified rollback of schema, data and migration version.
 
-On the first host, the unchanged release desktop displayed both “Review the project plan” and “User wording” with each backend. Windows UI Automation found both names in both runs. The task API and both CLIs reported two tasks. The accessible control counts differed, 87 with Python and 65 with Rust. This check covered task visibility only. It did not click through first sync or verify every control.
+On the first host, the unchanged release desktop displayed both `Review the project plan` and `User wording` with each backend. Windows UI Automation found both names in both runs. The task API and both CLIs reported two tasks. The accessible control counts differed, 87 with Python and 65 with Rust. This check covered task visibility only. It did not click through first sync or verify every control.
 
 To repeat the display check, use copies of `reference.db` and `cos-v2.db` from the two-sync test as the respective `cos-v2.db` files in separate test directories. Build the reference shell with the updater public key from packaging, empty endpoints and no bundle. An unconfigured release build exits during updater initialization. Run one server at a time on an unused loopback port 8765, disable the scheduler and use separate WebView2 data directories. Set `COS_NO_AUTOSTART=1` and point `COS_BIN` to a test-only token bridge returning the same synthetic token used by the isolated server. The test bridge does not exercise Windows credential storage.
 
 Live mailbox sync through Rust, full desktop interaction, production startup, update trust and the installer lifecycle remain untested. The installed app still uses the reference backend.
 
 The candidate Python suite recorded 2,829 passes, 58 skips and two failures. The 28 comparisons skipped without explicit executable paths ran separately above. The OpenAPI mismatch reproduced the reference failure. One MSI preflight updater case returned 1603 on a repeated close request. All 18 tests in `tests/test_msi_preflight.py` passed when rerun separately. The cause of the intermittent failure is unresolved.
+
+## Manual sync on 2026-12-18
+
+The [manual sync candidate](https://github.com/amd/chief-of-staff/commit/cba9092c6bfd817fe99882bfbf0acda9098fcfa5) passed 35 checks in `tests/test_rust_parity.py` on each Windows host. These include direct comparisons and candidate-only lifecycle and failure tests. The second host also passed 24 simulated reference tests, for 59 total. All 33 Rust tests passed on the first host, along with formatting, Clippy with warnings denied and Ruff. The full Python suite figures above apply to the earlier checkpoint.
+
+| Input or executable | SHA-256 of the tested Windows file |
+| --- | --- |
+| `tests/test_rust_parity.py` | `0f2888bb3920805b4dc69717a24b673d180c7a722cdbbfd8c2dbc38330d6dd29` |
+| `cos.exe` | `298dca0e85f328230eb95984aa6f419f0033f7b59ab2a74d1149d8411459e2c0` |
+| `parity_server.exe` | `864ab9d492ee2727b79abaa4eb74d97b99ba8e24166ee04f81ec7f7dc0af1161` |
+| `replay.exe` | `b39f4ea2bc0202b3ea90f82582c262eb26d319f6e46d0c145ea4258f9d1547f5` |
+
+On the first host, run the unchanged release shell with the isolation settings above and two fresh databases. Use `InboxGraph` and `DeterministicRouter` in the reference scheduler's collection callback. For Rust, pass `--snapshot <file>` to the parity server and use the three JSON strings returned by `captured_inbox`, in order, replacing the file between runs. The callback consumes already normalized messages and scripted proposals. It does not implement mailbox access, lookback filtering or model dispatch.
+
+1. Invoke **Start first sync** with Windows UI Automation. Both desktops went from zero tasks to one, with the source excerpt, one source, the explanation and priority 82. Both CLIs showed `69e79aa5` with the title `Review the project plan`.
+2. Close the shell and service. Run `cos tasks edit 69e79aa5 --value "User wording"` with the respective CLI and restart. Choose **Sync** and **Last 8 hours**. Both databases recorded the repeat sighting. The UI and CLI retained one edited task and the title lock stayed set.
+3. Add the second message and repeat the desktop sync. Both desktops showed both source excerpts. Both CLIs listed `9abb2c8a` followed by `69e79aa5`. The database priorities were 97 and 82. The original title lock survived. Compare sighting changes within each database because the test drivers assign different run IDs.
+
+The initial Rust run hid the first-sync action when the activity request returned 404. Reading stored sync stages fixed that failure. The first hand-built snapshot also omitted the model explanation. Reusing the reference fixture restored it. The tests now check the first-sync marker, refusal without a source, started and finished events, idle status on completion, and recovery from a failing callback. Production stage recording, complete event metrics, progress, scheduling, failure visibility with mixed sources and live Rust mailbox sync remain unverified.
