@@ -212,6 +212,50 @@ class TestTaskProject:
 
 
 class TestTaskHandles:
+    def test_upgrade_randomizes_only_sequential_ids_and_preserves_chat_refs(
+        self, tmp_path, monkeypatch
+    ):
+        import json
+        from shutil import copyfile
+
+        from chief_of_staff.agent.tools.read import build_read_tools
+        from chief_of_staff.storage.migrate import MIGRATIONS_DIR
+
+        db = connect(tmp_path / "upgrade.db")
+        for path in MIGRATIONS_DIR.glob("*.sql"):
+            if int(path.name[:3]) < 30:
+                copyfile(path, tmp_path / path.name)
+        migrate(db, tmp_path)
+        tasks = TasksRepo(db)
+        for key, handle in [("first", "T001"), ("second", "B957"), ("third", None)]:
+            db.execute(
+                """INSERT INTO tasks (task_key, cluster_key, intent, title, handle,
+                                      created_run, created_at, last_agent_run, last_refreshed_at,
+                                      last_evidence_at)
+                   VALUES (?, ?, 'do', 'Example', ?, 'r', 'now', 'r', 'now', 'now')""",
+                (task_key(key, Intent.DO), key, handle),
+            )
+            if handle:
+                db.execute(
+                    "INSERT INTO task_handle_registry VALUES (?, ?)",
+                    (handle, task_key(key, Intent.DO)),
+                )
+        candidates = iter(["T001", "B957", "R841", "G357"])
+        monkeypatch.setattr(
+            TasksRepo, "_handle_candidate", staticmethod(lambda _: next(candidates))
+        )
+        key = task_key("first", Intent.DO)
+        migrate(db)
+        assert tasks.get(key)["handle"] == "R841"
+        assert tasks.get_by_handle("t001")["task_key"] == key
+        assert tasks.get_by_handle("B957")["task_key"] == task_key("second", Intent.DO)
+        assert tasks.get_by_handle("G357")["task_key"] == task_key("third", Intent.DO)
+        get_task = next(t for t in build_read_tools(db) if t.name == "get_task")
+        assert json.loads(get_task.invoke({"task_key": "T001"}))["handle"] == "R841"
+        db.execute("DELETE FROM tasks WHERE task_key = ?", (key,))
+        tasks.upsert_many([Candidate("first", Intent.DO, "First")], run_id="again")
+        assert tasks.get(key)["handle"] == "R841"
+
     def test_new_tasks_get_a_stable_case_insensitive_handle(self, tasks):
         key = _task(tasks)
         row = tasks.get(key)

@@ -6,7 +6,7 @@ Use the left pane to search or browse tasks. Select a task to see its details an
 
 ## Act on a task
 
-Each project automatically receives a random four-character ID that stays the same when you rename it. Find it under the project name in Tasks or in Settings > Projects, including projects without open tasks. Say “T123 belongs to 7K2M” or “Move T123 to 7K2M” to assign a task. The task keeps its ID. Say “Move T123 to Unfiled” to remove the assignment.
+Each project automatically receives a random four-character ID that stays the same when you rename it. Find it under the project name in Tasks or in Settings > Projects, including projects without open tasks. Say “T123 belongs to 7K2M” or “Move T123 to 7K2M” to assign a task. Task IDs are random and independent of the project. Moving a task keeps its ID. Earlier sequential IDs still work in chat. Say “Move T123 to Unfiled” to remove the assignment.
 
 Say “Add a note to this task” followed by the new information to keep existing notes and add a fact. Use “Update the note” to correct an existing fact.
 

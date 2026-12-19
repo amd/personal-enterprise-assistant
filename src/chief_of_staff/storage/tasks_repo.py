@@ -157,7 +157,9 @@ class TasksRepo:
     def get_by_handle(self, handle: str) -> sqlite3.Row | None:
         """Look up a short human-facing handle case-insensitively."""
         row: sqlite3.Row | None = self._conn.execute(
-            "SELECT * FROM tasks WHERE lower(handle) = lower(?)", (handle.strip(),)
+            "SELECT * FROM tasks WHERE lower(handle) = lower(?1) OR task_key IN "
+            "(SELECT task_key FROM task_handle_registry WHERE handle = ?1 AND is_alias = 1)",
+            (handle.strip(),),
         ).fetchone()
         return row
 
@@ -285,10 +287,22 @@ class TasksRepo:
         )
         self._record(key, "created", None, candidate.title, actor="agent", run_id=run_id)
 
+    def backfill_random_handles(self) -> None:
+        """Replace sequential IDs and fill gaps left by older writers."""
+        rows = self._conn.execute(
+            "SELECT task_key FROM tasks WHERE handle IS NULL OR task_key IN "
+            "(SELECT task_key FROM task_handle_registry WHERE is_alias = 1) ORDER BY rowid"
+        ).fetchall()
+        for row in rows:
+            key = row["task_key"]
+            self._conn.execute(
+                "UPDATE tasks SET handle = ? WHERE task_key = ?", (self._allocate_handle(key), key)
+            )
+
     def _allocate_handle(self, key: str) -> str:
         """Reserve a permanent opaque handle and retry database collisions."""
         existing = self._conn.execute(
-            "SELECT handle FROM task_handle_registry WHERE task_key = ?", (key,)
+            "SELECT handle FROM task_handle_registry WHERE task_key = ? AND is_alias = 0", (key,)
         ).fetchone()
         if existing is not None:
             return str(existing["handle"])
@@ -301,7 +315,8 @@ class TasksRepo:
                 )
             except sqlite3.IntegrityError:
                 existing = self._conn.execute(
-                    "SELECT handle FROM task_handle_registry WHERE task_key = ?", (key,)
+                    "SELECT handle FROM task_handle_registry WHERE task_key = ? AND is_alias = 0",
+                    (key,),
                 ).fetchone()
                 if existing is not None:
                     return str(existing["handle"])

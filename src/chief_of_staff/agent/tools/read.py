@@ -185,9 +185,10 @@ def build_read_tools(
             SELECT t.*, p.name AS project_name
               FROM tasks t
               LEFT JOIN projects p ON p.project_key = t.project_key
-             WHERE t.task_key = ? OR lower(t.handle) = lower(?)
+             WHERE t.task_key = ?1 OR lower(t.handle) = lower(?1)
+                OR t.task_key = (SELECT task_key FROM task_handle_registry WHERE handle = ?1)
             """,
-            (task_key, task_key),
+            (task_key,),
         )
         if row is None:
             return json.dumps({"error": "No such task."})

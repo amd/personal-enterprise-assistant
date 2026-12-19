@@ -186,6 +186,10 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
                         "UPDATE projects SET handle = ? WHERE project_key = ?",
                         (new_project_handle(conn), row["project_key"]),
                     )
+            if migration.name == "random_task_handles":
+                from .tasks_repo import TasksRepo
+
+                TasksRepo(conn).backfill_random_handles()
             conn.execute(
                 "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
                 (migration.version, migration.name, isoformat(utc_now())),
