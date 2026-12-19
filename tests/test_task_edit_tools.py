@@ -96,7 +96,26 @@ def test_add_note_extends_focused_task_once_and_preserves_the_source(tmp_path):
     assert notes.for_scope("task", second) == []
     assert notes.for_scope("personal", "") == []
 
+    handle = tasks.get(first)["handle"]
+    named = f"{handle} needs to have a note added to it. Just note down that review is Friday."
+    for message in (
+        f"Does {handle} need a note?",
+        f"{handle} needs a note added if approved.",
+        f"{handle} needs a note added?",
+        f"{handle} does not need a note added.",
+        f'"{named}"',
+        f"{handle} needs a note added. Also check {tasks.get(second)['handle']}.",
+    ):
+        assert "error" in save(message)
+    assert "error" in save(named, key=second)
+    assert "error" in save(named, scope="personal")
+    assert "error" in save(named, scope="project")
+    assert notes.for_scope("task", first) == [original]
+
     expected = "Draft ready.\nReview on Friday."
+    assert save(named)["content"] == expected
+    assert save(f"Task {handle}, please add a note that review is Friday.")["content"] == expected
+    assert save(f"{handle} needs a note added: review is Friday.")["content"] == expected
     assert save(request)["content"] == expected
     assert save("Could you please add a note to this task?")["content"] == expected
     assert "error" in save(request, content="x" * 1200)
