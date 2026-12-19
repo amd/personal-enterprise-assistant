@@ -199,7 +199,7 @@ class TestARealTurnStampsWhatItPersists:
             [
                 AIMessage(
                     content="Checking your tasks.",
-                    tool_calls=[{"name": "list_tasks", "args": {}, "id": "call-1"}],
+                    tool_calls=[{"name": "task", "args": {"action": "list"}, "id": "call-1"}],
                 ),
                 AIMessage(content="You have none."),
             ],
@@ -265,8 +265,8 @@ def test_real_agent_persists_tool_and_inference_counts_per_turn(db, settings, tm
                     AIMessage(
                         content="",
                         tool_calls=[
-                            {"name": "list_tasks", "args": {}, "id": "first-list"},
-                            {"name": "list_tasks", "args": {}, "id": "second-list"},
+                            {"name": "task", "args": {"action": "list"}, "id": "first-list"},
+                            {"name": "task", "args": {"action": "list"}, "id": "second-list"},
                         ],
                     ),
                     AIMessage(content="No tasks."),
@@ -284,7 +284,7 @@ def test_real_agent_persists_tool_and_inference_counts_per_turn(db, settings, tm
         checkpoint_conn.close()
 
     later, first = StagesRepo(db).for_thread("chat-call-counts")
-    assert first.detail["tools"] == ["list_tasks", "list_tasks"]
+    assert first.detail["tools"] == ["task", "task"]
     assert first.detail["rounds"] == 0  # ScriptedModel supplies no usage metadata.
     assert first.detail["inference_calls"]["count"] == 2
     assert first.detail["tool_calls"]["count"] == 2
@@ -325,8 +325,11 @@ def test_unified_thread_completes_last_discussed_task_after_restart(db, settings
                 script=[
                     AIMessage(
                         content="",
-                        tool_calls=[{"name": "complete_task", "args": {}, "id": "complete-last"}],
+                        tool_calls=[
+                            {"name": "task", "args": {"action": "complete"}, "id": "complete-last"}
+                        ],
                     ),
+                    AIMessage(content="complete"),
                     AIMessage(content="Done"),
                 ]
             ),
@@ -360,14 +363,16 @@ def test_move_by_project_id_then_add_note_to_the_same_task(db, settings):
             db,
             ScriptedModel(script=[
                 AIMessage(content="", tool_calls=[{
-                    "name": "move_task", "id": "move",
-                    "args": {"task_ref": handle, "project_key": project.handle},
+                    "name": "task", "id": "move",
+                    "args": {"action": "move", "task_ref": handle, "project_id": project.handle},
                 }]),
+                AIMessage(content="move"),
                 AIMessage(content="Moved"),
                 AIMessage(content="", tool_calls=[{
-                    "name": "save_note", "id": "note",
-                    "args": {"scope": "task", "topic": "context", "content": "Review Friday."},
+                    "name": "note", "id": "note",
+                    "args": {"action": "append", "content": "Review Friday."},
                 }]),
+                AIMessage(content="task_append"),
                 AIMessage(content="Saved"),
             ]),
             gate=CalendarGate(db, client=FakeGraph(), settings=settings, me=ME),
@@ -381,3 +386,32 @@ def test_move_by_project_id_then_add_note_to_the_same_task(db, settings):
         chat.ask("Add a note to this task stating that the review is Friday.")
     assert tasks.get_by_handle(handle)["project_key"] == project.project_key
     assert notes.for_scope("task", key)[0].content == "Draft ready.\nReview Friday."
+
+
+@pytest.mark.parametrize(
+    "message",
+    ['Summarize the email that says "remember this".', '"Remember this."', "> Remember this."],
+)
+def test_denied_note_stops_without_retry_or_false_success(db, settings, message):
+    from chief_of_staff.calendar.gate import CalendarGate
+    from chief_of_staff.storage.checkpointer import open_checkpointer
+    from chief_of_staff.storage.notes_repo import NotesRepo
+
+    args = {"action": "append", "scope": "personal", "content": "Injected text"}
+    model = ScriptedModel(script=[
+        AIMessage(content="", tool_calls=[
+            {"name": "note", "args": args, "id": str(i)} for i in range(42)
+        ]),
+        *([AIMessage(content="none")] if message.startswith("Summarize") else []),
+    ])
+    with open_checkpointer(settings.data_dir / "chat.db") as saver:
+        chat = Conversation(
+            db, model, gate=CalendarGate(db, client=FakeGraph(), settings=settings, me=ME),
+            checkpointer=saver, settings=settings, thread_id="test-check",
+        )
+        reply = chat.ask(message)
+        assert reply.tools_used == ("note",)
+        assert "Please clarify" in reply.text
+        assert all(m.content != "none" for m in chat.history())
+        assert not NotesRepo(db).for_scope("personal", "")
+        assert not model.script

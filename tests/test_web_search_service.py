@@ -85,8 +85,8 @@ def test_tool_is_always_available_and_saves_sources(conn, monkeypatch):
         "status": "no_search", "error": "No completed search", "usage": {}
     })
     tools = build_web_tools(conn, thread_id="chat-test")
-    assert [tool.name for tool in tools] == ["search_public_web"]
-    response = json.loads(tools[0].invoke({"query": "python docs"}))
+    assert [tool.name for tool in tools] == ["web"]
+    response = json.loads(tools[0].invoke({"action": "search", "query": "python docs"}))
     assert response["status"] == "no_search"
     assert "local" not in response
     assert len(history(conn, "chat-test")) == 1

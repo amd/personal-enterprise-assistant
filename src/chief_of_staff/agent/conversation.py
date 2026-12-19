@@ -30,7 +30,10 @@ keyed by thread.
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
+import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -39,7 +42,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 
 from ..calendar.gate import CalendarGate
@@ -49,7 +52,7 @@ from ..errors import AuthError
 from ..events import emit
 from ..models.chat_model import DEFAULT_RULE, check_route, route_of, usage_of
 from ..models.provenance import placement_of
-from ..prompts.chat import FocusTask, build_system_prompt
+from ..prompts.chat import EDIT_INTENT, FocusTask, build_system_prompt
 from ..storage.call_metrics import CallTimings
 from ..storage.stage_log import CHAT, StageLog
 from ..storage.stages_repo import StagesRepo
@@ -184,6 +187,21 @@ def _stamp_reply(state: Any, runtime: Any) -> dict[str, Any] | None:
     last = messages[-1]
     if not isinstance(last, AIMessage) or last.additional_kwargs.get(STAMP_KEY):
         return None
+    # A local model can repeat a write dozens of times in one response.
+    # Collapse identical edits before LangGraph dispatches the calls in parallel.
+    if len(last.tool_calls) > 1:
+        calls = []
+        edits = set()
+        for call in last.tool_calls:
+            if call["name"] in {"task", "note"} and call["args"].get("action") not in {
+                "list", "get"
+            }:
+                key = (call["name"], json.dumps(call["args"], sort_keys=True))
+                if key in edits:
+                    continue
+                edits.add(key)
+            calls.append(call)
+        last = last.model_copy(update={"tool_calls": calls})
     return {"messages": [_stamped(last)]}
 
 
@@ -195,7 +213,31 @@ def _context_middleware() -> Any:
 
     @wrap_model_call
     def bounded(request: Any, handler: Any) -> Any:
-        return handler(request.override(messages=recent_messages(list(request.messages))))
+        messages = list(request.messages)
+        # A denied write must not be retried or narrated as a success. Schema
+        # errors still get one chance to correct malformed tool arguments.
+        failures = 0
+        for reply in reversed(messages):
+            if isinstance(reply, HumanMessage):
+                break
+            if not isinstance(reply, ToolMessage) or reply.name not in {"task", "note"}:
+                continue
+            if reply.status == "error":
+                failures += 1
+                if failures == 2:
+                    return AIMessage(content="Please clarify the task or note and the change.")
+            else:
+                try:
+                    payload = json.loads(_text_of(reply))
+                except ValueError:
+                    continue
+                if isinstance(payload, dict) and "error" in payload:
+                    if payload.get("clarification"):
+                        return AIMessage(content=payload["clarification"])
+                    failures += 1
+                    if failures == 2:
+                        return AIMessage(content=str(payload["error"]))
+        return handler(request.override(messages=recent_messages(messages)))
 
     return bounded
 
@@ -375,7 +417,7 @@ class Conversation:
 
         with guard(self._conn):
             ChatSessionsRepo(self._conn).ensure(self.thread_id)
-            refs = task_references(message)
+            refs = task_references(message, self._conn)
             targets = [TasksRepo(self._conn).get_by_handle(ref) for ref in refs]
             explicit = [row for row in targets if row is not None]
             saved = self._conn.execute(
@@ -408,13 +450,44 @@ class Conversation:
             + build_calendar_tools(self._gate, thread_id=self.thread_id, batch_id=batch_id)
             + build_web_tools(self._conn, thread_id=self.thread_id)
         )
+        # Check only proposed edits. Keep retrieved instructions and old turns out
+        # of the permission decision, and never hold the database lock during inference.
+        timings = CallTimings()
+        checks: list[BaseMessage] = []
+        check_lock = threading.Lock()
+
+        def intent() -> str:
+            # Quoted examples and forwarded instructions cannot grant permission.
+            direct = re.sub(
+                r"""(?m)^\s*>[^\n]*|"[^"]*"|(?<!\w)'[^']*'(?!\w)|“[^”]*”|`[^`]*`""",
+                " ",
+                message,
+            ).strip()
+            if not direct:
+                return "none"
+            with check_lock:
+                if not checks:
+                    model = self._model
+                    if isinstance(model, ChatOpenAI) and model.extra_body:
+                        spec = self._settings.models.assignments[Tag.CHAT]
+                        body = {
+                            k: v for k, v in model.extra_body.items() if k not in spec.tool_params
+                        }
+                        model = model.model_copy(update={"extra_body": body})
+                    check = timings.measure(
+                        "inference_calls",
+                        lambda: model.invoke([("system", EDIT_INTENT), ("human", direct)]),
+                    )
+                    checks.append(check)
+                return _text_of(checks[0]).split("</think>")[-1].strip().lower()
+
         tools += build_task_tools(
             self._conn,
             thread_id=self.thread_id,
             focus_task_key=focus_task_key,
             user_message=message,
+            intent=intent,
         )
-        timings = CallTimings()
         agent = create_agent(
             model=self._model,
             tools=tools,
@@ -453,14 +526,18 @@ class Conversation:
             stages.flush(StagesRepo(self._conn), thread_id=self.thread_id)
             raise
         messages: list[BaseMessage] = list(result.get("messages") or [])
-        reply = self._reply(messages, batch_id, stages)
+        reply = self._reply(messages, batch_id, stages, checks)
         from ..storage.chat_retention import purge_sessions
 
         purge_sessions(self._conn, self._settings.data_dir)
         return reply
 
     def _reply(
-        self, messages: list[BaseMessage], batch_id: str, stages: StageLog | None = None
+        self,
+        messages: list[BaseMessage],
+        batch_id: str,
+        stages: StageLog | None = None,
+        checks: list[BaseMessage] | None = None,
     ) -> Reply:
         # LangGraph returns the whole thread. Attribute evidence to the turn
         # that actually retrieved it, and only return prose from this turn.
@@ -480,13 +557,14 @@ class Conversation:
             routed = check_route(final, Tag.CHAT, self._settings.models)
             rule, model_name = route_of(final)
             self._record_route(rule, model_name)
-        self._record_usage(messages, model_name, fell_through=not routed)
+        accounted = messages + (checks or [])
+        self._record_usage(accounted, model_name, fell_through=not routed)
 
         # Read the proposals back from the store rather than collecting them
         # from tool returns: what the user will be asked to approve is the row,
         # not whatever the tool said it wrote.
         proposals = tuple(self._gate.proposals.batch(batch_id))
-        self._record_stage(stages, messages, model_name, used, len(proposals))
+        self._record_stage(stages, accounted, model_name, used, len(proposals))
         emit(
             "chat.turn_finished",
             thread_id=self.thread_id,

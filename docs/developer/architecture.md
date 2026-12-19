@@ -57,10 +57,23 @@ skill clients call `sys.exit(1)` on HTTP errors. Failure becomes graph state.
 hash of model output. User-owned columns (`status`, `suppressed`,
 the `*_locked` flags) are not named in any resync statement.
 
-**No calendar write reaches Outlook without explicit approval.** The agent only sees
-`propose_*` tools; the functions that call Graph are private to `calendar/gate.py`,
-enforced by an AST-walking test. Untrusted mail and Jira text shares a context with
-those tools, so this is a security boundary.
+**No calendar write reaches Outlook without explicit approval.** Chat can read meetings and propose changes. Only `calendar/gate.py` can apply approved proposals through Graph. An import boundary test enforces that restriction.
+
+## Chat tools
+
+The model chooses a tool by area and supplies its required `action`. The schemas and [chat prompt](../../src/chief_of_staff/prompts/chat.py) describe each operation. [Tool tests](../../tests/test_agent_tools.py) check the complete list.
+
+| Tool | Actions | Purpose |
+| --- | --- | --- |
+| `task` | `list`, `get`, `edit`, `complete`, `move` | Read tasks and evidence, edit one title, detail, priority or due date, mark a task done or change its project. |
+| `note` | `get`, `append`, `replace` | Read task, project or personal notes, add a fact or replace a whole topic. |
+| `activity` | `search`, `recent` | Search synced items by relevance or list them by time window, source and author. |
+| `calendar` | `upcoming`, `pending` | Read upcoming events or proposals awaiting approval. |
+| `propose_calendar` | `create`, `update`, `cancel` | Propose a meeting or a change to an existing event. |
+| `briefing` | `latest` | Read the latest briefing and source status. |
+| `web` | `search` | Send a public query to hosted search. |
+
+For a proposed task or note write, chat checks the current request with a separate model call that excludes retrieved evidence, tools and prior turns. It reuses the result within the turn. The backend checks the action, scope and target before writing. Intent classification is probabilistic, and an ambiguous request may require clarification.
 
 ## Where the data lives
 

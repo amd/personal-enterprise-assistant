@@ -128,8 +128,8 @@ class NotesRepo:
         found.extend(self.for_scope(TASK, task_key, limit=limit_per_scope))
         return sorted(found, key=lambda note: (note.source_at, note.id), reverse=True)
 
-    def append_task_note(
-        self, task_key: str, topic: str, content: str, source_ref: str
+    def write_from_chat(
+        self, scope: str, key: str, topic: str, content: str, source_ref: str, *, replace: bool
     ) -> SavedNote:
         """Keep the existing topic and its attribution when chat adds a fact."""
         topic = self._topic(topic)
@@ -137,13 +137,15 @@ class NotesRepo:
         if not addition:
             raise ValueError("A note needs content.")
         with transaction(self._conn):
-            notes = self.for_scope(TASK, task_key)
+            notes = self.for_scope(scope, key)
             current = next((n for n in notes if n.topic == topic), None)
             if current is None:
-                return self.upsert(TASK, task_key, topic, addition, source_ref)
-            if addition in current.content.splitlines() or addition == current.content:
+                return self.upsert(scope, key, topic, addition, source_ref)
+            if addition == current.content or (
+                not replace and addition in current.content.splitlines()
+            ):
                 return current
-            merged = f"{current.content}\n{addition}"
+            merged = addition if replace else f"{current.content}\n{addition}"
             updated = self.edit_from_user(current, merged, current.updated_at)
             if updated is None:
                 raise ValueError("The note changed. Please try again.")

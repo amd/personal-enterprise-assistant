@@ -4,7 +4,7 @@ Public web search requires a compatible, configured gateway with access to hoste
 search. A standard installation without a gateway can still search local work.
 When hosted search is unavailable, the app reports that on the reply.
 
-Ask in the normal task chat. The agent automatically uses `search_public_web`
+Ask in the normal task chat. The agent automatically uses the `web` tool with `action="search"`
 for public research, current public facts, and public examples. There is no
 separate prompt, search panel, mode, or button. A small status beside the reply
 says **Searched the web** or **Web search unavailable**, based on the actual tool

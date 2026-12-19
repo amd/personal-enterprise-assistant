@@ -51,7 +51,7 @@ function ChatBubble({ message }: { message: ChatMessage }) {
     );
   }
 
-  const localTools = (message.toolsUsed ?? []).filter((tool) => tool !== "search_public_web");
+  const localTools = (message.toolsUsed ?? []).filter((tool) => tool !== "search_public_web" && tool !== "web");
 
   return (
     <div className="space-y-2">
@@ -95,6 +95,13 @@ function ChatBubble({ message }: { message: ChatMessage }) {
 }
 
 const TOOL_LABELS: Record<string, string> = {
+  task: "tasks",
+  note: "notes",
+  activity: "synced activity",
+  calendar: "calendar",
+  briefing: "briefing",
+  propose_calendar: "calendar proposal",
+  // Older conversations retain the original tool names.
   list_tasks: "checked your tasks",
   get_task: "read a task's evidence",
   search_items: "searched your items",

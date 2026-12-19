@@ -218,7 +218,7 @@ class TestTaskHandles:
         import json
         from shutil import copyfile
 
-        from chief_of_staff.agent.tools.read import build_read_tools
+        from chief_of_staff.agent.tools.read import get_task
         from chief_of_staff.storage.migrate import MIGRATIONS_DIR
 
         db = connect(tmp_path / "upgrade.db")
@@ -250,8 +250,7 @@ class TestTaskHandles:
         assert tasks.get_by_handle("t001")["task_key"] == key
         assert tasks.get_by_handle("B957")["task_key"] == task_key("second", Intent.DO)
         assert tasks.get_by_handle("G357")["task_key"] == task_key("third", Intent.DO)
-        get_task = next(t for t in build_read_tools(db) if t.name == "get_task")
-        assert json.loads(get_task.invoke({"task_key": "T001"}))["handle"] == "R841"
+        assert json.loads(get_task(db, "T001"))["handle"] == "R841"
         db.execute("DELETE FROM tasks WHERE task_key = ?", (key,))
         tasks.upsert_many([Candidate("first", Intent.DO, "First")], run_id="again")
         assert tasks.get(key)["handle"] == "R841"

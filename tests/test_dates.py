@@ -182,21 +182,25 @@ class TestWhatTheAgentSees:
             t.name: t
             for t in build_read_tools(db, backend=build("fts5"))
         }
-        return by_name["search_items"]
+        return by_name["activity"]
 
     def test_a_window_that_matches_nothing_falls_back_and_says_so(self, tools):
         """An empty list reads to the model as "you do not have this", and it
         says so to the user -- which is how a deck sitting in the index came to
         be reported as "not synced yet". The fallback keeps the question
         answerable; the flag keeps the answer honest."""
-        out = json.loads(tools.invoke({"query": "fabric", "after": "2026-10-06"}))
+        out = json.loads(
+            tools.invoke({"action": "search", "query": "fabric", "after": "2026-10-06"})
+        )
         assert [row["item_key"] for row in out] == ["old"]
         assert out[0]["outside_requested_dates"] is True
 
     def test_a_window_that_matches_is_not_flagged(self, tools):
-        out = json.loads(tools.invoke({"query": "fabric", "after": "2026-01-01"}))
+        out = json.loads(
+            tools.invoke({"action": "search", "query": "fabric", "after": "2026-01-01"})
+        )
         assert "outside_requested_dates" not in out[0]
 
     def test_an_unparseable_date_is_reported_rather_than_ignored(self, tools):
-        out = json.loads(tools.invoke({"query": "fabric", "after": "whenever"}))
+        out = json.loads(tools.invoke({"action": "search", "query": "fabric", "after": "whenever"}))
         assert "error" in out

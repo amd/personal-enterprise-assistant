@@ -27,37 +27,40 @@ def test_explicit_handle_overrides_focus_and_unfiled_locks(tmp_path):
         t.name: t
         for t in build_task_tools(
             conn,
+            intent=lambda: "complete",
             thread_id="chat-test",
             focus_task_key=first,
             user_message=f"Mark {row['handle']} complete",
         )
     }
-    tools["complete_task"].invoke({"task_ref": row["handle"].lower()})
+    tools["task"].invoke({"action": "complete", "task_ref": row["handle"].lower()})
     assert repo.get(second)["status"] == "done"
     assert repo.get(first)["status"] == "open"
     tools = {
         t.name: t
         for t in build_task_tools(
             conn,
+            intent=lambda: "move",
             thread_id="chat-test",
             focus_task_key=first,
             user_message="Move it to Unfiled",
         )
     }
-    tools["move_task"].invoke({})
+    tools["task"].invoke({"action": "move", "project_id": "Unfiled"})
     assert repo.get(first)["project_key"] is None
     assert repo.get(first)["project_locked"] == 1
     tools = {
         t.name: t
         for t in build_task_tools(
             conn,
+            intent=lambda: "task_append",
             thread_id="chat-test",
             focus_task_key=first,
             user_message="Remember use stable builds",
         )
     }
-    tools["save_note"].invoke(
-        {"scope": "task", "topic": "decision", "content": "Use stable builds"}
+    tools["note"].invoke(
+        {"action": "append", "scope": "task", "topic": "decision", "content": "Use stable builds"}
     )
     assert NotesRepo(conn).for_scope("task", first)[0].content == "Use stable builds"
 
@@ -73,15 +76,31 @@ def test_add_note_extends_focused_task_once_and_preserves_the_source(tmp_path):
     notes = NotesRepo(conn)
     original = notes.upsert("task", first, "context", "Draft ready.", "mail:example")
 
-    def save(message, *, scope="task", key=first, content="Review on Friday.", topic="context"):
-        tools = build_task_tools(conn, thread_id="test", focus_task_key=first, user_message=message)
-        tool = next(t for t in tools if t.name == "save_note")
+    def save(
+        message,
+        *,
+        scope="task",
+        key=first,
+        content="Review on Friday.",
+        topic="context",
+        action="append",
+        allowed=True,
+    ):
+        tools = build_task_tools(
+            conn,
+            intent=lambda: f"task_{action}" if allowed else "none",
+            thread_id="test",
+            focus_task_key=first,
+            user_message=message,
+        )
+        tool = next(t for t in tools if t.name == "note")
         return json.loads(
             tool.invoke(
                 {
                     "task_ref": tasks.get(key)["handle"],
                     "scope": scope,
                     "topic": topic,
+                    "action": action,
                     "content": content,
                 }
             )
@@ -91,7 +110,7 @@ def test_add_note_extends_focused_task_once_and_preserves_the_source(tmp_path):
     assert "error" in save(request, key=second)
     assert "error" in save(request, scope="personal")
     for message in ("Add a meeting", "Do not add a note", 'They said "add a note"'):
-        assert "error" in save(message)
+        assert "error" in save(message, allowed=False)
     assert notes.for_scope("task", first) == [original]
     assert notes.for_scope("task", second) == []
     assert notes.for_scope("personal", "") == []
@@ -106,7 +125,7 @@ def test_add_note_extends_focused_task_once_and_preserves_the_source(tmp_path):
         f'"{named}"',
         f"{handle} needs a note added. Also check {tasks.get(second)['handle']}.",
     ):
-        assert "error" in save(message)
+        assert "error" in save(message, allowed=False)
     assert "error" in save(named, key=second)
     assert "error" in save(named, scope="personal")
     assert "error" in save(named, scope="project")
@@ -124,7 +143,10 @@ def test_add_note_extends_focused_task_once_and_preserves_the_source(tmp_path):
     assert saved.id == original.id
     assert "mail:example" in saved.source_ref
     assert save("Add a note about the deadline", topic="deadline")["content"] == "Review on Friday."
-    assert save("Update the note", content="Rescheduled.")["content"] == "Rescheduled."
+    assert (
+        save("Update the note", content="Rescheduled.", action="replace")["content"]
+        == "Rescheduled."
+    )
 
 
 @pytest.mark.parametrize(
@@ -150,12 +172,13 @@ def test_mark_task_as_done_accepts_explicit_handle(tmp_path, message_template):
         tool.name: tool
         for tool in build_task_tools(
             conn,
+            intent=lambda: "complete",
             thread_id="chat-test",
             user_message=message_template.format(handle=row["handle"]),
         )
     }
 
-    tools["complete_task"].invoke({"task_ref": row["handle"]})
+    tools["task"].invoke({"action": "complete", "task_ref": row["handle"]})
 
     assert repo.get(key)["status"] == "done"
 
@@ -172,12 +195,13 @@ def test_conversational_completion_requires_the_focused_task(tmp_path):
     def complete(focus, reference, message="OK, mark that as done please."):
         tools = build_task_tools(
             conn,
+            intent=lambda: "complete",
             thread_id="test",
             focus_task_key=focus,
             user_message=message,
         )
-        tool = next(t for t in tools if t.name == "complete_task")
-        return json.loads(tool.invoke({"task_ref": reference}))
+        tool = next(t for t in tools if t.name == "task")
+        return json.loads(tool.invoke({"action": "complete", "task_ref": reference}))
 
     assert "task ID" in complete("", first)["error"]
     assert "task ID" in complete(first, second)["error"]
@@ -191,8 +215,12 @@ def test_conversational_completion_requires_the_focused_task(tmp_path):
 def test_unclear_task_does_not_edit_anything(tmp_path):
     conn = connect(tmp_path / "cos.db")
     migrate(conn)
-    tools = {t.name: t for t in build_task_tools(conn, thread_id="chat-test")}
-    assert "explicit request" in json.loads(tools["complete_task"].invoke({}))["error"]
+    tools = {
+        t.name: t for t in build_task_tools(conn, intent=lambda: "none", thread_id="chat-test")
+    }
+    assert (
+        "explicit request" in json.loads(tools["task"].invoke({"action": "complete"}))["error"]
+    )
 
 
 def test_source_only_call_cannot_complete_or_move(tmp_path):
@@ -204,11 +232,15 @@ def test_source_only_call_cannot_complete_or_move(tmp_path):
     tools = {
         t.name: t
         for t in build_task_tools(
-            conn, thread_id="chat-test", focus_task_key=key, user_message="Summarize this email"
+            conn,
+            intent=lambda: "none",
+            thread_id="chat-test",
+            focus_task_key=key,
+            user_message="Summarize this email",
         )
     }
-    tools["complete_task"].invoke({})
-    tools["move_task"].invoke({})
+    tools["task"].invoke({"action": "complete"})
+    tools["task"].invoke({"action": "move", "project_id": "Unfiled"})
     assert repo.get(key)["status"] == "open"
     assert repo.get(key)["project_locked"] == 0
 
@@ -242,21 +274,26 @@ def test_non_requests_and_ambiguous_destinations_never_edit(tmp_path):
         tools = {
             t.name: t
             for t in build_task_tools(
-                conn, thread_id="chat-test", focus_task_key=key, user_message=message
+                conn,
+                intent=lambda: "none",
+                thread_id="chat-test",
+                focus_task_key=key,
+                user_message=message,
             )
         }
-        tools["complete_task"].invoke({})
+        tools["task"].invoke({"action": "complete"})
         assert repo.get(key)["status"] == "open"
     tools = {
         t.name: t
         for t in build_task_tools(
             conn,
+            intent=lambda: "move",
             thread_id="chat-test",
             focus_task_key=key,
             user_message="Move it to Unfiled or Dashboard",
         )
     }
-    tools["move_task"].invoke({})
+    tools["task"].invoke({"action": "move", "project_id": "Unfiled"})
     assert repo.get(key)["project_locked"] == 0
 
 
@@ -276,15 +313,19 @@ def test_belongs_to_moves_only_the_named_task_to_the_named_project(tmp_path, cod
     tasks.edit(first, "project_key", source.project_key)
     handle = tasks.get(first)["handle"]
 
-    def move(message, project=destination.code, ref=handle):
+    def move(message, project=destination.code, ref=handle, allowed=True):
         tools = build_task_tools(
-            conn, thread_id="test", focus_task_key=second, user_message=message
+            conn,
+            intent=lambda: "move" if allowed else "none",
+            thread_id="test",
+            focus_task_key=second,
+            user_message=message,
         )
-        tool = next(t for t in tools if t.name == "move_task")
-        return json.loads(tool.invoke({"task_ref": ref, "project_key": project}))
+        tool = next(t for t in tools if t.name == "task")
+        return json.loads(tool.invoke({"action": "move", "task_ref": ref, "project_id": project}))
 
     request = f"{handle} belongs to {destination.code.lower()}"
-    assert task_references(request) == [handle]
+    assert task_references(request, conn) == [handle]
     for message in (
         request + "?",
         f'"{request}"',
@@ -292,7 +333,7 @@ def test_belongs_to_moves_only_the_named_task_to_the_named_project(tmp_path, cod
         f"{handle} belongs to UNKNOWN",
         f"{handle} belongs to {source.code} or {destination.code}",
     ):
-        assert "error" in move(message)
+        assert "error" in move(message, allowed=False)
     assert "error" in move(request, project=source.code)
     assert "error" in move(request, ref=tasks.get(second)["handle"])
     assert tasks.get(first)["project_key"] == source.project_key
@@ -301,7 +342,7 @@ def test_belongs_to_moves_only_the_named_task_to_the_named_project(tmp_path, cod
     assert row["handle"] == handle and row["project_locked"]
     assert tasks.get(second)["project_key"] is None
     assert (
-        move(f"Task {handle} belongs to project {source.code}.", project=None)["project_key"]
+        move(f"Task {handle} belongs to project {source.code}.", project=source.code)["project_key"]
         == source.project_key
     )
     assert move(f"Move {handle} to {destination.code}")["project_key"] == destination.project_key
@@ -312,5 +353,57 @@ def test_belongs_to_moves_only_the_named_task_to_the_named_project(tmp_path, cod
     assert result["project_id"] == admin.handle
     assert result["project_name"] == "Administrative"
     assert result["project_key"] == tasks.get(first)["project_key"] == "administrative"
-    unfiled = move(f"Move {handle} to Unfiled", project=None)
+    unfiled = move(f"Move {handle} to Unfiled", project="Unfiled")
     assert unfiled["project_id"] is None and unfiled["project_name"] == "Unfiled"
+
+
+@pytest.mark.parametrize(
+    "field,value,expected",
+    [
+        ("title", "A new title", "A new title"),
+        ("detail", "Revised details", "Revised details"),
+        ("priority", "87", 87),
+        ("due_at", "2027-04-01T12:00:00+02:00", "2027-04-01T10:00:00Z"),
+        ("priority", "100", None),
+        ("priority", "0", None),
+        ("due_at", "2027-04-01", None),
+        ("title", " ", None),
+    ],
+)
+def test_task_edit_validates_field_and_value(tmp_path, field, value, expected):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    tasks = TasksRepo(conn)
+    tasks.upsert_many([Candidate("one", Intent.DO, "Example")], run_id="r")
+    key = task_key("one", Intent.DO)
+    before = tasks.get(key)
+    tools = build_task_tools(
+        conn, thread_id="test", intent=lambda: "edit", focus_task_key=key,
+        user_message=f"Set this task's {field} to {value}",
+    )
+    task = next(t for t in tools if t.name == "task")
+    assert "error" in json.loads(task.invoke({"action": "complete"}))
+    result = json.loads(task.invoke({"action": "edit", "field": field, "value": value}))
+    if expected is None:
+        assert "error" in result and tasks.get(key) == before
+    else:
+        assert tasks.get(key)[field] == expected
+        assert tasks.get(key)["status"] == "open"
+
+
+def test_note_read_cannot_overwrite_or_change_scope(tmp_path):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    project = ProjectsRepo(conn).create("Example")
+    tools = build_task_tools(
+        conn, thread_id="test", intent=lambda: "project_append",
+        user_message=f"Remember for project {project.handle} that meetings are weekly.",
+    )
+    note = next(t for t in tools if t.name == "note")
+    args = {"scope": "project", "project_ref": project.handle}
+    note.invoke({**args, "action": "append", "content": "Weekly"})
+    assert "error" in json.loads(note.invoke({**args, "action": "replace", "content": "Never"}))
+    assert json.loads(note.invoke({**args, "action": "get"}))[0]["content"] == "Weekly"
+    assert "error" in json.loads(note.invoke({
+        "action": "append", "scope": "personal", "content": "Never",
+    }))

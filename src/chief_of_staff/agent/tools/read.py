@@ -32,7 +32,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 
 from langchain_core.tools import BaseTool, tool
 
@@ -89,6 +89,147 @@ def _project(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+def list_tasks(conn: sqlite3.Connection, limit: int = 20, status: str = "open") -> str:
+    """List the user's tasks, highest priority first.
+
+    Args:
+        limit: How many to return, at most 50.
+        status: One of open, done, dismissed, likely_done.
+    """
+    rows = _rows(
+        conn,
+        """
+        SELECT t.task_key, t.handle, t.title, t.intent, t.priority, t.status, t.due_at,
+               t.rank_rationale, t.project_key, p.name AS project_name, p.handle AS project_id
+          FROM board_tasks t
+          LEFT JOIN projects p ON p.project_key = t.project_key
+         WHERE t.status = ? AND t.suppressed = 0
+         ORDER BY (t.rank_penalty > 0), t.priority DESC, t.last_evidence_at DESC
+         LIMIT ?
+        """,
+        (status, min(max(int(limit), 1), MAX_ROWS)),
+    )
+    return json.dumps(
+        [
+            {
+                "task_key": row["task_key"],
+                "handle": row["handle"],
+                "title": _clip(row["title"], 200),
+                "intent": row["intent"],
+                "priority": row["priority"],
+                "due_at": row["due_at"],
+                "why": _clip(row["rank_rationale"], 200),
+                **_project(row),
+            }
+            for row in rows
+        ]
+    )
+
+
+def get_task(conn: sqlite3.Connection, task_key: str) -> str:
+    """Everything known about one task, including the items that justify it.
+
+    Use this before explaining why a task matters. The `evidence` list is
+    the source material the task was extracted from; cite it rather than
+    describing it from memory.
+
+    For a pull request review, `code_review` is the review this application
+    already wrote after reading the diff. Quote it rather than forming a
+    fresh opinion -- you cannot see the diff from here, and the stored
+    review is what the user is looking at on screen.
+
+    Args:
+        task_key: The task_key or short handle from list_tasks.
+    """
+    row = _row(
+        conn,
+        """
+        SELECT t.*, p.name AS project_name, p.handle AS project_id
+          FROM tasks t
+          LEFT JOIN projects p ON p.project_key = t.project_key
+         WHERE t.task_key = ?1 OR lower(t.handle) = lower(?1)
+            OR t.task_key = (SELECT task_key FROM task_handle_registry WHERE handle = ?1)
+        """,
+        (task_key,),
+    )
+    if row is None:
+        return json.dumps({"error": "No such task."})
+
+    resolved_key = str(row["task_key"])
+    with guard(conn):
+        notes = NotesRepo(conn).relevant(task_key=resolved_key, project_key=row["project_key"])
+
+    review = ReviewsRepo(conn).get(resolved_key)
+
+    evidence = _rows(
+        conn,
+        """
+        SELECT i.item_key, i.source, i.title, i.author, i.url, i.occurs_at,
+               i.created_at, i.body, e.role, e.excerpt
+          FROM task_evidence e
+          JOIN items i ON i.item_key = e.item_key
+         WHERE e.task_key = ?
+         ORDER BY e.role DESC, i.last_seen_at DESC
+        """,
+        (resolved_key,),
+    )
+    return json.dumps(
+        {
+            "task_key": row["task_key"],
+            "handle": row["handle"],
+            "title": row["title"],
+            "detail": _clip(row["detail"], EVIDENCE_SNIPPET),
+            "notes": [
+                {
+                    "scope": n.scope,
+                    "topic": n.topic,
+                    "content": n.content,
+                    "source_ref": n.source_ref,
+                    "source_at": n.source_at,
+                }
+                for n in notes
+            ],
+            "intent": row["intent"],
+            "priority": row["priority"],
+            "status": row["status"],
+            "due_at": row["due_at"],
+            "why": row["rank_rationale"],
+            "edited_by_user": bool(row["user_touched_at"]),
+            **_project(row),
+            # Sent whole rather than clipped: the point of carrying it is
+            # that the model can answer "what did you find in Dana's PR"
+            # accurately, and a review cut off mid-finding would invite it
+            # to finish the sentence itself.
+            "code_review": None
+            if review is None
+            else {
+                "pull_request": review.pr,
+                "url": review.url,
+                "reviewed_at": review.updated_at,
+                "files_reviewed": review.files,
+                "files_omitted": review.files_omitted,
+                "review": review.review_md,
+            },
+            "evidence": [
+                {
+                    "item_key": e["item_key"],
+                    "source": e["source"],
+                    "title": _clip(e["title"], 200),
+                    "from": e["author"],
+                    "url": e["url"],
+                    # Same fallback as search_items: only calendar items
+                    # carry occurs_at, so citing evidence without this
+                    # hands the model a dateless quote to reason about.
+                    "when": e["occurs_at"] or e["created_at"],
+                    "role": e["role"],
+                    "text": _clip(e["excerpt"] or e["body"], EVIDENCE_SNIPPET),
+                }
+                for e in evidence
+            ],
+        }
+    )
+
+
 def build_read_tools(
     conn: sqlite3.Connection,
     *,
@@ -129,148 +270,6 @@ def build_read_tools(
     else:
         finder = search.build(search.FALLBACK)
 
-    @tool
-    def list_tasks(limit: int = 20, status: str = "open") -> str:
-        """List the user's tasks, highest priority first.
-
-        Args:
-            limit: How many to return, at most 50.
-            status: One of open, done, dismissed, likely_done.
-        """
-        rows = _rows(
-            conn,
-            """
-            SELECT t.task_key, t.handle, t.title, t.intent, t.priority, t.status, t.due_at,
-                   t.rank_rationale, t.project_key, p.name AS project_name, p.handle AS project_id
-              FROM board_tasks t
-              LEFT JOIN projects p ON p.project_key = t.project_key
-             WHERE t.status = ? AND t.suppressed = 0
-             ORDER BY (t.rank_penalty > 0), t.priority DESC, t.last_evidence_at DESC
-             LIMIT ?
-            """,
-            (status, min(max(int(limit), 1), MAX_ROWS)),
-        )
-        return json.dumps(
-            [
-                {
-                    "task_key": row["task_key"],
-                    "handle": row["handle"],
-                    "title": _clip(row["title"], 200),
-                    "intent": row["intent"],
-                    "priority": row["priority"],
-                    "due_at": row["due_at"],
-                    "why": _clip(row["rank_rationale"], 200),
-                    **_project(row),
-                }
-                for row in rows
-            ]
-        )
-
-    @tool
-    def get_task(task_key: str) -> str:
-        """Everything known about one task, including the items that justify it.
-
-        Use this before explaining why a task matters. The `evidence` list is
-        the source material the task was extracted from; cite it rather than
-        describing it from memory.
-
-        For a pull request review, `code_review` is the review this application
-        already wrote after reading the diff. Quote it rather than forming a
-        fresh opinion -- you cannot see the diff from here, and the stored
-        review is what the user is looking at on screen.
-
-        Args:
-            task_key: The task_key or short handle from list_tasks.
-        """
-        row = _row(
-            conn,
-            """
-            SELECT t.*, p.name AS project_name, p.handle AS project_id
-              FROM tasks t
-              LEFT JOIN projects p ON p.project_key = t.project_key
-             WHERE t.task_key = ?1 OR lower(t.handle) = lower(?1)
-                OR t.task_key = (SELECT task_key FROM task_handle_registry WHERE handle = ?1)
-            """,
-            (task_key,),
-        )
-        if row is None:
-            return json.dumps({"error": "No such task."})
-
-        resolved_key = str(row["task_key"])
-        with guard(conn):
-            notes = NotesRepo(conn).relevant(task_key=resolved_key, project_key=row["project_key"])
-
-        review = ReviewsRepo(conn).get(resolved_key)
-
-        evidence = _rows(
-            conn,
-            """
-            SELECT i.item_key, i.source, i.title, i.author, i.url, i.occurs_at,
-                   i.created_at, i.body, e.role, e.excerpt
-              FROM task_evidence e
-              JOIN items i ON i.item_key = e.item_key
-             WHERE e.task_key = ?
-             ORDER BY e.role DESC, i.last_seen_at DESC
-            """,
-            (resolved_key,),
-        )
-        return json.dumps(
-            {
-                "task_key": row["task_key"],
-                "handle": row["handle"],
-                "title": row["title"],
-                "detail": _clip(row["detail"], EVIDENCE_SNIPPET),
-                "notes": [
-                    {
-                        "scope": n.scope,
-                        "topic": n.topic,
-                        "content": n.content,
-                        "source_ref": n.source_ref,
-                        "source_at": n.source_at,
-                    }
-                    for n in notes
-                ],
-                "intent": row["intent"],
-                "priority": row["priority"],
-                "status": row["status"],
-                "due_at": row["due_at"],
-                "why": row["rank_rationale"],
-                "edited_by_user": bool(row["user_touched_at"]),
-                **_project(row),
-                # Sent whole rather than clipped: the point of carrying it is
-                # that the model can answer "what did you find in Dana's PR"
-                # accurately, and a review cut off mid-finding would invite it
-                # to finish the sentence itself.
-                "code_review": None
-                if review is None
-                else {
-                    "pull_request": review.pr,
-                    "url": review.url,
-                    "reviewed_at": review.updated_at,
-                    "files_reviewed": review.files,
-                    "files_omitted": review.files_omitted,
-                    "review": review.review_md,
-                },
-                "evidence": [
-                    {
-                        "item_key": e["item_key"],
-                        "source": e["source"],
-                        "title": _clip(e["title"], 200),
-                        "from": e["author"],
-                        "url": e["url"],
-                        # Same fallback as search_items: only calendar items
-                        # carry occurs_at, so citing evidence without this
-                        # hands the model a dateless quote to reason about.
-                        "when": e["occurs_at"] or e["created_at"],
-                        "role": e["role"],
-                        "text": _clip(e["excerpt"] or e["body"], EVIDENCE_SNIPPET),
-                    }
-                    for e in evidence
-                ],
-            }
-        )
-
-    @tool
     def list_recent_items(
         since_hours: int = 24,
         source: str = "",
@@ -335,7 +334,6 @@ def build_read_tools(
             ]
         )
 
-    @tool
     def search_items(query: str, limit: int = 10, after: str = "", before: str = "") -> str:
         """Search stored items by meaning or by words in their title or body.
 
@@ -442,7 +440,6 @@ def build_read_tools(
             ]
         )
 
-    @tool
     def list_upcoming_events(limit: int = 20) -> str:
         """The user's upcoming calendar, as it was last fetched.
 
@@ -492,7 +489,7 @@ def build_read_tools(
         return json.dumps(out)
 
     @tool
-    def get_latest_briefing() -> str:
+    def briefing(action: Literal["latest"]) -> str:
         """The most recent morning briefing: the narrative and which sources failed."""
         row = _row(conn, "SELECT * FROM briefings ORDER BY created_at DESC LIMIT 1", ())
         if row is None:
@@ -507,7 +504,6 @@ def build_read_tools(
             }
         )
 
-    @tool
     def list_pending_calendar_proposals() -> str:
         """Calendar changes already proposed and waiting on the user's approval.
 
@@ -537,12 +533,34 @@ def build_read_tools(
             ]
         )
 
-    return [
-        list_tasks,
-        get_task,
-        search_items,
-        list_recent_items,
-        list_upcoming_events,
-        get_latest_briefing,
-        list_pending_calendar_proposals,
-    ]
+    @tool
+    def activity(
+        action: Literal["search", "recent"],
+        query: str = "",
+        limit: int | None = None,
+        after: str = "",
+        before: str = "",
+        since_hours: int = 24,
+        source: str = "",
+        author: str = "",
+    ) -> str:
+        """Read synced items. search ranks query matches with optional ISO after/before dates.
+        recent lists the last since_hours newest first, optionally filtered by source or author.
+        Both accept limit. Use recent for everything in a time window.
+        """
+        if action == "recent":
+            if query or after or before:
+                return json.dumps({"error": "Use search for query or date bounds."})
+            return list_recent_items(since_hours, source, author, 30 if limit is None else limit)
+        if not query.strip() or source or author or since_hours != 24:
+            return json.dumps({"error": "Search needs a query. Use recent for source or author."})
+        return search_items(query, 10 if limit is None else limit, after, before)
+
+    @tool
+    def calendar(action: Literal["upcoming", "pending"], limit: int = 20) -> str:
+        """Read upcoming meetings with event IDs, or pending calendar proposals for approval."""
+        if action == "pending":
+            return list_pending_calendar_proposals()
+        return list_upcoming_events(limit)
+
+    return [activity, calendar, briefing]

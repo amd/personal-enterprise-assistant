@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from typing import Literal
 
 from langchain_core.tools import BaseTool, tool
 
@@ -21,7 +22,7 @@ def build_web_tools(conn: sqlite3.Connection, *, thread_id: str) -> list[BaseToo
         ChatSessionsRepo(conn).ensure(thread_id)
 
     @tool
-    def search_public_web(query: str) -> str:
+    def web(action: Literal["search"], query: str) -> str:
         """Search current public information through AMD LLM Gateway.
 
         Send only a concise public search query, never a copied document, mail,
@@ -34,4 +35,4 @@ def build_web_tools(conn: sqlite3.Connection, *, thread_id: str) -> list[BaseToo
         except ValueError as exc:
             return json.dumps({"status": "refused", "error": str(exc)})
 
-    return [search_public_web]
+    return [web]
