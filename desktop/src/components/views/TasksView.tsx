@@ -380,13 +380,13 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
         onClick={() => onOpen?.(task.task_key, task)}
         aria-current={active ? "page" : undefined}
         className={`${inset} relative w-full text-left rounded-md py-1.5 transition-colors ${
-          active ? "" : "hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
+          active ? "pb-2.5" : "hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
         }`}
       >
-        <span className="flex items-center gap-1.5 min-w-0">
+        <span className={`flex min-w-0 items-start gap-1.5 ${active ? "mb-1.5" : ""}`}>
           <CaretRight size={12} aria-hidden className={`absolute left-2 top-2.5 transition-transform ${active ? "rotate-90" : ""}`} />
           {task.handle && (
-            <span className="shrink-0 rounded bg-zinc-200 px-1 font-mono text-xs text-zinc-700 dark:bg-surface-raised dark:text-ink-secondary">
+            <span className="mt-0.5 shrink-0 rounded bg-zinc-200 px-1 font-mono text-xs text-zinc-700 dark:bg-surface-raised dark:text-ink-secondary">
               {task.handle}
             </span>
           )}
@@ -395,7 +395,7 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
           </span>
           {task.has_review ? (
             <span
-              className="shrink-0 text-xs px-1.5 rounded bg-accent/15 dark:bg-surface-recessed text-accent-ink"
+              className="mt-0.5 shrink-0 text-xs px-1.5 rounded bg-accent/15 dark:bg-surface-recessed text-accent-ink"
               title="Expand the task to read its review"
             >
               Reviewed
@@ -435,8 +435,8 @@ export function TaskDetails({ task }: { task: TaskRow }) {
   const setTaskStatus = useSetTaskStatus();
   const notes = detail.data?.notes ?? [];
   return (
-    <div className="space-y-2 border-t border-zinc-900/15 pt-2 break-words text-xs dark:border-control">
-      <div className="space-y-1.5">
+    <div className="border-t border-zinc-900/15 break-words text-xs dark:border-control">
+      <div className="space-y-1.5 border-b border-inherit py-3 empty:hidden">
         {task.detail && (
           <p className="text-sm text-zinc-700 dark:text-ink-primary leading-snug">
             <Highlight text={task.detail} />
@@ -450,7 +450,7 @@ export function TaskDetails({ task }: { task: TaskRow }) {
       </div>
       <aside
         aria-label="Task information"
-        className="space-y-1"
+        className="space-y-1.5 pt-2"
       >
         {task.status === "open" && <ProjectPicker task={task} />}
         <div aria-label="Task actions" role="group" className="flex items-center gap-2">
