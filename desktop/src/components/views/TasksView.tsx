@@ -1,10 +1,10 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ArrowSquareOut, CaretRight, Check, Files, Info, Tag } from "@phosphor-icons/react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowSquareOut, CaretRight, Check, Files, Info, NotePencil } from "@phosphor-icons/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useSetTaskStatus, useTaskDetail } from "../../hooks/useApi";
+import { useSetTaskStatus, useTaskDetail, useUpdateTaskNote } from "../../hooks/useApi";
 import { useCollapsedSet } from "../../hooks/useCollapsedSet";
 import { useWideNav } from "../../hooks/useMediaQuery";
 import {
@@ -15,6 +15,7 @@ import {
   useSetTaskProject,
 } from "../../hooks/useProjects";
 import { ErrorBanner } from "../ui/ErrorBanner";
+import { Modal } from "../ui/Modal";
 import { HoverCard } from "../ui/HoverCard";
 import { Highlight } from "../ui/Highlight";
 import { Markdown } from "../ui/Markdown";
@@ -39,7 +40,7 @@ interface NavProps {
   /** The task whose chat is open. Its row is drawn selected. */
   activeTaskKey?: string | null;
   /** Open this task's chat. A row is a link to a conversation, not a
-   * disclosure: it never expands, and its detail is shown in the chat. */
+   * disclosure: it never expands, and its detail is shown above the chat. */
   onOpen?: (key: string, task?: TaskRow) => void;
 }
 
@@ -91,7 +92,7 @@ type Sections = ReturnType<typeof useCollapsedSet>;
  * project is drawn at all. With a `query`, projects step aside and every open
  * task is searched at once, best match first.
  *
- * Clicking a row opens that task's chat; the detail is the chat's first block
+ * Clicking a row shows its details above the conversation
  * (`stream/UpNextCards.TaskDetailsCard`). */
 export function TaskGroups({
   tasks,
@@ -425,94 +426,37 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
   );
 }
 
-/** Everything known about a task, as the body of its chat's first block:
- * what it is, which project it is in (and the control to move it), why it
- * ranks where it does, the code review if there is one, the items it came
- * from, and the action to mark it done.
- *
- * This is what a row used to unfold into in the task list. In the chat it is
- * on screen the moment the task is opened, beside the conversation about it,
- * rather than one more click away inside a list. */
+/** The selected task stays above the independently scrolling transcript. */
 export function TaskDetails({ task, children }: { task: TaskRow; children?: ReactNode }) {
   const detail = useTaskDetail(task.task_key);
   const setTaskStatus = useSetTaskStatus();
   const notes = detail.data?.notes ?? [];
-  const penalty = task.rank_penalty ?? 0;
-  const beforeAI = task.rank_baseline == null ? null : Math.max(1, task.rank_baseline - penalty);
-  const adjustment = beforeAI == null || (!task.rank_rationale && task.agent_priority === beforeAI)
-    ? null : task.agent_priority - beforeAI;
-
   return (
     <div className="@container">
-      <div className="grid grid-cols-1 @[32rem]:grid-cols-[minmax(0,1fr)_9rem] text-xs break-words">
-        <div className="min-w-0 space-y-4 px-4 py-4 @[38rem]:px-5">
+      <div className="grid grid-cols-1 @[32rem]:grid-cols-[minmax(0,1fr)_11rem] text-xs break-words">
+        <div className="min-w-0 space-y-2 px-4 py-3 @[38rem]:px-5">
           {children}
-          {task.handle && (
-            <p className="font-mono text-xs text-zinc-500 dark:text-ink-secondary">
-              Task {task.handle}
-            </p>
-          )}
           {task.detail && (
             <p className="text-sm text-zinc-700 dark:text-ink-primary leading-relaxed">
               <Highlight text={task.detail} />
             </p>
           )}
-          <section aria-label="Priority breakdown" className="space-y-1 rounded-md bg-zinc-100 px-3 py-2 dark:bg-surface-recessed">
-            <h3 className="font-semibold">Priority {task.priority} of 99</h3>
-            {task.rank_baseline != null && (
-              <p className="text-zinc-600 dark:text-ink-secondary">
-                Baseline {task.rank_baseline}
-                {(task.rank_penalty ?? 0) > 0 ? ` − ${task.rank_penalty} ${penalty === 25 ? "blocked" : "waiting"}` : ""}
-                {adjustment != null ? ` · AI adjustment ${adjustment >= 0 ? "+" : ""}${adjustment}` : ""}
-              </p>
-            )}
-            {task.priority_locked ? <p>Priority set by you.</p> : null}
-            {task.rank_rationale && <p className="text-sm leading-relaxed">{task.rank_rationale}</p>}
-          </section>
           {detail.isLoading && <p className="text-zinc-500 dark:text-ink-secondary">Loading context...</p>}
           {detail.error && <ErrorBanner error={detail.error} />}
           {detail.data?.review && (
             <div className="overflow-x-auto"><CodeReview review={detail.data.review} /></div>
           )}
-          {notes.length > 0 && <CurrentNotes notes={notes} />}
-
         </div>
         <aside
           aria-label="Task information"
-          className="min-w-0 flex flex-col gap-3 border-t @[32rem]:border-t-0 @[32rem]:border-l border-zinc-200 dark:border-separator bg-zinc-100 dark:bg-surface-recessed p-3"
+          className="order-first flex min-w-0 items-end gap-3 border-b @[32rem]:order-last @[32rem]:flex-col @[32rem]:items-stretch @[32rem]:border-b-0 @[32rem]:border-l border-zinc-200 dark:border-separator bg-zinc-100 dark:bg-surface-recessed p-3"
         >
-          {task.status === "open" && <ProjectPicker task={task} />}
-          <div aria-label="Task actions" role="group" className="grid max-w-32 grid-cols-[1.75rem_1.75rem_1.75rem_minmax(2.25rem,1fr)] items-center">
-            <PriorityExplanation
-              key={task.task_key}
-              priority={task.priority}
-              signals={detail.data?.signals ?? {}}
-              chain={detail.data?.chain ?? null}
-              rationale=""
-            />
-            {task.intent && (
-              <HoverCard
-                key={task.task_key + "-tags"}
-                title="Tags"
-                width={220}
-                trigger={(props) => (
-                  <button {...props} type="button" aria-label="Tags" className={TASK_ICON_BUTTON}>
-                    <Tag aria-hidden="true" size={16} />
-                  </button>
-                )}
-              >
-                <table aria-label="Tags" className="w-full text-left text-xs">
-                  <thead><tr className="text-zinc-600 dark:text-ink-secondary">
-                    <th scope="col" className="px-3 py-1.5 font-medium">Tag</th>
-                    <th scope="col" className="px-3 py-1.5 font-medium">Value</th>
-                  </tr></thead>
-                  <tbody><tr className="border-t border-zinc-200 dark:border-separator">
-                    <th scope="row" className="px-3 py-1.5 font-medium">Intent</th>
-                    <td className="px-3 py-1.5">{humanizeIntent(task.intent)}</td>
-                  </tr></tbody>
-                </table>
-              </HoverCard>
-            )}
+          <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 @[32rem]:flex-none">
+            {task.status === "open" && <ProjectPicker task={task} />}
+            <PriorityExplanation task={task} signals={detail.data?.signals ?? {}} chain={detail.data?.chain ?? null} />
+          </div>
+          <div aria-label="Task actions" role="group" className="flex items-center gap-2">
+            {notes.length > 0 && <TaskNotes taskKey={task.task_key} notes={notes} />}
             <EvidenceList key={`sources-${task.task_key}`} evidence={detail.data?.evidence} failed={detail.isError} />
             {task.status === "open" && (
               <button
@@ -521,7 +465,7 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
                 title="Done"
                 disabled={setTaskStatus.isPending}
                 onClick={() => setTaskStatus.mutate({ key: task.task_key, status: "done" })}
-                className={`${TASK_ICON_BUTTON} col-start-4 justify-self-end text-task-done disabled:opacity-50`}
+                className={`${TASK_ICON_BUTTON} ml-auto text-task-done disabled:opacity-50`}
               >
                 <Check aria-hidden="true" size={20} weight="bold" />
               </button>
@@ -533,32 +477,60 @@ export function TaskDetails({ task, children }: { task: TaskRow; children?: Reac
   );
 }
 
-function CurrentNotes({ notes }: { notes: NonNullable<TaskDetail["notes"]> }) {
+type Note = NonNullable<TaskDetail["notes"]>[number];
+
+function TaskNotes({ taskKey, notes }: { taskKey: string; notes: Note[] }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState<Note | null>(null);
+  const save = useUpdateTaskNote();
+  function cancel() {
+    setDraft(null);
+    save.reset();
+  }
   return (
-    <section aria-label="Current notes" className="space-y-2 border-t border-zinc-200 pt-3 dark:border-separator">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-zinc-600 dark:text-ink-secondary">Current notes</h3>
-      <ul className="space-y-2">
-        {notes.map((note) => (
-          <li key={`${note.scope}:${note.topic}:${note.updated_at}`} className="rounded-md bg-zinc-100 px-3 py-2 dark:bg-surface-recessed">
-            <p className="text-sm leading-relaxed text-zinc-700 dark:text-ink-primary">{note.content}</p>
-            <p className="mt-1 text-xs text-zinc-500 dark:text-ink-secondary">
-              {note.scope} {note.topic.replace("_", " ")} note · <time dateTime={note.source_at}>{formatFull(note.source_at)}</time>
-              {note.source_ref && (
-                <>
-                  {" · "}
-                  <span
-                    className="break-all"
-                    title={`Source: ${note.source_ref}; saved: ${formatFull(note.source_at)}`}
-                  >
-                    Source {note.source_ref.startsWith("chat:") ? "Chat" : note.source_ref}
-                  </span>
-                </>
-              )}
-            </p>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <>
+      <button type="button" aria-label={`Notes (${notes.length})`} title="Notes" className={TASK_ICON_BUTTON} onClick={() => setOpen(true)}>
+        <NotePencil aria-hidden="true" size={16} />
+      </button>
+      {open && (
+        <Modal title="Notes" closeDisabled={save.isPending} onClose={() => { cancel(); setOpen(false); }}>
+          <ul className="divide-y divide-zinc-200 px-6 dark:divide-separator">
+            {notes.map(note => (
+              <li key={note.id} className="space-y-2 py-4 text-sm">
+                <p className="text-xs text-zinc-600 dark:text-ink-secondary">
+                  <strong className="capitalize">{note.scope} · {note.topic.replaceAll("_", " ")}</strong>
+                  {" · "}<time dateTime={note.source_at}>{formatFull(note.source_at)}</time>
+                  {note.source_ref && <span className="break-all" title={note.source_ref}> · Source {note.source_ref.startsWith("chat:") ? "Chat" : note.source_ref}</span>}
+                </p>
+                {draft && draft.id === note.id ? (
+                  <>
+                    <textarea autoFocus aria-label="Note text" rows={4} maxLength={1200}
+                      className="w-full rounded-md border border-zinc-300 bg-transparent p-2 dark:border-control"
+                      disabled={save.isPending} value={draft.content}
+                      onChange={event => setDraft({ ...draft, content: event.target.value })} />
+                    {save.error && <ErrorBanner error={save.error} />}
+                    <div className="flex justify-end gap-4">
+                      <button disabled={save.isPending} onClick={cancel}>Cancel</button>
+                      <button className="font-semibold disabled:opacity-50" disabled={save.isPending || !draft.content.trim() || draft.content.trim() === note.content}
+                        onClick={() => save.mutate({
+                          key: taskKey,
+                          update: { id: draft.id, updated_at: draft.updated_at, content: draft.content.trim() },
+                        }, { onSuccess: cancel })}>Save</button>
+                    </div>
+                  </>
+                ) : (
+                  <button className="flex w-full items-start justify-between gap-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-left hover:underline"
+                    disabled={!!draft} onClick={() => setDraft(note)}>
+                    {note.content}
+                    <NotePencil size={16} className="shrink-0" aria-hidden="true" />
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </Modal>
+      )}
+    </>
   );
 }
 
@@ -777,17 +749,17 @@ export function ContextDetail({ context }: { context: TaskContext }) {
 /** Why this number, in the app's own terms. The signals are computed in the
  * connectors from source data -- never asked of a model -- so naming them is
  * an explanation rather than a story about one. */
-function PriorityExplanation({
-  priority,
-  signals,
-  chain,
-  rationale,
-}: {
-  priority: number;
+function PriorityExplanation({ task, signals, chain }: {
+  task: TaskRow;
   signals: Record<string, unknown>;
   chain: ChainMember | null;
-  rationale: string;
 }) {
+  const { priority } = task;
+  const penalty = task.rank_penalty ?? 0;
+  const beforeAI = task.rank_baseline == null ? null : Math.max(1, task.rank_baseline - penalty);
+  const adjustment = beforeAI == null || (!task.rank_rationale && task.agent_priority === beforeAI)
+    ? null : task.agent_priority - beforeAI;
+
   const reasons = describeSignals(signals, chain);
   return (
     <HoverCard
@@ -800,11 +772,21 @@ function PriorityExplanation({
       )}
     >
       <div className="space-y-1 px-3 py-2 text-xs leading-relaxed">
-        <p className="font-semibold">{priority} of 99</p>
+        <section aria-label="Priority breakdown" className="space-y-1">
+          <h3 className="font-semibold">Priority {task.priority} of 99</h3>
+          {task.rank_baseline != null && (
+            <p className="text-zinc-600 dark:text-ink-secondary">
+              Baseline {task.rank_baseline}
+              {penalty > 0 ? ` − ${penalty} ${penalty === 25 ? "blocked" : "waiting"}` : ""}
+              {adjustment != null ? ` · AI adjustment ${adjustment >= 0 ? "+" : ""}${adjustment}` : ""}
+            </p>
+          )}
+          {task.priority_locked ? <p>Priority set by you.</p> : null}
+          {task.rank_rationale && <p className="text-sm leading-relaxed">{task.rank_rationale}</p>}
+        </section>
         {reasons.length > 0 && <ul className="list-disc pl-4">
           {reasons.map((reason) => <li key={reason}>{reason}</li>)}
         </ul>}
-        {rationale && <p>{rationale}</p>}
       </div>
     </HoverCard>
   );

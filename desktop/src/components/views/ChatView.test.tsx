@@ -102,6 +102,7 @@ function renderView(
       onPrefillConsumed={() => {}}
       focusTaskKey={options.focusTaskKey ?? null}
       currentTaskKey={currentTaskKey}
+      currentTask={TASKS.find((task) => task.task_key === currentTaskKey)}
     />,
     [[keys.tasks("open"), TASKS]],
   );
@@ -139,7 +140,9 @@ describe("ChatView", () => {
 
     const details = await screen.findByRole("region", { name: "Active task" });
     expect(details.textContent).toContain("High Priority Task");
-    expect(container.querySelector("[data-stream-entry]")?.getAttribute("data-stream-entry")).toBe("task-details");
+    expect(details.closest("[data-pane]")?.getAttribute("data-pane")).toBe("task");
+    expect(Array.from(container.firstElementChild!.children, child => child.getAttribute("data-pane")))
+      .toEqual(["chrome", "task", "stream", "chrome"]);
   });
 
   it("keeps the explicit task card in the opt-in demo layout", async () => {

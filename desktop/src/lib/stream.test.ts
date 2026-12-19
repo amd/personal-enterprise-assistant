@@ -3,7 +3,7 @@
 
 import { describe, it, expect } from "vitest";
 import { parseIso } from "./time";
-import type { CalendarEvent, ChatMessage, ChatProposal, ChatSession, Activity, StageRow, TaskRow } from "./types";
+import type { CalendarEvent, ChatMessage, ChatProposal, ChatSession, Activity, StageRow } from "./types";
 import type { SyncGroup } from "./syncActivity";
 import type { TaskSnapshot } from "./upNext";
 import {
@@ -12,7 +12,6 @@ import {
   activitiesFrom,
   liveActivityFrom,
   pendingFrom,
-  taskDetailsFrom,
   nextEventFrom,
   taskSelectionsFrom,
   TAIL_KINDS,
@@ -144,15 +143,6 @@ const SNAPSHOT: TaskSnapshot = {
   source: "outlook_mail",
 };
 
-const TASK_ROW = {
-  task_key: "k1",
-  title: SNAPSHOT.title,
-  intent: "reply",
-  priority: 90,
-  status: "open",
-  context: null,
-} as unknown as TaskRow;
-
 const EVENT = {
   event_id: "evt-1",
   subject: "Standup",
@@ -260,8 +250,7 @@ describe("buildStream ordering", () => {
     expect(result.map((e) => e.id)).toEqual(["c", "pending-1"]);
   });
 
-  it("the task's details lead the stream and the state blocks trail it, pending last", () => {
-    const details = taskDetailsFrom(TASK_ROW)!;
+  it("the state blocks trail it, pending last", () => {
     const event = nextEventFrom(EVENT)!;
     const pending = pendingEntry("pending-1");
     // A notification stamped later than everything else is still an event:
@@ -269,16 +258,14 @@ describe("buildStream ordering", () => {
     const starred = taskSelectionsFrom([
       { id: "s1", at: "2026-10-07T21:00:00Z", task: SNAPSHOT },
     ])[0];
-    // Unstamped, so it sorts to the front too -- and still the details win:
     // they are what the conversation is about.
     const unstamped = chatEntry("u", null);
     const chat = chatEntry("c", "2026-10-07T20:00:00Z");
 
     // Fed in reverse, so a pass-through or input-order tie-break fails.
-    const result = buildStream([pending, event, starred, chat, unstamped, details]);
+    const result = buildStream([pending, event, starred, chat, unstamped]);
 
     expect(result.map((e) => e.kind)).toEqual([
-      "task-details",
       "chat",
       "chat",
       "task-selected",

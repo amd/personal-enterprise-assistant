@@ -12,6 +12,8 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, HTTPException, Query, status
 
 from ...progress_feed import friendly_error
+from ...storage.db import guard, transaction
+from ...storage.notes_repo import NotesRepo, SavedNote
 from ...storage.stages_repo import StagesRepo, totals
 from ...storage.tasks_repo import DISMISSED, DONE, OPEN, TasksRepo
 from ...time_utils import isoformat, parse_iso, utc_now
@@ -24,6 +26,8 @@ from ..schemas import (
     SourcesStatus,
     TaskDetail,
     TaskEnvelope,
+    TaskNote,
+    TaskNoteUpdate,
     TaskRow,
 )
 
@@ -246,9 +250,20 @@ def _task_key(repo: TasksRepo, reference: str) -> str:
     return str(row["task_key"])
 
 
+def _note(note: SavedNote) -> dict[str, Any]:
+    return {
+        "id": note.id,
+        "scope": note.scope,
+        "topic": note.topic,
+        "content": note.content,
+        "source_ref": note.source_ref,
+        "source_at": note.source_at,
+        "updated_at": note.updated_at,
+    }
+
+
 @router.get("/tasks/{task_key}", response_model=TaskDetail)
 def get_task(task_key: str, conn: Db) -> dict[str, Any]:
-    from ...storage.notes_repo import NotesRepo
     from ...storage.org_chain_repo import OrgChainRepo
     from ...storage.reviews_repo import ReviewsRepo
 
@@ -304,19 +319,40 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
             "updated_at": review.updated_at,
         },
         "notes": [
-            {
-                "scope": note.scope,
-                "topic": note.topic,
-                "content": note.content,
-                "source_ref": note.source_ref,
-                "source_at": note.source_at,
-                "updated_at": note.updated_at,
-            }
-            for note in NotesRepo(conn).relevant(
-                task_key=key, project_key=row["project_key"]
-            )
+            _note(note)
+            for note in NotesRepo(conn).relevant(task_key=key, project_key=row["project_key"])
         ],
     }
+
+
+@router.put("/tasks/{task_key}/notes", response_model=TaskNote)
+def update_task_note(task_key: str, body: TaskNoteUpdate, conn: Db) -> dict[str, Any]:
+    """Correct one note currently relevant to this task."""
+    with guard(conn), transaction(conn):
+        tasks = TasksRepo(conn)
+        key = _task_key(tasks, task_key)
+        task = tasks.get(key)
+        assert task is not None
+        notes = NotesRepo(conn)
+        current = next(
+            (
+                note
+                for note in notes.relevant(task_key=key, project_key=task["project_key"])
+                if note.id == body.id
+            ),
+            None,
+        )
+        if current is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such note for this task.")
+        try:
+            updated = notes.edit_from_user(current, body.content, body.updated_at)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        if updated is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This note changed. Reopen the task and try again."
+            )
+    return _note(updated)
 
 
 @router.post("/tasks/{task_key}/status", response_model=TaskEnvelope)

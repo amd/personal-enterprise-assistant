@@ -6,8 +6,8 @@
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass
-from datetime import UTC
+from dataclasses import dataclass, replace
+from datetime import UTC, timedelta
 
 from ..time_utils import parse_iso, utc_now
 from .projects_repo import ADMINISTRATIVE
@@ -126,6 +126,57 @@ class NotesRepo:
             found.extend(self.for_scope(PROJECT, project_key, limit=limit_per_scope))
         found.extend(self.for_scope(TASK, task_key, limit=limit_per_scope))
         return sorted(found, key=lambda note: (note.source_at, note.id), reverse=True)
+
+    def edit_from_user(
+        self, note: SavedNote, content: str, expected_updated_at: str
+    ) -> SavedNote | None:
+        """Replace one displayed note when it has not changed since it was read.
+
+        A user correction is newer information.  It carries the source it was
+        based on so chat and retrieval can tell it apart from the source text.
+        ``None`` means the row is missing or another writer changed it first.
+        """
+        clean_content = content.strip()
+        if not clean_content:
+            raise ValueError("A note needs content.")
+        if len(clean_content) > MAX_CONTENT_CHARS:
+            raise ValueError(f"A note can be at most {MAX_CONTENT_CHARS} characters.")
+        try:
+            expected = self._stamp(expected_updated_at)
+        except (AttributeError, TypeError, ValueError) as exc:
+            raise ValueError("updated_at must be an ISO 8601 timestamp.") from exc
+        if note.updated_at != expected:
+            return None
+
+        # Keep timestamps monotonic even under a frozen clock.  The same stamp
+        # is the source time because a correction must supersede the fact it
+        # corrects if its original source happened to carry a later timestamp.
+        now = utc_now()
+        prior = max(parse_iso(note.source_at), parse_iso(note.updated_at))
+        stamp = max(now, prior + timedelta(microseconds=1))
+        edited_at = stamp.isoformat(timespec="microseconds").replace("+00:00", "Z")
+        source_ref = (
+            note.source_ref
+            if note.source_ref.startswith("user (based on ")
+            else "user" if not note.source_ref else f"user (based on {note.source_ref})"
+        )
+        changed = self._conn.execute(
+            """
+            UPDATE saved_notes
+               SET content = ?, source_ref = ?, source_at = ?, updated_at = ?
+             WHERE id = ? AND updated_at = ?
+            """,
+            (clean_content, source_ref, edited_at, edited_at, note.id, expected),
+        )
+        if changed.rowcount != 1:
+            return None
+        return replace(
+            note,
+            content=clean_content,
+            source_ref=source_ref,
+            source_at=edited_at,
+            updated_at=edited_at,
+        )
 
     def context_for_cluster(self, cluster_key: str) -> list[SavedNote]:
         """Current task and shared project notes for extraction to merge."""

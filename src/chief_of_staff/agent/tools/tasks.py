@@ -57,13 +57,7 @@ def build_task_tools(
         prefix = r"^(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?"
         if re.search(prefix + pattern, direct, re.IGNORECASE) is None:
             return False
-        if re.search(r"\b(if|unless|provided|assuming)\b", direct, re.IGNORECASE):
-            return False
-        return bool(
-            re.search(
-                r"\b(?:[A-Za-z][0-9]{3,}|it|this task|that task|task)\b", direct, re.IGNORECASE
-            )
-        )
+        return not re.search(r"\b(if|unless|provided|assuming)\b", direct, re.IGNORECASE)
 
     def missing() -> str:
         return json.dumps({"error": "Please specify the task ID."})
@@ -71,9 +65,10 @@ def build_task_tools(
     @tool
     def complete_task(task_ref: str = "") -> str:
         """Mark a task complete only when the user explicitly requests it."""
+        target = r"(?:(?:(?:the\s+)?task\s+)?[A-Za-z][0-9]{3,}|it|(?:this|that)(?:\s+task)?)"
         if not authorized(
-            r"(?:mark\s+(?:[A-Za-z][0-9]{3,}|it|this task|that task)\s+(?:complete|completed|done)|"
-            r"(?:complete|finish|close)\s+(?:[A-Za-z][0-9]{3,}|it|this task|that task))\b"
+            rf"(?:ok(?:ay)?[,!]?\s+)?(?:mark\s+{target}\s+(?:as\s+)?(?:complete|completed|done)|"
+            rf"(?:complete|finish|close)\s+{target})(?:,?\s+please)?[.!?]*$"
         ):
             return json.dumps({"error": "An explicit request to complete this task is required."})
         with guard(conn):
@@ -87,7 +82,9 @@ def build_task_tools(
     @tool
     def move_task(task_ref: str = "", project_key: str | None = None) -> str:
         """Move on user request using a stored project key or code. None means Unfiled."""
-        if not authorized(r"(?:move|assign|file|put|transfer)\b"):
+        if not authorized(
+            r"(?:move|assign|file|put|transfer)\b(?s:.*)\b(?:[A-Za-z][0-9]{3,}|it|task)\b"
+        ):
             return json.dumps({"error": "An explicit move request is required."})
         destination_parts = re.split(
             r"\b(?:to|into)\b", user_message, maxsplit=1, flags=re.IGNORECASE

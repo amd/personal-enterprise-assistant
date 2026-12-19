@@ -1260,6 +1260,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tasks/{task_key}/notes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Task Note
+         * @description Correct one note currently relevant to this task.
+         */
+        put: operations["update_task_note_tasks__task_key__notes_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/tasks/{task_key}/status": {
         parameters: {
             query?: never;
@@ -3044,6 +3064,8 @@ export interface components {
         TaskNote: {
             /** Content */
             content: string;
+            /** Id */
+            id: number;
             /**
              * Scope
              * @enum {string}
@@ -3055,6 +3077,18 @@ export interface components {
             source_ref: string;
             /** Topic */
             topic: string;
+            /** Updated At */
+            updated_at: string;
+        };
+        /**
+         * TaskNoteUpdate
+         * @description A user correction to one note returned by ``GET /tasks/{task_key}``.
+         */
+        TaskNoteUpdate: {
+            /** Content */
+            content: string;
+            /** Id */
+            id: number;
             /** Updated At */
             updated_at: string;
         };
@@ -5407,6 +5441,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TaskEnvelope"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_task_note_tasks__task_key__notes_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskNoteUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskNote"];
                 };
             };
             /** @description Validation Error */

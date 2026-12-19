@@ -336,6 +336,94 @@ class TestTasksOverHttp:
             ("task", "action_items"),
         }
 
+    def test_user_can_correct_a_current_task_note(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+
+        original = NotesRepo(db).upsert(
+            "task", TASK, "deadline", "Finish on Wednesday", "mail:1", "2026-12-10T00:00:00Z"
+        )
+
+        response = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": original.id,
+                "content": "Finish on Thursday",
+                "updated_at": original.updated_at,
+            },
+        )
+
+        assert response.status_code == 200
+        first = response.json()
+        assert first["content"] == "Finish on Thursday"
+        assert first["source_ref"] == "user (based on mail:1)"
+        assert first["id"] == original.id
+        assert first["updated_at"] > original.updated_at
+        again = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": original.id,
+                "content": "Finish on Thursday\nConfirm the handoff.",
+                "updated_at": first["updated_at"],
+            },
+        )
+        assert again.status_code == 200
+        assert again.json()["content"] == "Finish on Thursday\nConfirm the handoff."
+        assert again.json()["updated_at"] > first["updated_at"]
+        saved = NotesRepo(db).for_scope("task", TASK)[0]
+        assert saved.content == "Finish on Thursday\nConfirm the handoff."
+        assert saved.source_ref == "user (based on mail:1)"
+
+    def test_note_correction_rejects_a_stale_task_or_project_note(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+        from chief_of_staff.storage.projects_repo import ProjectsRepo
+
+        notes = NotesRepo(db)
+        original = notes.upsert("task", TASK, "deadline", "Finish on Wednesday", "mail:1")
+        edited = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": original.id,
+                "content": "Finish on Thursday",
+                "updated_at": original.updated_at,
+            },
+        ).json()
+        stale = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": original.id,
+                "content": "Finish on Friday",
+                "updated_at": original.updated_at,
+            },
+        )
+        assert stale.status_code == 409
+
+        old_project = ProjectsRepo(db).create("Old project")
+        new_project = ProjectsRepo(db).create("New project")
+        db.execute(
+            "UPDATE tasks SET project_key = ? WHERE task_key = ?", (old_project.project_key, TASK)
+        )
+        stale_project_note = notes.upsert(
+            "project", old_project.project_key, "deadline", "Old date", "mail:2"
+        )
+        db.execute(
+            "UPDATE tasks SET project_key = ? WHERE task_key = ?", (new_project.project_key, TASK)
+        )
+        unavailable = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": stale_project_note.id,
+                "content": "Wrong task",
+                "updated_at": stale_project_note.updated_at,
+            },
+        )
+        assert unavailable.status_code == 404
+        assert edited["id"] == original.id
+
     @staticmethod
     def _add_task(db, key: str, *, priority: int = 50, status: str = "open") -> None:
         now = isoformat(utc_now())

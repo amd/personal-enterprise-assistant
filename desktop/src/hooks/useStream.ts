@@ -6,11 +6,10 @@ import {
   buildStream,
   exchangesFrom,
   pendingFrom,
-  taskDetailsFrom,
   type StreamEntry,
 } from "../lib/stream";
-import type { ChatMessage, TaskRow } from "../lib/types";
-import { useChatSession, useTasks } from "./useApi";
+import type { ChatMessage } from "../lib/types";
+import { useChatSession } from "./useApi";
 
 interface Stream {
   entries: StreamEntry[];
@@ -19,25 +18,11 @@ interface Stream {
   error: unknown;
 }
 
-/**
- * The main chat surface: one conversation, its pending approvals, and a task
- * the user explicitly selected. Sync runs, indexing progress and task-change
- * notices remain available in their dedicated views instead of interrupting a
- * conversation.
- */
 export function useStream(
   threadId: string | null,
   localMessages: ChatMessage[],
-  upNext: {
-    /** A task row clicked by the user in the left pane. */
-    currentTaskKey?: string | null;
-    /** The selected row when it sits outside the normal list result cap. */
-    currentTask?: TaskRow | null;
-  } = {},
 ): Stream {
-  const { currentTaskKey = null, currentTask = null } = upNext;
   const saved = useChatSession(threadId);
-  const tasks = useTasks("open");
   const detail = saved.data;
 
   const chatEntries = useMemo(() => {
@@ -52,18 +37,6 @@ export function useStream(
     return exchangesFrom([...history, ...localMessages], detail?.session);
   }, [detail, localMessages, threadId]);
 
-  // A task card is contextual state, not an automatic recommendation. The
-  // stored conversation binding is legacy history only; opening a chat never
-  // surfaces it unless the user clicks that task now.
-  const chatTaskRow = useMemo(() => {
-    if (!currentTaskKey) return null;
-    if (currentTask?.task_key === currentTaskKey) return currentTask;
-    return (tasks.data ?? []).find((task) => task.task_key === currentTaskKey) ?? null;
-  }, [tasks.data, currentTaskKey, currentTask]);
-  const detailsEntry = useMemo(
-    () => taskDetailsFrom(chatTaskRow),
-    [chatTaskRow],
-  );
   const pendingEntry = useMemo(
     () => pendingFrom(localMessages.length === 0 ? (detail?.pending_proposals ?? []) : []),
     [detail, localMessages],
@@ -74,10 +47,9 @@ export function useStream(
     () =>
       buildStream([
         ...chatEntries,
-        ...(detailsEntry && !loading ? [detailsEntry] : []),
         ...(pendingEntry ? [pendingEntry] : []),
       ]),
-    [chatEntries, detailsEntry, loading, pendingEntry],
+    [chatEntries, pendingEntry],
   );
 
   return {

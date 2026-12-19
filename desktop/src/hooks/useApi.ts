@@ -4,7 +4,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, request } from "../lib/api";
 import { authApi } from "../lib/authApi";
-import type { ChatSession, ScopeKind, ScopeSource, SyncProgress, TaskDetail, VoiceConfigPatch } from "../lib/types";
+import type { ChatSession, ScopeKind, ScopeSource, SyncProgress, TaskDetail, TaskNoteUpdate, VoiceConfigPatch } from "../lib/types";
 
 // Query keys as a flat namespace, so useSSE's invalidation list and each
 // hook's own key can never drift apart by a typo in a string literal.
@@ -122,6 +122,16 @@ export function useTaskDetail(key: string | null) {
     queryKey: keys.task(key ?? ""),
     queryFn: () => api.task(key as string),
     enabled: key !== null,
+  });
+}
+
+export function useUpdateTaskNote() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ key, update }: { key: string; update: TaskNoteUpdate }) =>
+      api.updateTaskNote(key, update),
+    // A project or personal correction can appear on several tasks.
+    onSuccess: () => client.invalidateQueries({ queryKey: ["task"] }),
   });
 }
 

@@ -10,6 +10,7 @@ import { SyncStatusLine } from "../SyncStatusLine";
 import { WorkerEndpoints } from "../hero/WorkerEndpoints";
 import { useDemoMode } from "../../hooks/useDemoMode";
 import { useStream } from "../../hooks/useStream";
+import { TaskDetailsCard } from "../stream/UpNextCards";
 import type { ChatMessage, TaskRow } from "../../lib/types";
 
 interface Props {
@@ -23,8 +24,6 @@ interface Props {
   focusTaskKey: string | null;
   /** Clear the one-turn task override after the request leaves the client. */
   onFocusSent?: () => void;
-  /** The active task -- the one open in the nav. The stream's first block
-   * shows its details when this chat is a draft for it. */
   currentTaskKey: string | null;
   /** The selected row when an age filter surfaced it beyond the normal task
    * list result limit. */
@@ -54,7 +53,6 @@ export function ChatView({
   const { entries, isLoading, isError, error: streamError } = useStream(
     threadId,
     live,
-    { currentTaskKey, currentTask },
   );
   // Switching conversations drops the live tail: it belongs to the chat that
   // produced it, and carrying it over would show one chat's reply inside
@@ -134,9 +132,13 @@ export function ChatView({
           <WorkerEndpoints />
         </div>
       )}
+      {currentTask && (
+        <div key={currentTask.task_key} data-pane="task" className="max-h-[35%] shrink-0 overflow-y-auto border-b border-zinc-200 dark:border-separator">
+          <TaskDetailsCard task={currentTask} />
+        </div>
+      )}
       <Stream
         entries={entries}
-        activeTaskKey={currentTaskKey}
         isLoading={isLoading}
         isError={isError}
         error={streamError}

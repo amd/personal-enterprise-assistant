@@ -470,11 +470,21 @@ class TaskReview(BaseModel):
 
 
 class TaskNote(BaseModel):
+    id: int
     scope: Literal["personal", "project", "task"]
     topic: str
     content: str
     source_ref: str
     source_at: str
+    updated_at: str
+
+
+class TaskNoteUpdate(BaseModel):
+    """A user correction to one note returned by ``GET /tasks/{task_key}``."""
+
+    id: int
+    content: str
+    #: Optimistic concurrency token from the displayed note.
     updated_at: str
 
 

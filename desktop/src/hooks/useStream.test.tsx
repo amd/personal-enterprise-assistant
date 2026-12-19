@@ -6,7 +6,7 @@ import { renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "../lib/api";
-import type { ChatSessionDetail, TaskRow } from "../lib/types";
+import type { ChatSessionDetail } from "../lib/types";
 import { useStream } from "./useStream";
 
 vi.mock("../lib/api", async (importOriginal) => {
@@ -23,16 +23,6 @@ vi.mock("../lib/api", async (importOriginal) => {
   };
 });
 
-function task(key: string, title: string): TaskRow {
-  return {
-    task_key: key,
-    priority: 70,
-    status: "open",
-    intent: "reply",
-    title,
-    context: null,
-  } as unknown as TaskRow;
-}
 
 function detail(overrides: Partial<ChatSessionDetail> = {}): ChatSessionDetail {
   return {
@@ -58,7 +48,6 @@ function wrapper(client: QueryClient) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  vi.mocked(api.tasks).mockResolvedValue([task("k1", "Review the dashboard")]);
   vi.mocked(api.chatSession).mockResolvedValue(detail());
 });
 
@@ -79,24 +68,6 @@ describe("useStream", () => {
     expect(chat.exchange.replies[0]?.webSearchStatus).toBe("completed");
   });
 
-  it("shows task details only for an explicit current selection, not legacy session binding", async () => {
-    vi.mocked(api.chatSession).mockResolvedValue(detail({
-      session: { ...detail().session, task_key: "k1" },
-    }));
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const { result, rerender } = renderHook(
-      ({ currentTaskKey }: { currentTaskKey: string | null }) =>
-        useStream("thread-1", [], { currentTaskKey }),
-      { wrapper: wrapper(client), initialProps: { currentTaskKey: null as string | null } },
-    );
-
-    await waitFor(() => expect(api.chatSession).toHaveBeenCalled());
-    expect(result.current.entries.some((entry) => entry.kind === "task-details")).toBe(false);
-
-    rerender({ currentTaskKey: "k1" });
-    await waitFor(() => expect(result.current.entries.some((entry) => entry.kind === "task-details")).toBe(true));
-  });
-
   it("reports a failed transcript load instead of showing a new conversation", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const error = new Error("Transcript unavailable");
@@ -112,7 +83,7 @@ describe("useStream", () => {
     renderHook(() => useStream("thread-1", []), { wrapper: wrapper(client) });
 
     await waitFor(() => expect(api.chatSession).toHaveBeenCalled());
-    expect(api.tasks).toHaveBeenCalledWith("open");
+    expect(api.tasks).not.toHaveBeenCalled();
     expect(api.activity).not.toHaveBeenCalled();
     expect(api.status).not.toHaveBeenCalled();
   });

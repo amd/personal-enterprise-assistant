@@ -14,10 +14,6 @@ import type { CalendarEvent, TaskRow } from "../../lib/types";
 import { humanizeIntent, TaskDetails } from "../views/TasksView";
 import { Highlight } from "../ui/Highlight";
 
-// The task and calendar blocks the chat stream carries, plus the
-// notification a star produced (#113). The task's block leads its chat; the
-// next calendar event sits at the live end.
-//
 // Every string is plain JSX text, never `ui/Markdown`: a task title and a
 // meeting subject are text from someone else's mail or calendar, the same rule
 // `SyncEntry` states for its log lines.
@@ -58,16 +54,15 @@ export function TaskHeadline({ task }: { task: TaskSnapshot }) {
   );
 }
 
-/** The task this chat is about, opened from the nav: its headline (with where
- * it came from -- Outlook, Teams -- which the nav row no longer carries), then
- * everything a task-list row used to unfold into (`TaskDetails`). */
 export const TaskDetailsCard = memo(function TaskDetailsCard({ task }: { task: TaskRow }) {
   const firstSeen = task.first_seen_at;
   return (
-    <section aria-label="Active task" className="overflow-hidden rounded-xl border border-zinc-200 dark:border-separator bg-white dark:bg-surface-raised">
+    <section aria-label="Active task" className="overflow-hidden bg-white dark:bg-surface-raised">
       <TaskDetails task={task}>
         <header>
-          <p className={`${LABEL} mb-1.5`}>Active task</p>
+          <p className={`${LABEL} mb-1.5`}>
+            {["Active task", task.handle, task.intent && humanizeIntent(task.intent)].filter(Boolean).join(" · ")}
+          </p>
           <h2 data-task-headline className="text-xl font-semibold tracking-tight leading-snug break-words">
             <Highlight text={task.title} />
           </h2>

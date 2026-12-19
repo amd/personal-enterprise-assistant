@@ -3514,6 +3514,10 @@
             "title": "Content",
             "type": "string"
           },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
           "scope": {
             "enum": [
               "personal",
@@ -3541,6 +3545,7 @@
           }
         },
         "required": [
+          "id",
           "scope",
           "topic",
           "content",
@@ -3549,6 +3554,30 @@
           "updated_at"
         ],
         "title": "TaskNote",
+        "type": "object"
+      },
+      "TaskNoteUpdate": {
+        "description": "A user correction to one note returned by ``GET /tasks/{task_key}``.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "content",
+          "updated_at"
+        ],
+        "title": "TaskNoteUpdate",
         "type": "object"
       },
       "TaskReview": {
@@ -7458,6 +7487,64 @@
           }
         ],
         "summary": "Edit Task",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/tasks/{task_key}/notes": {
+      "put": {
+        "description": "Correct one note currently relevant to this task.",
+        "operationId": "update_task_note_tasks__task_key__notes_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "title": "Task Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskNoteUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Update Task Note",
         "tags": [
           "briefing"
         ]

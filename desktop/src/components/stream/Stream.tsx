@@ -1,8 +1,8 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { Fragment, useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChatCircleDots, CircleNotch, Star, type Icon } from "@phosphor-icons/react";
+import { Fragment, useCallback, useLayoutEffect, useRef, type ReactNode } from "react";
+import { ChatCircleDots, Star, type Icon } from "@phosphor-icons/react";
 import { isTailEntry, type StreamEntry } from "../../lib/stream";
 import { EmptyState } from "../ui/EmptyState";
 import { ErrorBanner } from "../ui/ErrorBanner";
@@ -11,14 +11,12 @@ import { ChatExchangeEntry } from "./ChatExchangeEntry";
 import { PendingProposals } from "./PendingProposals";
 import { StreamItem } from "./StreamItem";
 import { SyncEntry } from "./SyncEntry";
-import { NextEventCard, TaskDetailsCard, TaskSelectedEntry } from "./UpNextCards";
+import { NextEventCard, TaskSelectedEntry } from "./UpNextCards";
 import { IndexEntry } from "./IndexEntry";
 
 interface Props {
   /** Already ordered by `buildStream`. This component does not sort. */
   entries: StreamEntry[];
-  /** Undefined in views without a task card; null when the last task closes. */
-  activeTaskKey?: string | null;
   isLoading?: boolean;
   isError?: boolean;
   error?: unknown;
@@ -33,8 +31,7 @@ interface Props {
 }
 
 /**
- * The chat column's one scrollable surface: the conversation, explicit task
- * context, and pending approvals, oldest at the top.
+ * The scrolling conversation and pending approvals, oldest at the top.
  *
  * Presentation only -- it takes entries and does not fetch. That is what lets
  * the empty, loading and error states be tested without a query client, and it
@@ -45,7 +42,6 @@ interface Props {
  */
 export function Stream({
   entries,
-  activeTaskKey,
   isLoading = false,
   isError = false,
   error,
@@ -54,24 +50,6 @@ export function Stream({
   emptyAction,
 }: Props) {
   const box = useRef<HTMLDivElement>(null);
-  const previousTask = useRef({ key: activeTaskKey, hasTask: activeTaskKey != null });
-  const [changingTask, setChangingTask] = useState(false);
-  useLayoutEffect(() => {
-    const previous = previousTask.current;
-    previousTask.current = {
-      key: activeTaskKey,
-      hasTask: activeTaskKey !== undefined && (previous.hasTask || activeTaskKey !== null),
-    };
-    // Initial hydration can change null to a key. Only a task already shown
-    // can be replaced, and background updates to the same task stay silent.
-    if (!previous.hasTask || activeTaskKey === undefined || previous.key === activeTaskKey) {
-      setChangingTask(false);
-      return;
-    }
-    setChangingTask(true);
-    const timer = window.setTimeout(() => setChangingTask(false), 250);
-    return () => window.clearTimeout(timer);
-  }, [activeTaskKey]);
   // Maintained by the scroll handler rather than measured at commit time.
   // There is no `getSnapshotBeforeUpdate` in a function component, and by
   // `useLayoutEffect` the new content is already laid out -- so `scrollHeight`
@@ -101,7 +79,7 @@ export function Stream({
       top: el.scrollHeight,
       behavior: prefersReducedMotion() ? "auto" : "smooth",
     });
-  }, [entries, sending, changingTask]);
+  }, [entries, sending]);
 
   useLayoutEffect(() => {
     if (sendTick === 0) return;
@@ -127,11 +105,11 @@ export function Stream({
         <div className="px-6 py-3">
           <ErrorBanner error={error} />
         </div>
-      ) : !changingTask && isLoading && entries.length === 0 ? (
+      ) : isLoading && entries.length === 0 ? (
         <div className="px-6 py-3">
           <SkeletonLines />
         </div>
-      ) : !changingTask && entries.length === 0 && !sending ? (
+      ) : entries.length === 0 && !sending ? (
         <EmptyState
           icon={ChatCircleDots}
           title="Nothing here yet"
@@ -140,22 +118,14 @@ export function Stream({
         />
       ) : (
         <ol className="py-2">
-          {changingTask && (
-            <li className="px-6 py-2">
-              <div role="status" className="flex min-h-20 items-center justify-center text-zinc-600 dark:text-ink-secondary">
-                <CircleNotch size={24} aria-hidden="true" className="motion-safe:animate-spin" />
-                <span className="sr-only">Changing active task</span>
-              </div>
-            </li>
-          )}
-          {entries.map((entry, index) => changingTask && entry.kind === "task-details" ? null : (
+          {entries.map((entry, index) => (
             <Fragment key={entry.id}>
               {sending && index === tailStart && <TypingDots />}
               <StreamItem
                 kind={entry.kind}
                 at={entry.at}
                 icon={ENTRY_ICON[entry.kind]}
-                timeRow={!SELF_LABELLED.has(entry.kind)}
+                timeRow={entry.kind !== "next-event"}
               >
                 <EntryBody entry={entry} />
               </StreamItem>
@@ -187,11 +157,6 @@ function TypingDots() {
 
 /** Within 48px of the end still counts as "at the end". */
 const BOTTOM_SLACK = 48;
-
-/** State cards that carry their own label and never a time or an icon, so
- * the shared time row above them would be blank space. `pending` is not one:
- * its heading is inside the body, but it keeps the row's rhythm. */
-const SELF_LABELLED: ReadonlySet<StreamEntry["kind"]> = new Set(["task-details", "next-event"]);
 
 function prefersReducedMotion(): boolean {
   return (
@@ -252,10 +217,6 @@ export const ENTRY_ICON = {
   // the star it was set with: the headline under it is the task's own title,
   // which says *what* but not that anything happened.
   "task-selected": Star,
-  // None: each card opens with its own label ("Active task", "Next event"),
-  // so a glyph would restate it -- the rule `activity` left behind. They are
-  // where the day stands, not something that just happened.
-  "task-details": null,
   "next-event": null,
 } satisfies Record<StreamEntry["kind"], Icon | null>;
 
@@ -271,8 +232,6 @@ function EntryBody({ entry }: { entry: StreamEntry }) {
       return <PendingProposals proposals={entry.proposals} />;
     case "task-selected":
       return <TaskSelectedEntry task={entry.task} />;
-    case "task-details":
-      return <TaskDetailsCard task={entry.task} />;
     case "next-event":
       return <NextEventCard event={entry.event} />;
   }

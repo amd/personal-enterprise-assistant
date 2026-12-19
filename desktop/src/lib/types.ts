@@ -35,6 +35,7 @@ export type ProjectsResponse = S["ProjectsResponse"];
 export type ProjectDeleteResponse = S["ProjectDeleteResponse"];
 export type Evidence = S["Evidence"];
 export type TaskReview = S["TaskReview"];
+export type TaskNoteUpdate = S["TaskNoteUpdate"];
 export type TaskDetail = S["TaskDetail"];
 export type Briefing = S["Briefing"];
 

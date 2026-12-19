@@ -25,7 +25,7 @@ import { SearchQueryContext } from "../ui/Highlight";
 // own query wiring in the test.
 vi.mock("../../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api")>();
-  return { ...actual, api: { ...actual.api, task: vi.fn(), setTaskStatus: vi.fn() } };
+  return { ...actual, api: { ...actual.api, task: vi.fn(), updateTaskNote: vi.fn(), setTaskStatus: vi.fn() } };
 });
 
 // The projects client, stubbed the same way: the grouping and the picker
@@ -74,14 +74,7 @@ const REVIEW = {
 function detail(
   review: TaskDetail["review"],
   evidence: TaskDetail["evidence"] = [],
-  notes: Array<{
-    scope: "personal" | "project" | "task";
-    topic: string;
-    content: string;
-    source_ref: string;
-    source_at: string;
-    updated_at: string;
-  }> = [],
+  notes: TaskDetail["notes"] = [],
 ): TaskDetail {
   return {
     task: TASK,
@@ -209,9 +202,7 @@ describe("finding a reviewed task in the list", () => {
   });
 });
 
-// A row is a link to the task's chat, not a disclosure: its detail lives in
-// the chat now (`TaskDetails`), so the row carries the title and the thread
-// and nothing else.
+// The selected task panel owns the details.
 describe("a row in the nav", () => {
   const WITH_CONTEXT = {
     ...TASK,
@@ -558,13 +549,15 @@ describe("folding an intent band", () => {
   });
 });
 
-// -- The task's detail, shown in its chat ------------------------------------
+// -- Selected task panel ------------------------------------
 
 describe("the task's details", () => {
-  it("shows the baseline, blocked deduction, AI adjustment and rationale on selection", async () => {
+  it("shows the baseline, blocked deduction, AI adjustment and rationale on priority click", async () => {
     taskDetail.mockResolvedValue(detail(null));
     renderWithClient(<TaskDetails task={{ ...TASK, rank_baseline: 90, rank_penalty: 25,
       agent_priority: 70, priority: 70, rank_rationale: "Prepare before the release." }} />);
+    expect(screen.queryByRole("region", { name: "Priority breakdown" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Priority 70 of 99" }));
     const breakdown = screen.getByRole("region", { name: "Priority breakdown" });
     expect(within(breakdown).getByText("Priority 70 of 99")).toBeTruthy();
     expect(within(breakdown).getByText(/Baseline 90/).textContent).toContain("25 blocked");
@@ -603,23 +596,17 @@ describe("the task's details", () => {
     }
     const priority = within(information).getByRole("button", { name: "Priority 82 of 99" });
     expect(priority.textContent).toBe("82");
-    expect(screen.getByText(task.rank_rationale)).toBeTruthy();
+    expect(screen.queryByText(task.rank_rationale)).toBeNull();
     fireEvent.focus(priority);
     const explanation = within(screen.getByRole("dialog", { name: "Priority" }));
-    expect(explanation.queryByText(task.rank_rationale)).toBeNull();
-    expect(explanation.getByText("82 of 99")).toBeTruthy();
+    expect(explanation.getByText(task.rank_rationale)).toBeTruthy();
+    expect(explanation.getByText("Priority 82 of 99")).toBeTruthy();
     fireEvent.keyDown(priority, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    const tags = within(information).getByRole("button", { name: "Tags" });
-    expect(tags.textContent).not.toContain("Tags");
+    expect(card.queryByRole("button", { name: "Tags" })).toBeNull();
+    expect(card.getByText(/Active task.*Review/)).toBeTruthy();
     expect(sources.textContent).not.toContain("Sources");
-    fireEvent.focus(tags);
-    const tagTable = within(within(screen.getByRole("dialog", { name: "Tags" })).getByRole("table"));
-    expect(tagTable.getAllByRole("columnheader").map((column) => column.textContent)).toEqual(["Tag", "Value"]);
-    expect(tagTable.getByRole("row", { name: /Review/ })).toBeTruthy();
-    fireEvent.keyDown(tags, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
     expect(within(information).getByRole("button", { name: "Project" })).toBeTruthy();
     const done = within(information).getByRole("button", { name: "Done" });
     expect(done.querySelector("svg")).toBeTruthy();
@@ -637,6 +624,7 @@ describe("the task's details", () => {
   it("shows current task, project and personal notes with their source times", async () => {
     const notes = [
       {
+        id: 1,
         scope: "task" as const,
         topic: "release date",
         content: "The review is due Thursday.",
@@ -645,6 +633,7 @@ describe("the task's details", () => {
         updated_at: "2026-12-16T10:00:00Z",
       },
       {
+        id: 2,
         scope: "project" as const,
         topic: "convention",
         content: "Use the release checklist before requesting approval.",
@@ -653,6 +642,7 @@ describe("the task's details", () => {
         updated_at: "2026-12-15T10:00:00Z",
       },
       {
+        id: 3,
         scope: "personal" as const,
         topic: "preference",
         content: "Keep task titles concise.",
@@ -664,11 +654,30 @@ describe("the task's details", () => {
     taskDetail.mockResolvedValue(detail(null, [], notes));
     renderWithClient(<TaskDetails task={TASK} />);
 
-    const section = await screen.findByRole("region", { name: "Current notes" });
+    const button = await screen.findByRole("button", { name: "Notes (3)" });
+    expect(screen.queryByText(notes[0].content)).toBeNull();
+    fireEvent.click(button);
+    const section = screen.getByRole("dialog", { name: "Notes" });
     expect(section.textContent).toContain("The review is due Thursday.");
     expect(section.textContent).toContain("Use the release checklist before requesting approval.");
     expect(section.textContent).toContain("Keep task titles concise.");
     expect(section.textContent).toContain("Source mail-42");
+    fireEvent.click(screen.getByText(notes[0].content));
+    const input = screen.getByRole("textbox", { name: "Note text" });
+    fireEvent.change(input, { target: { value: " " } });
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+    const saved = { ...notes[0], content: "The review is due Friday." };
+    fireEvent.change(input, { target: { value: saved.content } });
+    vi.mocked(api.updateTaskNote).mockRejectedValueOnce(new Error("This note changed.")).mockResolvedValue(saved);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/This note changed/);
+    expect((input as HTMLTextAreaElement).value).toBe(saved.content);
+    taskDetail.mockResolvedValue(detail(null, [], [saved, ...notes.slice(1)]));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: saved.content });
+    expect(api.updateTaskNote).toHaveBeenCalledWith(TASK.task_key, {
+      id: saved.id, content: saved.content, updated_at: notes[0].updated_at,
+    });
   });
 
   it("highlights the nav's search in the task's detail and its sources", async () => {

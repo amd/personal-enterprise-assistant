@@ -21,6 +21,7 @@ import type {
   SourceState,
   SupportLogExport,
   TaskDetail,
+  TaskNoteUpdate,
   TaskRow,
   UsageExport,
   UsageReport,
@@ -395,6 +396,11 @@ export const api = {
       }`,
     ),
   task: (key: string) => request<TaskDetail>(`/tasks/${key}`),
+  updateTaskNote: (key: string, update: TaskNoteUpdate) =>
+    request<NonNullable<TaskDetail["notes"]>[number]>(`/tasks/${key}/notes`, {
+      method: "PUT",
+      body: JSON.stringify(update),
+    }),
   setTaskStatus: (key: string, status: string) =>
     request<{ task: TaskRow }>(`/tasks/${key}/status`, {
       method: "POST",

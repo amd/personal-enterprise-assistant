@@ -291,7 +291,9 @@ def test_real_agent_persists_tool_and_inference_counts_per_turn(db, settings, tm
     assert later.detail["inference_calls"]["count"] == 1
     assert later.detail["tool_calls"]["count"] == 0
 
-def test_unified_thread_completes_last_discussed_task_after_restart(db, settings):
+
+@pytest.mark.parametrize("request_text", ["Mark it complete", "Okay, mark that as done please!"])
+def test_unified_thread_completes_last_discussed_task_after_restart(db, settings, request_text):
     from chief_of_staff.briefing.extract import Candidate, Intent
     from chief_of_staff.calendar.gate import CalendarGate
     from chief_of_staff.storage.checkpointer import open_checkpointer
@@ -333,6 +335,6 @@ def test_unified_thread_completes_last_discussed_task_after_restart(db, settings
             settings=settings,
             thread_id="unified",
         )
-        resumed.ask("Mark it complete")
+        resumed.ask(request_text)
     assert repo.get(first)["status"] == "open"
     assert repo.get(second)["status"] == "done"
