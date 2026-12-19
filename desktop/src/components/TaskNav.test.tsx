@@ -25,6 +25,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     api: {
       ...actual.api,
       tasks: vi.fn(),
+      task: vi.fn(() => new Promise(() => {})),
       models: vi.fn(),
       usage: vi.fn(),
       chatRetention: vi.fn(),
@@ -185,7 +186,7 @@ describe("TaskNav: Chats", () => {
   });
 });
 describe("TaskNav: the open task list", () => {
-  it("opens a task's chat on click, and marks the active row", async () => {
+  it("requests task expansion and marks the active row", async () => {
     const onOpenTask = vi.fn();
     renderNav({ onOpenTask, activeTaskKey: "k-2" });
 

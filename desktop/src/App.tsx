@@ -133,7 +133,6 @@ export default function App() {
   const { currentTaskKey, setCurrentTaskKey } = useCurrentTask(
     openTasks,
   );
-  const currentTask = openTasks.find((task) => task.task_key === currentTaskKey) ?? null;
 
   useEffect(() => {
     if (openedTask === null) return;
@@ -178,13 +177,19 @@ export default function App() {
   // conversation selected in the Chats tab alone.
   const openTask = useCallback(
     (key: string, task?: TaskRow) => {
+      if (key === currentTaskKey) {
+        setOpenedTask(null);
+        setCurrentTaskKey(null);
+        setNextTurnFocusKey(null);
+        return;
+      }
       setOpenedTask(
         task !== undefined && !baseTasks.some((row) => row.task_key === key) ? task : null,
       );
       setCurrentTaskKey(key);
       setNextTurnFocusKey(key);
     },
-    [setCurrentTaskKey, baseTasks],
+    [setCurrentTaskKey, baseTasks, currentTaskKey],
   );
 
   function handleMoveEvent(event: CalendarEvent): void {
@@ -263,7 +268,6 @@ export default function App() {
           focusTaskKey={nextTurnFocusKey}
           onFocusSent={() => setNextTurnFocusKey(null)}
           currentTaskKey={currentTaskKey}
-          currentTask={currentTask}
         />
       </main>
 

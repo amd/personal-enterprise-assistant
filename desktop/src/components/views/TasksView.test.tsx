@@ -6,7 +6,6 @@ import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { renderWithClient } from "../../test/renderWithClient";
 import { TaskDetails, TaskGroups } from "./TasksView";
-import { TaskDetailsCard } from "../stream/UpNextCards";
 import { api } from "../../lib/api";
 import { formatFull } from "../../lib/time";
 import {
@@ -160,6 +159,7 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  taskDetail.mockResolvedValue(detail(null));
   // The chosen project is remembered in storage; no test may inherit one.
   window.localStorage.clear();
   projectsList.mockResolvedValue(PROJECTS);
@@ -217,7 +217,7 @@ describe("a row in the nav", () => {
     },
   } as unknown as TaskRow;
 
-  it("opens the task on click, and expands nothing", () => {
+  it("requests expansion on click and leaves collapsed rows unfetched", () => {
     const onOpen = vi.fn();
     renderWithClient(<TaskGroups tasks={[WITH_CONTEXT]} onOpen={onOpen} />);
     fireEvent.click(rowOf(WITH_CONTEXT.title));
@@ -231,10 +231,17 @@ describe("a row in the nav", () => {
     expect(taskDetail).not.toHaveBeenCalled();
   });
 
-  it("marks only the active task as the current page", () => {
+  it("expands only the active task under its row", () => {
     const other = { ...TASK, task_key: "k-other", title: "Other task" } as TaskRow;
     renderWithClient(<TaskGroups tasks={[WITH_CONTEXT, other]} activeTaskKey="k-other" />);
-    expect(rowOf("Other task").getAttribute("aria-current")).toBe("page");
+    const active = rowOf("Other task");
+    expect(active.getAttribute("aria-expanded")).toBe("true");
+    expect(rowOf(WITH_CONTEXT.title).getAttribute("aria-expanded")).toBe("false");
+    const panel = screen.getByRole("region", { name: "Active task" });
+    expect(active.nextElementSibling).toBe(panel);
+    expect(active.getAttribute("aria-controls")).toBe(panel.id);
+    expect(taskDetail).toHaveBeenCalledWith("k-other");
+    expect(taskDetail).not.toHaveBeenCalledWith("k-ctx");
     expect(rowOf(WITH_CONTEXT.title).hasAttribute("aria-current")).toBe(false);
   });
 
@@ -243,7 +250,7 @@ describe("a row in the nav", () => {
     const row = rowOf(WITH_CONTEXT.title);
     expect(row.textContent).toContain("Chat with Marcus Adrian");
     expect(row.textContent).toContain("can you take a look before standup");
-    // Where it came from and who sent it are in the chat.
+    // Source metadata is available after expansion.
     expect(screen.queryByText("TEAMS")).toBeNull();
     expect(screen.queryByText("Marcus Adrian")).toBeNull();
     expect(screen.queryByText("Done")).toBeNull();
@@ -569,9 +576,9 @@ describe("the task's details", () => {
   it("shows the first source age and local timestamp under the active title", () => {
     const firstSeen = new Date(Date.now() - 6 * 86_400_000).toISOString();
     const task = { ...TASK, first_seen_at: firstSeen };
-    renderWithClient(<TaskDetailsCard task={task} />);
-    const header = screen.getByRole("heading", { name: task.title }).closest("header")!;
-    const byline = within(header).getByText("First seen 6 days ago").closest("time")!;
+    renderWithClient(<TaskGroups tasks={[task]} activeTaskKey={task.task_key} />);
+    const header = rowOf(task.title);
+    const byline = within(header).getByText(/First seen 6 days ago/).closest("time")!;
     expect(byline.dateTime).toBe(firstSeen);
     expect(byline.textContent).toContain(formatFull(firstSeen));
   });
@@ -586,12 +593,12 @@ describe("the task's details", () => {
       item_key: "review-mail", source: "outlook_mail", author: "Sam", title: "Release checklist",
       excerpt: "", occurs_at: null, role: "primary", url: "",
     }]));
-    renderWithClient(<TaskDetailsCard task={task} />);
+    renderWithClient(<TaskGroups tasks={[task]} activeTaskKey={task.task_key} />);
     const card = within(screen.getByRole("region", { name: "Active task" }));
-    expect(card.getByText("Age unknown")).toBeTruthy();
+    expect(within(rowOf(task.title)).getByText("Age unknown")).toBeTruthy();
     const information = card.getByRole("complementary", { name: "Task information" });
     const sources = await card.findByRole("button", { name: "Sources (1)" });
-    for (const content of [card.getByText(task.title), card.getByText(task.detail), card.getByText("Blocking")]) {
+    for (const content of [rowOf(task.title), card.getByText(task.detail), card.getByText("Blocking")]) {
       expect(information.contains(content)).toBe(false);
     }
     const priority = within(information).getByRole("button", { name: "Priority 82 of 99" });
@@ -605,7 +612,7 @@ describe("the task's details", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
 
     expect(card.queryByRole("button", { name: "Tags" })).toBeNull();
-    expect(card.getByText(/Active task.*Review/)).toBeTruthy();
+    expect(card.getByText("Task details · Review")).toBeTruthy();
     expect(sources.textContent).not.toContain("Sources");
     expect(within(information).getByRole("button", { name: "Project" })).toBeTruthy();
     const done = within(information).getByRole("button", { name: "Done" });

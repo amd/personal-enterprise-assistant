@@ -1,7 +1,7 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ArrowSquareOut, CaretRight, Check, Files, Info, NotePencil } from "@phosphor-icons/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useSetTaskStatus, useTaskDetail, useUpdateTaskNote } from "../../hooks/useApi";
@@ -29,7 +29,7 @@ import {
   type ProjectGroup,
   type ProjectTaskRow,
 } from "../../lib/projects";
-import { firstSeenLabel, formatFull, relativeToNow } from "../../lib/time";
+import { firstSeenLabel, formatFull, parseIso, relativeToNow } from "../../lib/time";
 import type { ChainMember, Evidence, TaskContext, TaskDetail, TaskReview, TaskRow } from "../../lib/types";
 
 // Grouping is presentational only -- one query, sorted client-side into
@@ -37,10 +37,7 @@ import type { ChainMember, Evidence, TaskContext, TaskDetail, TaskReview, TaskRo
 const DECIDE_LIKE = new Set(["decide", "reply"]);
 
 interface NavProps {
-  /** The task whose chat is open. Its row is drawn selected. */
   activeTaskKey?: string | null;
-  /** Open this task's chat. A row is a link to a conversation, not a
-   * disclosure: it never expands, and its detail is shown above the chat. */
   onOpen?: (key: string, task?: TaskRow) => void;
 }
 
@@ -92,8 +89,7 @@ type Sections = ReturnType<typeof useCollapsedSet>;
  * project is drawn at all. With a `query`, projects step aside and every open
  * task is searched at once, best match first.
  *
- * Clicking a row shows its details above the conversation
- * (`stream/UpNextCards.TaskDetailsCard`). */
+ * The active row expands in place. */
 export function TaskGroups({
   tasks,
   activeTaskKey,
@@ -361,7 +357,8 @@ function TaskGroup({
  * source. The source date is an approximation of when the request began, so it
  * remains distinct from a due date or newer activity in the thread. */
 function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean } & Pick<NavProps, "onOpen">) {
-  const ref = useRef<HTMLButtonElement>(null);
+  const detailsId = useId();
+  const ref = useRef<HTMLLIElement>(null);
   // Bring the row into view when it *becomes* active -- not on every mount.
   // Searching, clearing the search or switching project tabs remounts rows,
   // and scrolling on mount yanked the results down to the active task on the
@@ -374,9 +371,10 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
   }, [active]);
 
   return (
-    <li>
+    <li ref={ref}>
       <button
-        ref={ref}
+        aria-expanded={active}
+        aria-controls={active ? detailsId : undefined}
         type="button"
         onClick={() => onOpen?.(task.task_key, task)}
         aria-current={active ? "page" : undefined}
@@ -387,92 +385,99 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
         }`}
       >
         <span className="flex items-center gap-1.5 min-w-0">
+          <CaretRight size={12} aria-hidden className={`shrink-0 transition-transform ${active ? "rotate-90" : ""}`} />
           {task.handle && (
             <span className="shrink-0 rounded bg-zinc-200 px-1 font-mono text-xs text-zinc-700 dark:bg-surface-raised dark:text-ink-secondary">
               {task.handle}
             </span>
           )}
-          <span className={`truncate text-sm ${active ? "font-medium" : ""}`}>
+          <span className={`min-w-0 text-sm ${active ? "font-semibold break-words" : "truncate"}`}>
             <Highlight text={task.title} />
           </span>
           {task.has_review ? (
             <span
               className="shrink-0 text-xs px-1.5 rounded bg-accent/15 dark:bg-surface-recessed text-accent-ink"
-              title="The diff has been read -- the review is in the task's chat"
+              title="Expand the task to read its review"
             >
               Reviewed
             </span>
           ) : null}
         </span>
-        {task.context && (task.context.title || task.context.snippet) && (
-          <span className="flex mt-0.5">
+        {task.context && (task.context.title || task.context.snippet) && (!active || task.context.snippet !== task.detail) && (
+          <span className="ml-[1.125rem] flex mt-0.5">
             <ContextDetail context={task.context} />
           </span>
         )}
-        <span className="block mt-0.5 text-xs text-zinc-500 dark:text-ink-secondary">
-          {task.first_seen_at ? (
+        <span className="ml-[1.125rem] block mt-0.5 text-xs text-zinc-500 dark:text-ink-secondary">
+          {task.first_seen_at && Number.isFinite(parseIso(task.first_seen_at).getTime()) ? (
             <time
               dateTime={task.first_seen_at}
               title="Based on the earliest linked source."
             >
               {firstSeenLabel(task.first_seen_at)}
+              {active && ` · ${formatFull(task.first_seen_at)}`}
             </time>
           ) : (
             <span title="No linked source has a usable date.">Age unknown</span>
           )}
         </span>
       </button>
+      {active && (
+        <section id={detailsId} aria-label="Active task"
+          className="mb-2 ml-6 mt-1 rounded-r-md border-l-2 border-accent-ink bg-white shadow-sm dark:bg-surface-raised">
+          <TaskDetails task={task} />
+        </section>
+      )}
     </li>
   );
 }
 
-/** The selected task stays above the independently scrolling transcript. */
-export function TaskDetails({ task, children }: { task: TaskRow; children?: ReactNode }) {
+export function TaskDetails({ task }: { task: TaskRow }) {
   const detail = useTaskDetail(task.task_key);
   const setTaskStatus = useSetTaskStatus();
   const notes = detail.data?.notes ?? [];
   return (
-    <div className="@container">
-      <div className="grid grid-cols-1 @[32rem]:grid-cols-[minmax(0,1fr)_11rem] text-xs break-words">
-        <div className="min-w-0 space-y-2 px-4 py-3 @[38rem]:px-5">
-          {children}
-          {task.detail && (
-            <p className="text-sm text-zinc-700 dark:text-ink-primary leading-relaxed">
-              <Highlight text={task.detail} />
-            </p>
-          )}
-          {detail.isLoading && <p className="text-zinc-500 dark:text-ink-secondary">Loading context...</p>}
-          {detail.error && <ErrorBanner error={detail.error} />}
-          {detail.data?.review && (
-            <div className="overflow-x-auto"><CodeReview review={detail.data.review} /></div>
+    <div className="space-y-2.5 break-words p-3 text-xs">
+      <div className="space-y-1.5">
+        <p className="font-semibold uppercase tracking-wide text-accent-ink">
+          Task details{task.intent && task.intent !== "do" && ` · ${humanizeIntent(task.intent)}`}
+        </p>
+        {task.detail && (
+          <p className="text-sm text-zinc-700 dark:text-ink-primary leading-relaxed">
+            <Highlight text={task.detail} />
+          </p>
+        )}
+        {detail.isLoading && <p className="text-zinc-500 dark:text-ink-secondary">Loading context...</p>}
+        {detail.error && <ErrorBanner error={detail.error} />}
+        {detail.data?.review && (
+          <div className="overflow-x-auto"><CodeReview review={detail.data.review} /></div>
+        )}
+      </div>
+      <aside
+        aria-label="Task information"
+        className="space-y-2 border-t border-zinc-200 pt-2 dark:border-separator"
+      >
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+          {task.status === "open" && <ProjectPicker task={task} />}
+          <PriorityExplanation task={task} signals={detail.data?.signals ?? {}} chain={detail.data?.chain ?? null} />
+        </div>
+        <div aria-label="Task actions" role="group" className="flex items-center gap-2">
+          {notes.length > 0 && <TaskNotes taskKey={task.task_key} notes={notes} />}
+          <EvidenceList key={`sources-${task.task_key}`} evidence={detail.data?.evidence} failed={detail.isError} />
+          {task.status === "open" && (
+            <button
+              type="button"
+              aria-label="Done"
+              title="Done"
+              disabled={setTaskStatus.isPending}
+              onClick={() => setTaskStatus.mutate({ key: task.task_key, status: "done" })}
+              className={`${TASK_ICON_BUTTON} ml-auto text-task-done disabled:opacity-50`}
+            >
+              <Check aria-hidden="true" size={20} weight="bold" />
+            </button>
           )}
         </div>
-        <aside
-          aria-label="Task information"
-          className="order-first flex min-w-0 items-end gap-3 border-b @[32rem]:order-last @[32rem]:flex-col @[32rem]:items-stretch @[32rem]:border-b-0 @[32rem]:border-l border-zinc-200 dark:border-separator bg-zinc-100 dark:bg-surface-recessed p-3"
-        >
-          <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 @[32rem]:flex-none">
-            {task.status === "open" && <ProjectPicker task={task} />}
-            <PriorityExplanation task={task} signals={detail.data?.signals ?? {}} chain={detail.data?.chain ?? null} />
-          </div>
-          <div aria-label="Task actions" role="group" className="flex items-center gap-2">
-            {notes.length > 0 && <TaskNotes taskKey={task.task_key} notes={notes} />}
-            <EvidenceList key={`sources-${task.task_key}`} evidence={detail.data?.evidence} failed={detail.isError} />
-            {task.status === "open" && (
-              <button
-                type="button"
-                aria-label="Done"
-                title="Done"
-                disabled={setTaskStatus.isPending}
-                onClick={() => setTaskStatus.mutate({ key: task.task_key, status: "done" })}
-                className={`${TASK_ICON_BUTTON} ml-auto text-task-done disabled:opacity-50`}
-              >
-                <Check aria-hidden="true" size={20} weight="bold" />
-              </button>
-            )}
-          </div>
-        </aside>
-      </div>
+      </aside>
     </div>
   );
 }

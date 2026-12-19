@@ -129,12 +129,12 @@ describe("Stream", () => {
     expect(screen.queryByText(/Ranked/)).toBeNull();
   });
 
-  it("points an empty chat toward a conversation or an explicit task", () => {
+  it("invites a conversation without directing users to the task list", () => {
     render(<Stream entries={[]} />);
 
     const text = document.body.textContent ?? "";
     expect(text).toMatch(/(chat|conversation)/i);
-    expect(text).toMatch(/select a task/i);
+    expect(text).not.toMatch(/select a task/i);
     expect(text).not.toMatch(/sync/i);
     expect(screen.queryByText(/No syncs yet/)).toBeNull();
   });

@@ -10,8 +10,7 @@ import { SyncStatusLine } from "../SyncStatusLine";
 import { WorkerEndpoints } from "../hero/WorkerEndpoints";
 import { useDemoMode } from "../../hooks/useDemoMode";
 import { useStream } from "../../hooks/useStream";
-import { TaskDetailsCard } from "../stream/UpNextCards";
-import type { ChatMessage, TaskRow } from "../../lib/types";
+import type { ChatMessage } from "../../lib/types";
 
 interface Props {
   threadId: string | null;
@@ -25,13 +24,9 @@ interface Props {
   /** Clear the one-turn task override after the request leaves the client. */
   onFocusSent?: () => void;
   currentTaskKey: string | null;
-  /** The selected row when an age filter surfaced it beyond the normal task
-   * list result limit. */
-  currentTask?: TaskRow | null;
 }
 
-/** The main pane contains only explicit task context, the conversation,
- * pending approvals, and the composer. */
+/** The conversation, pending approvals, and composer stay independent of the task list. */
 export function ChatView({
   threadId,
   onThreadStarted,
@@ -40,7 +35,6 @@ export function ChatView({
   focusTaskKey,
   onFocusSent,
   currentTaskKey,
-  currentTask = null,
 }: Props) {
   const demo = useDemoMode();
   const [live, setLive] = useState<ChatMessage[]>([]);
@@ -130,11 +124,6 @@ export function ChatView({
       {demo.enabled && (
         <div className="shrink-0">
           <WorkerEndpoints />
-        </div>
-      )}
-      {currentTask && (
-        <div key={currentTask.task_key} data-pane="task" className="max-h-[35%] shrink-0 overflow-y-auto border-b border-zinc-200 dark:border-separator">
-          <TaskDetailsCard task={currentTask} />
         </div>
       )}
       <Stream

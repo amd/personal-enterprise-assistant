@@ -328,6 +328,12 @@ describe("the left nav keeps task focus and conversation selection separate", ()
     expect(lastChat().focusTaskKey).toBe("k-low");
     expect(rec.pane!.activeTaskKey).toBe("k-low");
     expect(rec.mounts.count).toBe(mountsBefore);
+
+    act(() => rec.pane!.onOpenTask("k-low"));
+    expect(rec.pane!.activeTaskKey).toBeNull();
+    expect(lastChat().focusTaskKey).toBeNull();
+    expect(lastThread()).toBe("t-high");
+    expect(rec.mounts.count).toBe(mountsBefore);
   });
 
   it("opens retained chats only when the Chats tab selects one", async () => {

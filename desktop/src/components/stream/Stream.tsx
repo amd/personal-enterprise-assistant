@@ -113,7 +113,7 @@ export function Stream({
         <EmptyState
           icon={ChatCircleDots}
           title="Nothing here yet"
-          detail="Start a conversation or select a task to see its current context."
+          detail="Ask a question to start a conversation."
           action={emptyAction}
         />
       ) : (

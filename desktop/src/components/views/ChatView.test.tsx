@@ -102,7 +102,6 @@ function renderView(
       onPrefillConsumed={() => {}}
       focusTaskKey={options.focusTaskKey ?? null}
       currentTaskKey={currentTaskKey}
-      currentTask={TASKS.find((task) => task.task_key === currentTaskKey)}
     />,
     [[keys.tasks("open"), TASKS]],
   );
@@ -135,23 +134,20 @@ describe("ChatView", () => {
     expect(screen.queryByRole("region", { name: "Active task" })).toBeNull();
   });
 
-  it("puts an explicitly selected task before the conversation", async () => {
+  it("keeps selected task details outside the chat", () => {
     const { container } = renderView("k-high");
-
-    const details = await screen.findByRole("region", { name: "Active task" });
-    expect(details.textContent).toContain("High Priority Task");
-    expect(details.closest("[data-pane]")?.getAttribute("data-pane")).toBe("task");
+    expect(screen.queryByText("High Priority Task")).toBeNull();
     expect(Array.from(container.firstElementChild!.children, child => child.getAttribute("data-pane")))
-      .toEqual(["chrome", "task", "stream", "chrome"]);
+      .toEqual(["chrome", "stream", "chrome"]);
   });
 
-  it("keeps the explicit task card in the opt-in demo layout", async () => {
+  it("keeps the demo controls without a task card", async () => {
     setDemoMode(true);
     try {
       renderView("k-low");
 
       expect(await screen.findByRole("region", { name: "Worker Endpoints" })).toBeTruthy();
-      expect((await screen.findByRole("region", { name: "Active task" })).textContent).toContain("Low Priority Task");
+      expect(screen.queryByText("Low Priority Task")).toBeNull();
     } finally {
       setDemoMode(false);
     }

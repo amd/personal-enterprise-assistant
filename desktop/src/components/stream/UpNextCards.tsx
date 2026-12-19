@@ -2,16 +2,15 @@
 // SPDX-License-Identifier: MIT
 
 import { memo, useEffect, useState } from "react";
-import { Clock } from "@phosphor-icons/react";
-import { firstSeenLabel, formatFull, formatTime, parseIso } from "../../lib/time";
+import { formatTime } from "../../lib/time";
 import {
   countdown,
   minutesUntil,
   URGENT_MINUTES,
   type TaskSnapshot,
 } from "../../lib/upNext";
-import type { CalendarEvent, TaskRow } from "../../lib/types";
-import { humanizeIntent, TaskDetails } from "../views/TasksView";
+import type { CalendarEvent } from "../../lib/types";
+import { humanizeIntent } from "../views/TasksView";
 import { Highlight } from "../ui/Highlight";
 
 // Every string is plain JSX text, never `ui/Markdown`: a task title and a
@@ -53,36 +52,6 @@ export function TaskHeadline({ task }: { task: TaskSnapshot }) {
     </div>
   );
 }
-
-export const TaskDetailsCard = memo(function TaskDetailsCard({ task }: { task: TaskRow }) {
-  const firstSeen = task.first_seen_at;
-  return (
-    <section aria-label="Active task" className="overflow-hidden bg-white dark:bg-surface-raised">
-      <TaskDetails task={task}>
-        <header>
-          <p className={`${LABEL} mb-1.5`}>
-            {["Active task", task.handle, task.intent && humanizeIntent(task.intent)].filter(Boolean).join(" · ")}
-          </p>
-          <h2 data-task-headline className="text-xl font-semibold tracking-tight leading-snug break-words">
-            <Highlight text={task.title} />
-          </h2>
-          <p className="mt-1.5 flex items-start gap-1.5 text-xs leading-5 text-zinc-600 dark:text-ink-secondary">
-            <Clock size={14} className="mt-[3px] shrink-0" aria-hidden="true" />
-            {firstSeen && Number.isFinite(parseIso(firstSeen).getTime()) ? (
-              <time dateTime={firstSeen} title="Based on the earliest linked source.">
-                <span className="font-medium">{firstSeenLabel(firstSeen)}</span>
-                <span className="mx-1.5" aria-hidden="true">·</span>
-                {formatFull(firstSeen)}
-              </time>
-            ) : (
-              <span title="No linked source has a usable date.">Age unknown</span>
-            )}
-          </p>
-        </header>
-      </TaskDetails>
-    </section>
-  );
-});
 
 /**
  * The next meeting and how long until it starts.

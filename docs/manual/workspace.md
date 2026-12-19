@@ -6,7 +6,7 @@ Use the left pane to search or browse tasks. Select a task to see its details an
 
 ## Act on a task
 
-Select a task to keep its summary above the conversation while you scroll. Select the score beside Project for the priority breakdown, or Sources for the supporting evidence. Open Notes, select a note, edit its text and choose Save. Task notes apply to that task, project notes apply across the project and personal notes can appear across projects. Ask “What am I waiting for?” or use a task ID to switch the focus of the conversation. Starting a new chat leaves saved task and project notes in place.
+Select a task to expand its details beneath the row. Select it again to collapse it, or select another task to switch. The conversation stays open. Select the score beside Project for the priority breakdown, or Sources for the supporting evidence. Open Notes, select a note, edit its text and choose Save. Task notes apply to that task, project notes apply across the project and personal notes can appear across projects. Ask “What am I waiting for?” or use a task ID to switch the focus of the conversation. Starting a new chat leaves saved task and project notes in place.
 
 Tasks are grouped by the action you owe. A review, decision or reply can be urgent, as can work you need to do yourself. Waiting or blocked work appears after actionable work. Project matching order affects filing only.
 
