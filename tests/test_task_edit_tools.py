@@ -5,11 +5,12 @@ import json
 
 import pytest
 
-from chief_of_staff.agent.tools.tasks import build_task_tools
+from chief_of_staff.agent.tools.tasks import build_task_tools, task_references
 from chief_of_staff.briefing.extract import Candidate, Intent
 from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
 from chief_of_staff.storage.notes_repo import NotesRepo
+from chief_of_staff.storage.projects_repo import ProjectsRepo
 from chief_of_staff.storage.tasks_repo import TasksRepo, task_key
 
 
@@ -59,6 +60,52 @@ def test_explicit_handle_overrides_focus_and_unfiled_locks(tmp_path):
         {"scope": "task", "topic": "decision", "content": "Use stable builds"}
     )
     assert NotesRepo(conn).for_scope("task", first)[0].content == "Use stable builds"
+
+
+def test_add_note_extends_focused_task_once_and_preserves_the_source(tmp_path):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    tasks = TasksRepo(conn)
+    tasks.upsert_many(
+        [Candidate("one", Intent.DO, "First"), Candidate("two", Intent.DO, "Second")], run_id="r"
+    )
+    first, second = task_key("one", Intent.DO), task_key("two", Intent.DO)
+    notes = NotesRepo(conn)
+    original = notes.upsert("task", first, "context", "Draft ready.", "mail:example")
+
+    def save(message, *, scope="task", key=first, content="Review on Friday.", topic="context"):
+        tools = build_task_tools(conn, thread_id="test", focus_task_key=first, user_message=message)
+        tool = next(t for t in tools if t.name == "save_note")
+        return json.loads(
+            tool.invoke(
+                {
+                    "task_ref": tasks.get(key)["handle"],
+                    "scope": scope,
+                    "topic": topic,
+                    "content": content,
+                }
+            )
+        )
+
+    request = "Add a note to this task stating that the review is on Friday."
+    assert "error" in save(request, key=second)
+    assert "error" in save(request, scope="personal")
+    for message in ("Add a meeting", "Do not add a note", 'They said "add a note"'):
+        assert "error" in save(message)
+    assert notes.for_scope("task", first) == [original]
+    assert notes.for_scope("task", second) == []
+    assert notes.for_scope("personal", "") == []
+
+    expected = "Draft ready.\nReview on Friday."
+    assert save(request)["content"] == expected
+    assert save("Could you please add a note to this task?")["content"] == expected
+    assert "error" in save(request, content="x" * 1200)
+    (saved,) = notes.for_scope("task", first)
+    assert saved.content == expected
+    assert saved.id == original.id
+    assert "mail:example" in saved.source_ref
+    assert save("Add a note about the deadline", topic="deadline")["content"] == "Review on Friday."
+    assert save("Update the note", content="Rescheduled.")["content"] == "Rescheduled."
 
 
 @pytest.mark.parametrize(
@@ -192,3 +239,50 @@ def test_non_requests_and_ambiguous_destinations_never_edit(tmp_path):
     }
     tools["move_task"].invoke({})
     assert repo.get(key)["project_locked"] == 0
+
+
+@pytest.mark.parametrize("code", [None, "P123"])
+def test_belongs_to_moves_only_the_named_task_to_the_named_project(tmp_path, code):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    projects = ProjectsRepo(conn)
+    source = projects.create("Planning")
+    destination = projects.create("Publishing", code=code)
+    assert destination.code and destination.code != source.code
+    tasks = TasksRepo(conn)
+    tasks.upsert_many(
+        [Candidate("one", Intent.DO, "First"), Candidate("two", Intent.DO, "Second")], run_id="r"
+    )
+    first, second = task_key("one", Intent.DO), task_key("two", Intent.DO)
+    tasks.edit(first, "project_key", source.project_key)
+    handle = tasks.get(first)["handle"]
+
+    def move(message, project=destination.code, ref=handle):
+        tools = build_task_tools(
+            conn, thread_id="test", focus_task_key=second, user_message=message
+        )
+        tool = next(t for t in tools if t.name == "move_task")
+        return json.loads(tool.invoke({"task_ref": ref, "project_key": project}))
+
+    request = f"{handle} belongs to {destination.code.lower()}"
+    assert task_references(request) == [handle]
+    for message in (
+        request + "?",
+        f'"{request}"',
+        request + " if approved",
+        f"{handle} belongs to UNKNOWN",
+        f"{handle} belongs to {source.code} or {destination.code}",
+    ):
+        assert "error" in move(message)
+    assert "error" in move(request, project=source.code)
+    assert "error" in move(request, ref=tasks.get(second)["handle"])
+    assert tasks.get(first)["project_key"] == source.project_key
+    assert move(request)["project_key"] == destination.project_key
+    row = tasks.get(first)
+    assert row["handle"] == handle and row["project_locked"]
+    assert tasks.get(second)["project_key"] is None
+    assert (
+        move(f"Task {handle} belongs to project {source.code}.", project=None)["project_key"]
+        == source.project_key
+    )
+    assert move(f"Move {handle} to {destination.code}")["project_key"] == destination.project_key

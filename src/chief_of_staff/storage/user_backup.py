@@ -48,7 +48,7 @@ from typing import Any
 from .. import __version__
 from ..time_utils import isoformat, utc_now
 from .migrate import applied_versions
-from .projects_repo import ADMINISTRATIVE
+from .projects_repo import ADMINISTRATIVE, new_project_handle, project_id_available
 from .tasks_repo import TasksRepo
 
 FORMAT = 1
@@ -86,12 +86,14 @@ def take_snapshot(
     project_cols = _columns(conn, "projects")
     projects: list[dict[str, Any]] = []
     if project_cols:
+        code = "code" if "code" in project_cols else "NULL AS code"
+        handle = "handle" if "handle" in project_cols else "NULL AS handle"
         position = "position" if "position" in project_cols else "0 AS position"
         projects = [
             dict(row)
             for row in conn.execute(
                 f"""
-                SELECT project_key, name, instructions, is_default, {position},
+                SELECT project_key, name, instructions, is_default, {position}, {handle}, {code},
                        created_at, updated_at
                   FROM projects ORDER BY is_default, position, lower(name)
                 """  # noqa: S608 -- the only interpolation is a fixed column choice
@@ -211,11 +213,17 @@ def _restore_projects(
             )
             report.updated.append(name)
         else:
+            handle = p.get("handle")
+            if not handle or not project_id_available(conn, handle):
+                handle = new_project_handle(conn)
+            code = p.get("code")
+            if not code or not project_id_available(conn, code):
+                code = handle
             conn.execute(
                 """
                 INSERT INTO projects (project_key, name, instructions, is_default, position,
-                                      created_at, updated_at)
-                VALUES (?, ?, ?, 0, ?, ?, ?)
+                                      created_at, updated_at, handle, code)
+                VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)
                 """,
                 (
                     key,
@@ -224,8 +232,11 @@ def _restore_projects(
                     int(p.get("position", 0)),
                     p.get("created_at") or now,
                     now,
+                    handle,
+                    code,
                 ),
             )
+            conn.execute("INSERT OR IGNORE INTO project_key_registry VALUES (?)", (key,))
             report.created.append(name)
 
 

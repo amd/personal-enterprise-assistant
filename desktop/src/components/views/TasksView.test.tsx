@@ -93,6 +93,7 @@ function project(key: string, name: string, extra: Partial<ProjectRow> = {}): Pr
   return {
     project_key: key,
     name,
+    handle: key === "administrative" ? "8HR3" : key === "lemonade" ? "7Q2M" : "K9P6",
     code: key.slice(0, 1).toUpperCase(),
     instructions: "",
     is_default: false,
@@ -138,7 +139,7 @@ function inProject(
 function projectTabs(): string[] {
   return screen
     .queryAllByRole("tab")
-    .map((t) => t.querySelector("span")?.textContent ?? "");
+    .map((t) => t.querySelector("span.truncate")?.textContent ?? "");
 }
 
 /** The row button for a task, found by its title. */
@@ -379,6 +380,8 @@ describe("the project column (wide window)", () => {
     const lemonade = screen.getByRole("tab", { name: /Lemonade/ });
     expect(lemonade.getAttribute("aria-selected")).toBe("true");
     expect(lemonade.textContent).toContain("1");
+    expect(lemonade.textContent).toContain("7Q2M");
+    expect(screen.getByRole("tab", { name: /Unfiled/ }).querySelector('[aria-label^="Project ID"]')).toBeNull();
 
     const panel = screen.getByRole("tabpanel", { name: "Lemonade" });
     expect(within(panel).getByText("Lemonade task")).toBeTruthy();
@@ -427,7 +430,7 @@ describe("the project column (wide window)", () => {
     expect(screen.getByRole("tabpanel", { name: "Unfiled" })).toBeTruthy();
   });
 
-  it("draws no project chips when every task sits in one group", () => {
+  it("shows a single project ID without redundant tabs", async () => {
     renderWithClient(
       <TaskGroups
         tasks={[inProject("a1", "One", 80, "lemonade"), inProject("a2", "Two", 70, "lemonade")]}
@@ -436,12 +439,26 @@ describe("the project column (wide window)", () => {
     expect(screen.queryByRole("tablist")).toBeNull();
     expect(screen.getByText("Review")).toBeTruthy();
     expect(screen.getByText("One")).toBeTruthy();
+    expect(await screen.findByText("7Q2M")).toBeTruthy();
   });
 
   it("does not list a project that has no open tasks", async () => {
     renderWithClient(<TaskGroups tasks={MIXED} />);
     await waitFor(() => expect(projectTabs()).toHaveLength(3));
     expect(screen.queryByRole("tab", { name: /ROCm/ })).toBeNull();
+  });
+
+  it("keeps the same task visible after chat moves it to another project", async () => {
+    const view = renderWithClient(<TaskGroups tasks={MIXED} activeTaskKey="a1" />);
+    await screen.findByRole("tabpanel", { name: "Lemonade" });
+    const moved = MIXED.map(task => task.task_key === "a1" ? { ...task, project_key: "rocm" } : task);
+    view.rerender(
+      <QueryClientProvider client={view.client}>
+        <TaskGroups tasks={moved} activeTaskKey="a1" />
+      </QueryClientProvider>,
+    );
+    const panel = await screen.findByRole("tabpanel", { name: "ROCm" });
+    expect(within(panel).getByRole("region", { name: "Active task" })).toBeTruthy();
   });
 
   it("follows the active task into its project when it changes from outside", async () => {
@@ -481,7 +498,8 @@ describe("the project tree (narrow window)", () => {
       project(new RegExp(`^${n}`)),
     );
     headings.forEach((h) => expect(h.getAttribute("aria-expanded")).toBe("true"));
-    expect(headings[0].textContent).toBe("Lemonade1");
+    expect(headings[0].textContent).toContain("7Q2M");
+    expect(within(headings[0]).getByText("1")).toBeTruthy();
     for (const title of ["Loose end", "Lemonade task", "Timesheet"]) {
       expect(screen.getByText(title)).toBeTruthy();
     }

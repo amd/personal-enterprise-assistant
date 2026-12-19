@@ -6,6 +6,10 @@ Use the left pane to search or browse tasks. Select a task to see its details an
 
 ## Act on a task
 
+Each project automatically receives a random four-character ID that stays the same when you rename it. Find it under the project name in Tasks or in Settings > Projects, including projects without open tasks. Say “T123 belongs to 7K2M” or “Move T123 to 7K2M” to assign a task. The task keeps its ID. Say “Move T123 to Unfiled” to remove the assignment.
+
+Say “Add a note to this task” followed by the new information to keep existing notes and add a fact. Use “Update the note” to correct an existing fact.
+
 Select a task to expand its details beneath the row. Select it again to collapse it, or select another task to switch. The conversation stays open. In the action row, select the score for the priority breakdown, Tags for the task intent, or Sources for the supporting evidence. Hover over Notes for a preview or click to keep it open. Select a note to edit it in place, then choose Save or Cancel. Task notes apply to that task, project notes apply across the project and personal notes can appear across projects. Ask “What am I waiting for?” or use a task ID to switch the focus of the conversation. Starting a new chat leaves saved task and project notes in place.
 
 Tasks are grouped by the action you owe. A review, decision or reply can be urgent, as can work you need to do yourself. Waiting or blocked work appears after actionable work. Project matching order affects filing only.

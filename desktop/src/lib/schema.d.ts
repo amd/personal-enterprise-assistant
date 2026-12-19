@@ -2618,6 +2618,8 @@ export interface components {
             code: string;
             /** Created At */
             created_at: string;
+            /** Handle */
+            handle: string;
             /** Instructions */
             instructions: string;
             /** Is Default */

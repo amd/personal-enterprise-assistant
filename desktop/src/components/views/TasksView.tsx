@@ -14,6 +14,7 @@ import {
   useLetModelDecideProject,
   useSetTaskProject,
 } from "../../hooks/useProjects";
+import { ProjectBadge } from "../ui/ProjectBadge";
 import { ErrorBanner } from "../ui/ErrorBanner";
 import { HoverCard } from "../ui/HoverCard";
 import { Highlight } from "../ui/Highlight";
@@ -85,8 +86,7 @@ type Sections = ReturnType<typeof useCollapsedSet>;
  * - **narrow** (down to the 1024px window floor): a tree, each project a
  *   collapsible heading over its own bands.
  *
- * With every task in one group there is nothing to choose between, so no
- * project is drawn at all. With a `query`, projects step aside and every open
+ * A single project still shows its ID. With a `query`, projects step aside and every open
  * task is searched at once, best match first.
  *
  * The active row expands in place. */
@@ -115,8 +115,8 @@ export function TaskGroups({
     const id = groupId(activeGroup);
     if (groups.length > 1 && id !== stored) setStored(id);
     sections.expand([id, `${id}:${bandOf(activeTask)}`]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on a change of task.
-  }, [activeTaskKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follow selection and moves, not manual navigation.
+  }, [activeTaskKey, activeGroup?.projectKey]);
 
   if (query.trim()) {
     const hits = fuzzyFilter(
@@ -138,7 +138,7 @@ export function TaskGroups({
 
   const nav = { activeTaskKey, onOpen };
 
-  if (groups.length <= 1) {
+  if (groups.length <= 1 && !groups[0]?.projectKey) {
     return (
       <IntentBands
         tasks={tasks}
@@ -149,7 +149,7 @@ export function TaskGroups({
     );
   }
 
-  if (!wide) {
+  if (!wide || groups.length === 1) {
     return (
       <div className="space-y-3">
         {groups.map((group) => (
@@ -212,7 +212,7 @@ export function TaskGroups({
                   : "text-zinc-600 dark:text-ink-secondary hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
               }`}
             >
-              <span className="flex-1 truncate">{group.title}</span>
+              <ProjectLabel group={group} />
               <span className="shrink-0 text-xs font-normal tabular-nums text-zinc-500 dark:text-ink-secondary">
                 {group.tasks.length}
               </span>
@@ -226,6 +226,15 @@ export function TaskGroups({
         <IntentBands tasks={selected.tasks} scope={groupId(selected)} sections={sections} {...nav} />
       </div>
     </div>
+  );
+}
+
+function ProjectLabel({ group }: { group: ProjectGroup }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="block truncate">{group.title}</span>
+      {group.handle && <ProjectBadge handle={group.handle} />}
+    </span>
   );
 }
 
@@ -253,7 +262,7 @@ function ProjectBranch({
           aria-hidden
           className={`shrink-0 text-zinc-500 dark:text-ink-secondary transition-transform ${open ? "rotate-90" : ""}`}
         />
-        <span className="flex-1 truncate">{group.title}</span>
+        <ProjectLabel group={group} />
         <span className="shrink-0 text-xs font-normal tabular-nums text-zinc-500 dark:text-ink-secondary">
           {group.tasks.length}
         </span>

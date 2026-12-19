@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import secrets
 import sqlite3
 from dataclasses import dataclass
 
@@ -66,24 +67,51 @@ class Project:
     project_key: str
     name: str
     code: str
+    handle: str
     instructions: str
     is_default: bool
     created_at: str
     updated_at: str
     position: int = 0
 
+    @property
+    def references(self) -> tuple[str, ...]:
+        return self.handle, self.code, self.project_key, self.name
+
+    def matches(self, reference: str) -> bool:
+        return any(reference.casefold() == label.casefold() for label in self.references)
+
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> Project:
         return cls(
             project_key=row["project_key"],
             name=row["name"],
-            code=row["code"],
+            code=row["code"] or row["handle"],
+            handle=row["handle"],
             instructions=row["instructions"],
             is_default=bool(row["is_default"]),
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             position=int(row["position"]),
         )
+
+
+def new_project_handle(conn: sqlite3.Connection) -> str:
+    """Mix letters and digits, keeping task references (one letter + digits) distinct."""
+    while True:
+        handle = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(4))
+        if not 1 <= sum(c.isdigit() for c in handle) <= 2:
+            continue
+        if project_id_available(conn, handle):
+            return handle
+
+
+def project_id_available(conn: sqlite3.Connection, value: str) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM projects WHERE handle = ?1 OR code = ?1 COLLATE NOCASE "
+        "OR name = ?1 COLLATE NOCASE OR project_key = ?1 COLLATE NOCASE",
+        (value,),
+    ).fetchone() is None
 
 
 def slugify(name: str) -> str:
@@ -173,18 +201,19 @@ class ProjectsRepo:
     def create(self, name: str, instructions: str = "", code: str | None = None) -> Project:
         clean = self._validate_name(name)
         key = self._unique_key(slugify(clean))
-        project_code = self._next_code(clean) if code is None else self._validate_code(code)
+        handle = new_project_handle(self._conn)
+        project_code = handle if code is None else self._validate_code(code)
         now = isoformat(utc_now())
         # A new project goes to the bottom of the user's list: it never takes
         # precedence over one the user has already ranked.
         self._conn.execute(
             """
-            INSERT INTO projects (project_key, name, code, instructions, is_default,
+            INSERT INTO projects (project_key, name, code, handle, instructions, is_default,
                                   created_at, updated_at, position)
-            VALUES (?, ?, ?, ?, 0, ?, ?,
+            VALUES (?, ?, ?, ?, ?, 0, ?, ?,
                     (SELECT COALESCE(MAX(position), 0) + 1 FROM projects WHERE is_default = 0))
             """,
-            (key, clean, project_code, instructions.strip(), now, now),
+            (key, clean, project_code, handle, instructions.strip(), now, now),
         )
         self._conn.execute(
             "INSERT INTO project_key_registry (project_key) VALUES (?)", (key,)
@@ -317,20 +346,9 @@ class ProjectsRepo:
                 f"A project code must use 1 to {MAX_CODE_LENGTH} letters or digits."
             )
         row = self._conn.execute(
-            "SELECT project_key FROM projects WHERE lower(code) = lower(?)", (clean,)
+            "SELECT project_key FROM projects WHERE lower(code) = lower(?1) OR handle = ?1",
+            (clean,),
         ).fetchone()
         if row is not None and row["project_key"] != exclude:
             raise ProjectCodeError(f'A project code "{clean}" is already in use.')
         return clean
-
-    def _next_code(self, name: str) -> str:
-        letters = "".join(ch for ch in name.upper() if ch.isascii() and ch.isalnum())
-        base = letters[:1] or "P"
-        code = base
-        suffix = 2
-        while self._conn.execute(
-            "SELECT 1 FROM projects WHERE lower(code) = lower(?)", (code,)
-        ).fetchone() is not None:
-            code = f"{base}{suffix}"
-            suffix += 1
-        return code

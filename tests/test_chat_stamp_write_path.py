@@ -338,3 +338,44 @@ def test_unified_thread_completes_last_discussed_task_after_restart(db, settings
         resumed.ask(request_text)
     assert repo.get(first)["status"] == "open"
     assert repo.get(second)["status"] == "done"
+
+
+def test_move_by_project_id_then_add_note_to_the_same_task(db, settings):
+    from chief_of_staff.briefing.extract import Candidate, Intent
+    from chief_of_staff.calendar.gate import CalendarGate
+    from chief_of_staff.storage.checkpointer import open_checkpointer
+    from chief_of_staff.storage.notes_repo import NotesRepo
+    from chief_of_staff.storage.projects_repo import ProjectsRepo
+    from chief_of_staff.storage.tasks_repo import TasksRepo, task_key
+
+    project = ProjectsRepo(db).create("Publishing")
+    tasks = TasksRepo(db)
+    tasks.upsert_many([Candidate("draft", Intent.DO, "Draft")], run_id="r")
+    key = task_key("draft", Intent.DO)
+    handle = tasks.get(key)["handle"]
+    notes = NotesRepo(db)
+    notes.upsert("task", key, "context", "Draft ready.")
+    with open_checkpointer(settings.data_dir / "chat.db") as saver:
+        chat = Conversation(
+            db,
+            ScriptedModel(script=[
+                AIMessage(content="", tool_calls=[{
+                    "name": "move_task", "id": "move",
+                    "args": {"task_ref": handle, "project_key": project.handle},
+                }]),
+                AIMessage(content="Moved"),
+                AIMessage(content="", tool_calls=[{
+                    "name": "save_note", "id": "note",
+                    "args": {"scope": "task", "topic": "context", "content": "Review Friday."},
+                }]),
+                AIMessage(content="Saved"),
+            ]),
+            gate=CalendarGate(db, client=FakeGraph(), settings=settings, me=ME),
+            checkpointer=saver,
+            settings=settings,
+            thread_id="move-and-note",
+        )
+        chat.ask(f"{handle} belongs to {project.handle}")
+        chat.ask("Add a note to this task stating that the review is Friday.")
+    assert tasks.get_by_handle(handle)["project_key"] == project.project_key
+    assert notes.for_scope("task", key)[0].content == "Draft ready.\nReview Friday."

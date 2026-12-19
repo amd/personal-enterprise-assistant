@@ -18,6 +18,7 @@ from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
 from chief_of_staff.storage.projects_repo import (
     ADMINISTRATIVE,
+    ProjectCodeError,
     ProjectNameError,
     ProjectNotFound,
     ProjectOrderError,
@@ -135,6 +136,20 @@ class TestNameRules:
     def test_rename_keeps_the_key(self, projects):
         key = projects.create("Lemonade").project_key
         assert projects.update(key, "Lemonade Server").project_key == key
+
+    def test_project_handles_are_unique_and_stable(self, tmp_path, monkeypatch):
+        choices = iter("D4G8H5J6H5J6M8K7T1237K2M")
+        monkeypatch.setattr("secrets.choice", lambda _: next(choices))
+        db = connect(tmp_path / "handles.db")
+        migrate(db)
+        projects = ProjectsRepo(db)
+        assert projects.get(ADMINISTRATIVE).handle == "D4G8"
+        first = projects.create("Planning", code="M8K7")
+        second = projects.create("Publishing")
+        assert second.handle == "7K2M"
+        assert projects.update(second.project_key, "Published").handle == second.handle
+        with pytest.raises(ProjectCodeError):
+            projects.update(first.project_key, first.name, code="7k2m")
 
     def test_project_code_survives_a_rename_and_can_be_configured(self, projects):
         project = projects.create("Dashboard", code="D")

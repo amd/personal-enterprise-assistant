@@ -82,6 +82,7 @@ export function letModelDecideProject(taskKey: string): Promise<{ task: ProjectT
 export interface ProjectGroup<T extends TaskRow = TaskRow> {
   /** The task's `project_key`, or null for Unfiled. */
   projectKey: string | null;
+  handle?: string;
   title: string;
   /** Highest priority first, as the list renders them. */
   tasks: T[];
@@ -103,7 +104,7 @@ export function groupTasksByProject<T extends TaskRow>(
   tasks: readonly T[],
   projects?: readonly ProjectRow[],
 ): ProjectGroup<T>[] {
-  const names = new Map((projects ?? []).map((p) => [p.project_key, p.name]));
+  const byProject = new Map((projects ?? []).map((p) => [p.project_key, p]));
   const sorted = [...tasks].sort((a, b) => b.priority - a.priority);
 
   const byKey = new Map<string | null, T[]>();
@@ -116,10 +117,11 @@ export function groupTasksByProject<T extends TaskRow>(
 
   const groups: ProjectGroup<T>[] = [...byKey.entries()].map(([projectKey, rows]) => ({
     projectKey,
+    handle: projectKey ? byProject.get(projectKey)?.handle : undefined,
     title:
       projectKey === null
         ? UNFILED_LABEL
-        : (names.get(projectKey) ??
+        : (byProject.get(projectKey)?.name ??
           (projectKey === ADMINISTRATIVE_KEY ? "Administrative" : projectKey)),
     tasks: rows,
   }));

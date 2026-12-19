@@ -2421,6 +2421,10 @@
             "title": "Created At",
             "type": "string"
           },
+          "handle": {
+            "title": "Handle",
+            "type": "string"
+          },
           "instructions": {
             "title": "Instructions",
             "type": "string"
@@ -2454,6 +2458,7 @@
           "project_key",
           "name",
           "code",
+          "handle",
           "instructions",
           "is_default",
           "position",

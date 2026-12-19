@@ -178,6 +178,14 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
         with transaction(conn):
             for statement in split_statements(migration.sql):
                 conn.execute(statement)
+            if migration.name == "project_handles":
+                from .projects_repo import new_project_handle
+
+                for row in conn.execute("SELECT project_key FROM projects").fetchall():
+                    conn.execute(
+                        "UPDATE projects SET handle = ? WHERE project_key = ?",
+                        (new_project_handle(conn), row["project_key"]),
+                    )
             conn.execute(
                 "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
                 (migration.version, migration.name, isoformat(utc_now())),

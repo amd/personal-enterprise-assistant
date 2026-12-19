@@ -54,6 +54,7 @@ def _row(project: Project, open_count: int) -> dict[str, Any]:
         "project_key": project.project_key,
         "name": project.name,
         "code": project.code,
+        "handle": project.handle,
         "instructions": project.instructions,
         "is_default": project.is_default,
         "position": project.position,

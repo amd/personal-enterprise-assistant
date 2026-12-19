@@ -696,6 +696,7 @@ class ProjectRow(BaseModel):
     name: str
     #: Configurable project label, independent of task handles and stable on rename.
     code: str
+    handle: str
     instructions: str
     #: True for Administrative, which cannot be renamed, re-instructed or deleted.
     is_default: bool
