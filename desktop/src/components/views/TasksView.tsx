@@ -28,6 +28,7 @@ import {
   type ProjectGroup,
   type ProjectTaskRow,
 } from "../../lib/projects";
+import { connectorKey, connectorName } from "../../lib/sourceName";
 import { firstSeenLabel, formatFull, parseIso, relativeToNow } from "../../lib/time";
 import type { ChainMember, Evidence, TaskContext, TaskDetail, TaskReview, TaskRow } from "../../lib/types";
 
@@ -433,7 +434,6 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
 export function TaskDetails({ task }: { task: TaskRow }) {
   const detail = useTaskDetail(task.task_key);
   const setTaskStatus = useSetTaskStatus();
-  const notes = detail.data?.notes ?? [];
   return (
     <div className="border-t border-zinc-900/15 break-words text-xs dark:border-control">
       <div className="space-y-1.5 border-b border-inherit py-3 empty:hidden">
@@ -479,7 +479,7 @@ export function TaskDetails({ task }: { task: TaskRow }) {
             </HoverCard>
           )}
           <EvidenceList key={`sources-${task.task_key}`} evidence={detail.data?.evidence} failed={detail.isError} />
-          <TaskNotes taskKey={task.task_key} notes={notes} ready={!!detail.data} />
+          <TaskNotes taskKey={task.task_key} detail={detail.data} />
           {task.status === "open" && (
             <button
               type="button"
@@ -500,7 +500,31 @@ export function TaskDetails({ task }: { task: TaskRow }) {
 
 type Note = NonNullable<TaskDetail["notes"]>[number];
 
-function TaskNotes({ taskKey, notes, ready }: { taskKey: string; notes: Note[]; ready: boolean }) {
+function NoteSource({ reference, evidence }: { reference: string; evidence: Evidence[] }) {
+  const key = reference.replace(/^user \(based on (.*)\)$/, "$1");
+  const item = evidence.find(entry => entry.item_key === key);
+  const source = item?.source || key.split(":", 1)[0];
+  const name = connectorName(source);
+  const label = connectorKey(source) === "outlook_mail" ? "Outlook"
+    : source === "chat" ? "Chat"
+    : source === "task" ? "Task"
+    : source === "user" ? "You"
+    : name === source ? "Saved item" : name;
+  return (
+    <span>
+      {key !== reference ? " · Edited by you · " : " · "}
+      {item?.url ? (
+        <button type="button" onClick={() => void openUrl(item.url)} className="text-accent-ink hover:underline">
+          {label} <ArrowSquareOut aria-hidden="true" size={11} className="inline" />
+        </button>
+      ) : label}
+    </span>
+  );
+}
+
+function TaskNotes({ taskKey, detail }: { taskKey: string; detail?: TaskDetail }) {
+  const notes = detail?.notes ?? [];
+  const ready = !!detail;
   const [draft, setDraft] = useState<Note | null>(null);
   const save = useUpdateTaskNote();
   function cancel() {
@@ -528,7 +552,7 @@ function TaskNotes({ taskKey, notes, ready }: { taskKey: string; notes: Note[]; 
             <p className="break-words text-xs text-zinc-600 dark:text-ink-secondary">
               <strong className="capitalize">{note.scope} · {note.topic.replaceAll("_", " ")}</strong>
               {" · "}<time dateTime={note.source_at}>{formatFull(note.source_at)}</time>
-              {note.source_ref && <span className="break-all" title={note.source_ref}> · Source {note.source_ref.startsWith("chat:") ? "Chat" : note.source_ref}</span>}
+              {note.source_ref && <NoteSource reference={note.source_ref} evidence={detail?.evidence ?? []} />}
             </p>
             {draft && draft.id === note.id ? (
               <>

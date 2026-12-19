@@ -7,6 +7,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { renderWithClient } from "../../test/renderWithClient";
 import { TaskDetails, TaskGroups } from "./TasksView";
 import { api } from "../../lib/api";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { formatFull } from "../../lib/time";
 import {
   groupTasksByProject,
@@ -19,6 +20,8 @@ import {
 import type { TaskDetail, TaskRow } from "../../lib/types";
 import { WIDE_NAV_QUERY } from "../../hooks/useMediaQuery";
 import { SearchQueryContext } from "../ui/Highlight";
+
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 
 // Stubbing at the api layer rather than at the hooks keeps the components'
 // own query wiring in the test.
@@ -645,7 +648,7 @@ describe("the task's details", () => {
         scope: "task" as const,
         topic: "release date",
         content: "The review is due Thursday.",
-        source_ref: "mail-42",
+        source_ref: "outlook_mail:message:synthetic-message-id",
         source_at: "2026-12-16T10:00:00Z",
         updated_at: "2026-12-16T10:00:00Z",
       },
@@ -654,7 +657,7 @@ describe("the task's details", () => {
         scope: "project" as const,
         topic: "convention",
         content: "Use the release checklist before requesting approval.",
-        source_ref: "meeting-7",
+        source_ref: "user (based on teams:message:synthetic-thread-id)",
         source_at: "2026-12-15T10:00:00Z",
         updated_at: "2026-12-15T10:00:00Z",
       },
@@ -663,12 +666,16 @@ describe("the task's details", () => {
         scope: "personal" as const,
         topic: "preference",
         content: "Keep task titles concise.",
-        source_ref: "chat-2",
+        source_ref: "chat:synthetic-chat-id",
         source_at: "2026-12-14T10:00:00Z",
         updated_at: "2026-12-14T10:00:00Z",
       },
     ];
-    taskDetail.mockResolvedValue(detail(null, [], notes));
+    const mail: TaskDetail["evidence"][number] = {
+      item_key: notes[0].source_ref, source: "outlook_mail", url: "https://example.org/mail/42",
+      author: "", title: "Review", excerpt: "", occurs_at: null, role: "primary",
+    };
+    taskDetail.mockResolvedValue(detail(null, [mail], notes));
     renderWithClient(<TaskDetails task={TASK} />);
 
     const button = await screen.findByRole("button", { name: "Notes (3)" });
@@ -680,7 +687,12 @@ describe("the task's details", () => {
     expect(section.textContent).toContain("The review is due Thursday.");
     expect(section.textContent).toContain("Use the release checklist before requesting approval.");
     expect(section.textContent).toContain("Keep task titles concise.");
-    expect(section.textContent).toContain("Source mail-42");
+    expect(section.innerHTML).not.toContain("synthetic-");
+    expect(section.textContent).toContain("Teams");
+    expect(section.textContent).toContain("Chat");
+    expect(within(section).queryByRole("button", { name: "Teams" })).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: "Outlook" }));
+    expect(openUrl).toHaveBeenCalledWith(mail.url);
     fireEvent.click(screen.getByText(notes[0].content));
     const input = within(section).getByRole("textbox", { name: "Note text" });
     fireEvent.change(input, { target: { value: " " } });
