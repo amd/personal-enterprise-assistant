@@ -376,6 +376,8 @@ def test_move_by_project_id_then_add_note_to_the_same_task(db, settings):
             thread_id="move-and-note",
         )
         chat.ask(f"{handle} belongs to {project.handle}")
+        prompt = chat._system_prompt(focus=chat._focus_task(handle))
+        assert project.handle in prompt and project.name in prompt
         chat.ask("Add a note to this task stating that the review is Friday.")
     assert tasks.get_by_handle(handle)["project_key"] == project.project_key
     assert notes.for_scope("task", key)[0].content == "Draft ready.\nReview Friday."

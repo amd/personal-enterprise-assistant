@@ -15,7 +15,7 @@ from langchain_core.tools import BaseTool, tool
 from ...events import emit
 from ...storage.db import guard
 from ...storage.notes_repo import NotesRepo
-from ...storage.projects_repo import ADMINISTRATIVE, ProjectsRepo
+from ...storage.projects_repo import ADMINISTRATIVE, UNFILED_NAME, ProjectsRepo
 from ...storage.tasks_repo import DONE, TasksRepo
 
 _PROJECT_ASSIGNMENT = re.compile(
@@ -119,7 +119,7 @@ def build_task_tools(
             row = resolve(task_ref)
             if row is None:
                 return missing()
-            destination = None
+            project = None
             if project_key is not None:
                 matches = [
                     p
@@ -135,10 +135,19 @@ def build_task_tools(
                 )
                 if not project.matches(destination_name):
                     return json.dumps({"error": "Please specify the destination project."})
-                destination = project.project_key
-            TasksRepo(conn).edit(str(row["task_key"]), "project_key", destination)
+            destination = project.project_key if project else None
+            if not TasksRepo(conn).edit(str(row["task_key"]), "project_key", destination):
+                return missing()
             emit("tasks.changed")
-            return json.dumps({"task": row["handle"], "project_key": destination})
+            return json.dumps(
+                {
+                    "moved": True,
+                    "task": row["handle"],
+                    "project_id": project.handle if project else None,
+                    "project_name": project.name if project else UNFILED_NAME,
+                    "project_key": destination,
+                }
+            )
 
     @tool
     def save_note(

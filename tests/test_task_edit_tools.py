@@ -286,3 +286,12 @@ def test_belongs_to_moves_only_the_named_task_to_the_named_project(tmp_path, cod
         == source.project_key
     )
     assert move(f"Move {handle} to {destination.code}")["project_key"] == destination.project_key
+
+    admin = projects.get("administrative")
+    result = move(f"Move {handle} to Project {admin.handle}.", project=admin.handle)
+    assert result["task"] == handle
+    assert result["project_id"] == admin.handle
+    assert result["project_name"] == "Administrative"
+    assert result["project_key"] == tasks.get(first)["project_key"] == "administrative"
+    unfiled = move(f"Move {handle} to Unfiled", project=None)
+    assert unfiled["project_id"] is None and unfiled["project_name"] == "Unfiled"

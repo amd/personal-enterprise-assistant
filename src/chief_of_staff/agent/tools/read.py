@@ -77,13 +77,16 @@ def _row(conn: sqlite3.Connection, sql: str, params: tuple[Any, ...]) -> sqlite3
 
 
 def _project(row: sqlite3.Row) -> dict[str, Any]:
-    """A task's project, read-only: chat can see it but never change it (#158).
-
-    No project is shown as "Unfiled", the same group the task list uses.
-    """
+    """Expose the same project ID the user sees in the task list."""
     if row["project_key"] is None:
         return {"project": {"project_key": None, "name": UNFILED_NAME}}
-    return {"project": {"project_key": row["project_key"], "name": row["project_name"]}}
+    return {
+        "project": {
+            "project_id": row["project_id"],
+            "project_key": row["project_key"],
+            "name": row["project_name"],
+        }
+    }
 
 
 def build_read_tools(
@@ -138,7 +141,7 @@ def build_read_tools(
             conn,
             """
             SELECT t.task_key, t.handle, t.title, t.intent, t.priority, t.status, t.due_at,
-                   t.rank_rationale, t.project_key, p.name AS project_name
+                   t.rank_rationale, t.project_key, p.name AS project_name, p.handle AS project_id
               FROM board_tasks t
               LEFT JOIN projects p ON p.project_key = t.project_key
              WHERE t.status = ? AND t.suppressed = 0
@@ -182,7 +185,7 @@ def build_read_tools(
         row = _row(
             conn,
             """
-            SELECT t.*, p.name AS project_name
+            SELECT t.*, p.name AS project_name, p.handle AS project_id
               FROM tasks t
               LEFT JOIN projects p ON p.project_key = t.project_key
              WHERE t.task_key = ?1 OR lower(t.handle) = lower(?1)

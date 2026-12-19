@@ -324,9 +324,10 @@ class TestTheProjectIsVisibleButNotWritable:
         one = json.loads(tools["get_task"].invoke({"task_key": TASK}))
         assert one["project"] == {"project_key": None, "name": "Unfiled"}
 
-    def test_an_assigned_project_carries_key_and_name(self, db, tools):
+    def test_an_assigned_project_carries_id_key_and_name(self, db, tools):
         db.execute("UPDATE tasks SET project_key = 'administrative' WHERE task_key = ?", (TASK,))
-        expected = {"project_key": "administrative", "name": "Administrative"}
+        handle = db.execute("SELECT handle FROM projects WHERE is_default = 1").fetchone()[0]
+        expected = {"project_key": "administrative", "project_id": handle, "name": "Administrative"}
         assert json.loads(tools["list_tasks"].invoke({}))[0]["project"] == expected
         assert json.loads(tools["get_task"].invoke({"task_key": TASK}))["project"] == expected
 

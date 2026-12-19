@@ -105,9 +105,11 @@ def resolve_focus_task(
     if not key:
         return None
     try:
+        from ..storage.projects_repo import ProjectsRepo
         from ..storage.tasks_repo import TasksRepo
 
         row = TasksRepo(conn).get_by_reference(key)
+        project = ProjectsRepo(conn).get(row["project_key"]) if row and row["project_key"] else None
     except Exception as exc:
         ignored(reason="error", error=str(exc)[:200])
         return None
@@ -128,6 +130,8 @@ def resolve_focus_task(
     return FocusTask(
         key=str(row["task_key"]),
         handle=str(row["handle"] or ""),
+        project_id=project.handle if project else "",
+        project_name=project.name if project else "",
         title=str(row["title"] or ""),
         intent=row["intent"],
         due_at=row["due_at"],
