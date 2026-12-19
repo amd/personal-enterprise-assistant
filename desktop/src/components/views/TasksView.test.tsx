@@ -611,8 +611,17 @@ describe("the task's details", () => {
     fireEvent.keyDown(priority, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    expect(card.queryByRole("button", { name: "Tags" })).toBeNull();
-    expect(card.getByText("Task details · Review")).toBeTruthy();
+    const actions = card.getByRole("group", { name: "Task actions" });
+    const tags = within(actions).getByRole("button", { name: "Tags" });
+    expect(actions.contains(priority)).toBe(true);
+    expect(actions.contains(sources)).toBe(true);
+    fireEvent.click(tags);
+    const table = screen.getByRole("table", { name: "Tags" });
+    expect(within(table).getByRole("row", { name: "Intent Review" })).toBeTruthy();
+    fireEvent.keyDown(tags, { key: "Escape" });
+    fireEvent.click(within(actions).getByRole("button", { name: "Notes (0)" }));
+    expect(screen.getByRole("dialog", { name: "Notes" }).textContent).toContain("No saved notes yet");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(sources.textContent).not.toContain("Sources");
     expect(within(information).getByRole("button", { name: "Project" })).toBeTruthy();
     const done = within(information).getByRole("button", { name: "Done" });

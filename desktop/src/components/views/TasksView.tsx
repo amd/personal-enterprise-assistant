@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowSquareOut, CaretRight, Check, Files, Info, NotePencil } from "@phosphor-icons/react";
+import { ArrowSquareOut, CaretRight, Check, Files, Info, NotePencil, Tag } from "@phosphor-icons/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useSetTaskStatus, useTaskDetail, useUpdateTaskNote } from "../../hooks/useApi";
 import { useCollapsedSet } from "../../hooks/useCollapsedSet";
@@ -371,7 +371,7 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
   }, [active]);
 
   return (
-    <li ref={ref}>
+    <li ref={ref} className={active ? "rounded-md bg-zinc-200/70 dark:bg-surface-hover dark:ring-1 dark:ring-inset dark:ring-control" : undefined}>
       <button
         aria-expanded={active}
         aria-controls={active ? detailsId : undefined}
@@ -379,9 +379,7 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
         onClick={() => onOpen?.(task.task_key, task)}
         aria-current={active ? "page" : undefined}
         className={`w-full text-left rounded-md px-2 py-1.5 transition-colors ${
-          active
-            ? "bg-zinc-200 dark:bg-surface-hover dark:ring-1 dark:ring-inset dark:ring-control"
-            : "hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
+          active ? "" : "hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
         }`}
       >
         <span className="flex items-center gap-1.5 min-w-0">
@@ -423,8 +421,7 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
         </span>
       </button>
       {active && (
-        <section id={detailsId} aria-label="Active task"
-          className="mb-2 ml-6 mt-1 rounded-r-md border-l-2 border-accent-ink bg-white shadow-sm dark:bg-surface-raised">
+        <section id={detailsId} aria-label="Active task" className="px-3 pb-2">
           <TaskDetails task={task} />
         </section>
       )}
@@ -437,11 +434,8 @@ export function TaskDetails({ task }: { task: TaskRow }) {
   const setTaskStatus = useSetTaskStatus();
   const notes = detail.data?.notes ?? [];
   return (
-    <div className="space-y-2.5 break-words p-3 text-xs">
+    <div className="space-y-2 break-words text-xs">
       <div className="space-y-1.5">
-        <p className="font-semibold uppercase tracking-wide text-accent-ink">
-          Task details{task.intent && task.intent !== "do" && ` · ${humanizeIntent(task.intent)}`}
-        </p>
         {task.detail && (
           <p className="text-sm text-zinc-700 dark:text-ink-primary leading-relaxed">
             <Highlight text={task.detail} />
@@ -455,15 +449,36 @@ export function TaskDetails({ task }: { task: TaskRow }) {
       </div>
       <aside
         aria-label="Task information"
-        className="space-y-2 border-t border-zinc-200 pt-2 dark:border-separator"
+        className="space-y-1"
       >
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-          {task.status === "open" && <ProjectPicker task={task} />}
-          <PriorityExplanation task={task} signals={detail.data?.signals ?? {}} chain={detail.data?.chain ?? null} />
-        </div>
+        {task.status === "open" && <ProjectPicker task={task} />}
         <div aria-label="Task actions" role="group" className="flex items-center gap-2">
-          {notes.length > 0 && <TaskNotes taskKey={task.task_key} notes={notes} />}
+          <PriorityExplanation task={task} signals={detail.data?.signals ?? {}} chain={detail.data?.chain ?? null} />
+          {task.intent && (
+            <HoverCard
+              key={task.task_key + "-tags"}
+              title="Tags"
+              width={220}
+              trigger={(props) => (
+                <button {...props} type="button" aria-label="Tags" className={TASK_ICON_BUTTON}>
+                  <Tag aria-hidden="true" size={16} />
+                </button>
+              )}
+            >
+              <table aria-label="Tags" className="w-full text-left text-xs">
+                <thead><tr className="text-zinc-600 dark:text-ink-secondary">
+                  <th scope="col" className="px-3 py-1.5 font-medium">Tag</th>
+                  <th scope="col" className="px-3 py-1.5 font-medium">Value</th>
+                </tr></thead>
+                <tbody><tr className="border-t border-zinc-200 dark:border-separator">
+                  <th scope="row" className="px-3 py-1.5 font-medium">Intent</th>
+                  <td className="px-3 py-1.5">{humanizeIntent(task.intent)}</td>
+                </tr></tbody>
+              </table>
+            </HoverCard>
+          )}
           <EvidenceList key={`sources-${task.task_key}`} evidence={detail.data?.evidence} failed={detail.isError} />
+          <TaskNotes taskKey={task.task_key} notes={notes} ready={!!detail.data} />
           {task.status === "open" && (
             <button
               type="button"
@@ -484,7 +499,7 @@ export function TaskDetails({ task }: { task: TaskRow }) {
 
 type Note = NonNullable<TaskDetail["notes"]>[number];
 
-function TaskNotes({ taskKey, notes }: { taskKey: string; notes: Note[] }) {
+function TaskNotes({ taskKey, notes, ready }: { taskKey: string; notes: Note[]; ready: boolean }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Note | null>(null);
   const save = useUpdateTaskNote();
@@ -494,11 +509,16 @@ function TaskNotes({ taskKey, notes }: { taskKey: string; notes: Note[] }) {
   }
   return (
     <>
-      <button type="button" aria-label={`Notes (${notes.length})`} title="Notes" className={TASK_ICON_BUTTON} onClick={() => setOpen(true)}>
+      <button type="button" disabled={!ready} onClick={() => setOpen(true)}
+        className={`${TASK_ICON_BUTTON} gap-1 px-1.5 disabled:opacity-50`}>
         <NotePencil aria-hidden="true" size={16} />
+        {ready ? `Notes (${notes.length})` : "Notes"}
       </button>
       {open && (
         <Modal title="Notes" closeDisabled={save.isPending} onClose={() => { cancel(); setOpen(false); }}>
+          {notes.length === 0 && (
+            <p className="px-6 py-4 text-sm">No saved notes yet. Ask Chief of Staff in chat to remember a detail about this task.</p>
+          )}
           <ul className="divide-y divide-zinc-200 px-6 dark:divide-separator">
             {notes.map(note => (
               <li key={note.id} className="space-y-2 py-4 text-sm">
@@ -544,7 +564,7 @@ function TaskNotes({ taskKey, notes }: { taskKey: string; notes: Note[] }) {
 const MODEL_DECIDES = ":model";
 const UNFILED = ":unfiled";
 const TASK_ICON_BUTTON =
-  "inline-flex size-7 items-center justify-center rounded hover:bg-zinc-200 dark:hover:bg-surface-hover";
+  "inline-flex h-7 min-w-7 items-center justify-center rounded hover:bg-zinc-300/70 dark:hover:bg-surface-raised";
 
 /** Everything both move controls share: the choices, and what choosing does.
  *
@@ -625,7 +645,7 @@ function ProjectPicker({ task }: { task: TaskRow }) {
 
   return (
     <div onClick={(e) => e.stopPropagation()}>
-      <div className="flex flex-col items-start gap-1.5">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
         <div className="flex items-center gap-1">
           <span className="font-semibold">Project</span>
           <HoverCard
