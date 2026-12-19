@@ -15,7 +15,6 @@ import {
   useSetTaskProject,
 } from "../../hooks/useProjects";
 import { ErrorBanner } from "../ui/ErrorBanner";
-import { Modal } from "../ui/Modal";
 import { HoverCard } from "../ui/HoverCard";
 import { Highlight } from "../ui/Highlight";
 import { Markdown } from "../ui/Markdown";
@@ -358,6 +357,8 @@ function TaskGroup({
  * remains distinct from a due date or newer activity in the thread. */
 function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean } & Pick<NavProps, "onOpen">) {
   const detailsId = useId();
+  // Reserve one gutter for the chevron across the header and expanded content.
+  const inset = "pl-[1.625rem] pr-2";
   const ref = useRef<HTMLLIElement>(null);
   // Bring the row into view when it *becomes* active -- not on every mount.
   // Searching, clearing the search or switching project tabs remounts rows,
@@ -378,12 +379,12 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
         type="button"
         onClick={() => onOpen?.(task.task_key, task)}
         aria-current={active ? "page" : undefined}
-        className={`w-full text-left rounded-md px-2 py-1.5 transition-colors ${
+        className={`${inset} relative w-full text-left rounded-md py-1.5 transition-colors ${
           active ? "" : "hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
         }`}
       >
         <span className="flex items-center gap-1.5 min-w-0">
-          <CaretRight size={12} aria-hidden className={`shrink-0 transition-transform ${active ? "rotate-90" : ""}`} />
+          <CaretRight size={12} aria-hidden className={`absolute left-2 top-2.5 transition-transform ${active ? "rotate-90" : ""}`} />
           {task.handle && (
             <span className="shrink-0 rounded bg-zinc-200 px-1 font-mono text-xs text-zinc-700 dark:bg-surface-raised dark:text-ink-secondary">
               {task.handle}
@@ -402,11 +403,11 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
           ) : null}
         </span>
         {task.context && (task.context.title || task.context.snippet) && (!active || task.context.snippet !== task.detail) && (
-          <span className="ml-[1.125rem] flex mt-0.5">
+          <span className="flex mt-0.5">
             <ContextDetail context={task.context} />
           </span>
         )}
-        <span className="ml-[1.125rem] block mt-0.5 text-xs text-zinc-500 dark:text-ink-secondary">
+        <span className="block mt-0.5 text-xs text-zinc-500 dark:text-ink-secondary">
           {task.first_seen_at && Number.isFinite(parseIso(task.first_seen_at).getTime()) ? (
             <time
               dateTime={task.first_seen_at}
@@ -421,7 +422,7 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
         </span>
       </button>
       {active && (
-        <section id={detailsId} aria-label="Active task" className="px-3 pb-2">
+        <section id={detailsId} aria-label="Active task" className={`${inset} pb-2`}>
           <TaskDetails task={task} />
         </section>
       )}
@@ -434,10 +435,10 @@ export function TaskDetails({ task }: { task: TaskRow }) {
   const setTaskStatus = useSetTaskStatus();
   const notes = detail.data?.notes ?? [];
   return (
-    <div className="space-y-2 break-words text-xs">
+    <div className="space-y-2 border-t border-zinc-900/15 pt-2 break-words text-xs dark:border-control">
       <div className="space-y-1.5">
         {task.detail && (
-          <p className="text-sm text-zinc-700 dark:text-ink-primary leading-relaxed">
+          <p className="text-sm text-zinc-700 dark:text-ink-primary leading-snug">
             <Highlight text={task.detail} />
           </p>
         )}
@@ -500,7 +501,6 @@ export function TaskDetails({ task }: { task: TaskRow }) {
 type Note = NonNullable<TaskDetail["notes"]>[number];
 
 function TaskNotes({ taskKey, notes, ready }: { taskKey: string; notes: Note[]; ready: boolean }) {
-  const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Note | null>(null);
   const save = useUpdateTaskNote();
   function cancel() {
@@ -508,54 +508,58 @@ function TaskNotes({ taskKey, notes, ready }: { taskKey: string; notes: Note[]; 
     save.reset();
   }
   return (
-    <>
-      <button type="button" disabled={!ready} onClick={() => setOpen(true)}
-        className={`${TASK_ICON_BUTTON} gap-1 px-1.5 disabled:opacity-50`}>
-        <NotePencil aria-hidden="true" size={16} />
-        {ready ? `Notes (${notes.length})` : "Notes"}
-      </button>
-      {open && (
-        <Modal title="Notes" closeDisabled={save.isPending} onClose={() => { cancel(); setOpen(false); }}>
-          {notes.length === 0 && (
-            <p className="px-6 py-4 text-sm">No saved notes yet. Ask Chief of Staff in chat to remember a detail about this task.</p>
-          )}
-          <ul className="divide-y divide-zinc-200 px-6 dark:divide-separator">
-            {notes.map(note => (
-              <li key={note.id} className="space-y-2 py-4 text-sm">
-                <p className="text-xs text-zinc-600 dark:text-ink-secondary">
-                  <strong className="capitalize">{note.scope} · {note.topic.replaceAll("_", " ")}</strong>
-                  {" · "}<time dateTime={note.source_at}>{formatFull(note.source_at)}</time>
-                  {note.source_ref && <span className="break-all" title={note.source_ref}> · Source {note.source_ref.startsWith("chat:") ? "Chat" : note.source_ref}</span>}
-                </p>
-                {draft && draft.id === note.id ? (
-                  <>
-                    <textarea autoFocus aria-label="Note text" rows={4} maxLength={1200}
-                      className="w-full rounded-md border border-zinc-300 bg-transparent p-2 dark:border-control"
-                      disabled={save.isPending} value={draft.content}
-                      onChange={event => setDraft({ ...draft, content: event.target.value })} />
-                    {save.error && <ErrorBanner error={save.error} />}
-                    <div className="flex justify-end gap-4">
-                      <button disabled={save.isPending} onClick={cancel}>Cancel</button>
-                      <button className="font-semibold disabled:opacity-50" disabled={save.isPending || !draft.content.trim() || draft.content.trim() === note.content}
-                        onClick={() => save.mutate({
-                          key: taskKey,
-                          update: { id: draft.id, updated_at: draft.updated_at, content: draft.content.trim() },
-                        }, { onSuccess: cancel })}>Save</button>
-                    </div>
-                  </>
-                ) : (
-                  <button className="flex w-full items-start justify-between gap-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-left hover:underline"
-                    disabled={!!draft} onClick={() => setDraft(note)}>
-                    {note.content}
-                    <NotePencil size={16} className="shrink-0" aria-hidden="true" />
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-        </Modal>
+    <HoverCard
+      title="Notes"
+      width={440}
+      stickyOnClick
+      trigger={(props) => (
+        <button {...props} type="button" disabled={!ready} className={`${TASK_ICON_BUTTON} gap-1 px-1.5 disabled:opacity-50`}>
+          <NotePencil aria-hidden="true" size={16} />
+          {ready ? `Notes (${notes.length})` : "Notes"}
+        </button>
       )}
-    </>
+    >
+      {notes.length === 0 && (
+        <p className="px-3 py-2 text-sm">No saved notes yet. Ask Chief of Staff in chat to remember a detail about this task.</p>
+      )}
+      <ul className="divide-y divide-zinc-200 px-3 dark:divide-separator">
+        {notes.map(note => (
+          <li key={note.id} className="space-y-1.5 py-2.5 text-sm">
+            <p className="break-words text-xs text-zinc-600 dark:text-ink-secondary">
+              <strong className="capitalize">{note.scope} · {note.topic.replaceAll("_", " ")}</strong>
+              {" · "}<time dateTime={note.source_at}>{formatFull(note.source_at)}</time>
+              {note.source_ref && <span className="break-all" title={note.source_ref}> · Source {note.source_ref.startsWith("chat:") ? "Chat" : note.source_ref}</span>}
+            </p>
+            {draft && draft.id === note.id ? (
+              <>
+                <textarea autoFocus aria-label="Note text" rows={4} maxLength={1200}
+                  className="w-full rounded-md border border-zinc-300 bg-transparent p-2 dark:border-control"
+                  readOnly={save.isPending} value={draft.content}
+                  onChange={event => setDraft({ ...draft, content: event.target.value })} />
+                {save.error && <ErrorBanner error={save.error} />}
+                <div className="flex justify-end gap-4">
+                  <button disabled={save.isPending} onClick={cancel}>Cancel</button>
+                  {/* Disabling the focused button during a save blurs it and dismisses the popover. */}
+                  <button className="font-semibold disabled:opacity-50"
+                    disabled={!save.isPending && (!draft.content.trim() || draft.content.trim() === note.content)}
+                    aria-disabled={save.isPending || undefined}
+                    onClick={() => !save.isPending && save.mutate({
+                      key: taskKey,
+                      update: { id: draft.id, updated_at: draft.updated_at, content: draft.content.trim() },
+                    }, { onSuccess: cancel })}>{save.isPending ? "Saving…" : "Save"}</button>
+                </div>
+              </>
+            ) : (
+              <button className="flex w-full items-start justify-between gap-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-left hover:underline"
+                disabled={!!draft} onClick={() => setDraft(note)}>
+                {note.content}
+                <NotePencil size={16} className="shrink-0" aria-hidden="true" />
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </HoverCard>
   );
 }
 

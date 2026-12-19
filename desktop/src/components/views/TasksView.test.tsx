@@ -621,7 +621,8 @@ describe("the task's details", () => {
     fireEvent.keyDown(tags, { key: "Escape" });
     fireEvent.click(within(actions).getByRole("button", { name: "Notes (0)" }));
     expect(screen.getByRole("dialog", { name: "Notes" }).textContent).toContain("No saved notes yet");
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Notes" })).toBeNull();
     expect(sources.textContent).not.toContain("Sources");
     expect(within(information).getByRole("button", { name: "Project" })).toBeTruthy();
     const done = within(information).getByRole("button", { name: "Done" });
@@ -674,18 +675,31 @@ describe("the task's details", () => {
     expect(screen.queryByText(notes[0].content)).toBeNull();
     fireEvent.click(button);
     const section = screen.getByRole("dialog", { name: "Notes" });
+    expect(section.hasAttribute("aria-modal")).toBe(false);
+    expect(button.getAttribute("aria-controls")).toBe(section.id);
     expect(section.textContent).toContain("The review is due Thursday.");
     expect(section.textContent).toContain("Use the release checklist before requesting approval.");
     expect(section.textContent).toContain("Keep task titles concise.");
     expect(section.textContent).toContain("Source mail-42");
     fireEvent.click(screen.getByText(notes[0].content));
-    const input = screen.getByRole("textbox", { name: "Note text" });
+    const input = within(section).getByRole("textbox", { name: "Note text" });
     fireEvent.change(input, { target: { value: " " } });
     expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
     const saved = { ...notes[0], content: "The review is due Friday." };
     fireEvent.change(input, { target: { value: saved.content } });
-    vi.mocked(api.updateTaskNote).mockRejectedValueOnce(new Error("This note changed.")).mockResolvedValue(saved);
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    let rejectSave!: (error: Error) => void;
+    vi.mocked(api.updateTaskNote)
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }))
+      .mockResolvedValue(saved);
+    const save = screen.getByRole("button", { name: "Save" });
+    save.focus();
+    fireEvent.click(save);
+    await screen.findByText("Saving…");
+    expect(document.activeElement).toBe(save);
+    expect(save.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(save);
+    expect(api.updateTaskNote).toHaveBeenCalledTimes(1);
+    rejectSave(new Error("This note changed."));
     await screen.findByText(/This note changed/);
     expect((input as HTMLTextAreaElement).value).toBe(saved.content);
     taskDetail.mockResolvedValue(detail(null, [], [saved, ...notes.slice(1)]));
