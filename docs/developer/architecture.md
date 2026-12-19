@@ -73,6 +73,8 @@ The model chooses a tool by area and supplies its required `action`. The schemas
 | `briefing` | `latest` | Read the latest briefing and source status. |
 | `web` | `search` | Send a public query to hosted search. |
 
+Every `task` action accepts a single ID or an array in `task_ref`. For example, `{"action":"move","task_ref":["R921","B305"],"project_id":"7WZ4"}` moves both tasks together. A batch write requires one shared change and the complete set of explicitly named tasks. If any ID fails validation, no tasks change.
+
 For a proposed task or note write, chat checks the current request with a separate model call that excludes retrieved evidence, tools and prior turns. It reuses the result within the turn. The backend checks the action, scope and target before writing. Intent classification is probabilistic, and an ambiguous request may require clarification.
 
 ## Where the data lives

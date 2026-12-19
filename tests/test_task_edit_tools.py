@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 import json
+import sqlite3
 
 import pytest
 
@@ -181,6 +182,78 @@ def test_mark_task_as_done_accepts_explicit_handle(tmp_path, message_template):
     tools["task"].invoke({"action": "complete", "task_ref": row["handle"]})
 
     assert repo.get(key)["status"] == "done"
+
+
+def test_joint_completion_validates_all_ids_and_ignores_focus(tmp_path):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    repo = TasksRepo(conn)
+    names = ("first", "second", "other")
+    keys = [task_key(name, Intent.DO) for name in names]
+    repo.upsert_many([Candidate(name, Intent.DO, name) for name in names], run_id="r")
+    a, b, other = [repo.get(key)["handle"] for key in keys]
+
+    def complete(message, label="complete_all", ref=None):
+        tools = build_task_tools(
+            conn, thread_id="test", intent=lambda: label, focus_task_key=keys[2],
+            user_message=message,
+        )
+        task = next(t for t in tools if t.name == "task")
+        return json.loads(task.invoke({"action": "complete", "task_ref": ref or [a, b]}))
+
+    assert "error" in complete(f"{a} and Z99999999 are done")
+    assert "error" in complete(f"{a} and {b} are done", ref=other)
+    assert "error" in complete(f"{a} is done, check {b}", label="complete")
+    assert "error" in complete(f"Are {a} and {b} done?", label="none")
+    assert [repo.get(key)["status"] for key in keys] == ["open", "open", "open"]
+
+    result = complete(f"> {other} is done\n{a.lower()} and {b} are done")
+    assert result == {"tasks": [a, b], "status": "done"}
+    assert [repo.get(key)["status"] for key in keys] == ["done", "done", "open"]
+    timestamp = repo.get(keys[0])["completed_at"]
+    complete(f"Mark {a} and {b} complete", ref=[a, b, a])
+    assert repo.get(keys[0])["completed_at"] == timestamp
+
+
+def test_all_task_actions_accept_the_same_id_list(tmp_path):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    repo = TasksRepo(conn)
+    names = ("first", "second", "other")
+    keys = [task_key(name, Intent.DO) for name in names]
+    repo.upsert_many([Candidate(name, Intent.DO, name) for name in names], run_id="r")
+    a, b, other = [repo.get(key)["handle"] for key in keys]
+    project = ProjectsRepo(conn).create("Planning")
+
+    def invoke(action, message, ids, **args):
+        tools = build_task_tools(
+            conn, thread_id="test", intent=lambda: f"{action}_all", user_message=message,
+        )
+        task = next(t for t in tools if t.name == "task")
+        return json.loads(task.invoke({"action": action, "task_ref": ids, **args}))
+
+    for action in ("list", "get"):
+        rows = invoke(action, f"Show {a} and {b}", [a.lower(), b, a])
+        assert sorted(row["handle"] for row in rows) == sorted([a, b])
+    msg = f"Set {a} and {b} to priority 87"
+    for ids in ([a], [a, other], [a, b, "Z99999999"]):
+        assert "error" in invoke("edit", msg, ids, field="priority", value="87")
+    assert all(not repo.get(key)["priority_locked"] for key in keys)
+    conn.execute(
+        "CREATE TEMP TRIGGER fail_second BEFORE UPDATE OF priority ON tasks "
+        "WHEN OLD.title = 'second' BEGIN SELECT RAISE(ABORT, 'write failed'); END"
+    )
+    with pytest.raises(sqlite3.IntegrityError, match="write failed"):
+        invoke("edit", msg, [a, b], field="priority", value="87")
+    assert all(not repo.get(key)["priority_locked"] for key in keys)
+    conn.execute("DROP TRIGGER fail_second")
+    assert invoke("edit", msg, [a, b], field="priority", value="87")["tasks"] == [a, b]
+    assert [repo.get(key)["priority"] for key in keys[:2]] == [87, 87]
+    msg = f"Move {a} and {b} to {project.handle}"
+    assert invoke("move", msg, [a, b], project_id=project.handle)["project_id"] == project.handle
+    assert all(repo.get(key)["project_key"] == project.project_key for key in keys[:2])
+    assert not repo.get(keys[2])["project_locked"]
+    assert not repo.get(keys[2])["priority_locked"]
 
 
 def test_conversational_completion_requires_the_focused_task(tmp_path):

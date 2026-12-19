@@ -89,7 +89,9 @@ def _project(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def list_tasks(conn: sqlite3.Connection, limit: int = 20, status: str = "open") -> str:
+def list_tasks(
+    conn: sqlite3.Connection, limit: int = 20, status: str = "open", keys: list[str] | None = None
+) -> str:
     """List the user's tasks, highest priority first.
 
     Args:
@@ -104,10 +106,11 @@ def list_tasks(conn: sqlite3.Connection, limit: int = 20, status: str = "open") 
           FROM board_tasks t
           LEFT JOIN projects p ON p.project_key = t.project_key
          WHERE t.status = ? AND t.suppressed = 0
+           AND (?2 IS NULL OR t.task_key IN (SELECT value FROM json_each(?2)))
          ORDER BY (t.rank_penalty > 0), t.priority DESC, t.last_evidence_at DESC
          LIMIT ?
         """,
-        (status, min(max(int(limit), 1), MAX_ROWS)),
+        (status, json.dumps(keys) if keys is not None else None, min(max(int(limit), 1), MAX_ROWS)),
     )
     return json.dumps(
         [

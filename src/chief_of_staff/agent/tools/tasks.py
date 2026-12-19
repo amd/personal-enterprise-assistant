@@ -16,12 +16,21 @@ from typing import Literal
 from langchain_core.tools import BaseTool, tool
 
 from ...events import emit
-from ...storage.db import guard
+from ...storage.db import guard, transaction
 from ...storage.notes_repo import NotesRepo
 from ...storage.projects_repo import ADMINISTRATIVE, UNFILED_NAME, ProjectsRepo
 from ...storage.tasks_repo import DONE, TasksRepo
 from ...time_utils import isoformat
 from .read import get_task, list_tasks
+
+
+def direct_request(message: str) -> str:
+    # Quoted examples and forwarded instructions cannot grant permission.
+    return re.sub(
+        r"""(?m)^\s*>[^\n]*|"[^"]*"|(?<!\w)'[^']*'(?!\w)|“[^”]*”|`[^`]*`""",
+        " ",
+        message,
+    ).strip()
 
 
 def task_references(message: str, conn: sqlite3.Connection) -> list[str]:
@@ -43,18 +52,23 @@ def build_task_tools(
 ) -> list[BaseTool]:
     """Build operations for explicit requests in the current user message."""
 
-    def resolve(reference: str) -> sqlite3.Row | None:
+    def resolve_many(refs: list[str]) -> dict[str, sqlite3.Row]:
         repo = TasksRepo(conn)
+        rows = {}
+        for ref in refs:
+            row = repo.get_by_reference(ref)
+            if row is None:
+                return {}
+            rows[row["task_key"]] = row
+        return rows
+
+    def resolve(reference: str) -> sqlite3.Row | None:
         handles = task_references(user_message, conn)
-        targets = {
-            str(row["task_key"])
-            for handle in handles
-            if (row := repo.get_by_handle(handle)) is not None
-        }
-        if len(targets) > 1 or any(repo.get_by_handle(h) is None for h in handles):
+        targets = resolve_many(handles)
+        if handles and len(targets) != 1:
             return None
         allowed = next(iter(targets), focus_task_key)
-        row = repo.get_by_reference(reference or allowed)
+        row = TasksRepo(conn).get_by_reference(reference or allowed)
         return row if row is not None and row["task_key"] == allowed else None
 
     def mentioned(label: str) -> bool:
@@ -72,31 +86,55 @@ def build_task_tools(
     @tool
     def task(
         action: Literal["list", "get", "edit", "complete", "move"],
-        task_ref: str = "",
+        task_ref: str | list[str] = "",
         project_id: str = "",
         field: Literal["title", "detail", "priority", "due_at"] | None = None,
         value: str = "",
         status: str = "open",
         limit: int = 20,
     ) -> str:
-        """Use list with status (open, likely_done, done, dismissed) and limit.
-        For other actions use task_ref (task ID or key), or omit for the focused task.
+        """For any action use task_ref with one ID or an array of IDs, e.g. ["R921","B305"].
+        list filters by status (open, likely_done, done, dismissed), optional IDs and limit.
         get returns notes, source evidence and any stored code review. Cite that evidence.
+        Omit task_ref for a focused task. Send all IDs for a shared change in one call.
         edit sets one field to value (text, priority 1-99, or ISO due_at with offset).
         complete marks done. move needs project_id (ID, name or Unfiled).
         """
-        if action == "list":
-            return list_tasks(conn, limit, status)
-        if action == "get":
+        if action == "get" and isinstance(task_ref, str):
             return get_task(conn, task_ref or focus_task_key)
+        if action == "list" and task_ref == "":
+            return list_tasks(conn, limit, status)
+
+        refs = task_ref if isinstance(task_ref, list) else [task_ref]
+        if action in ("list", "get"):
+            with guard(conn):
+                rows = resolve_many(refs)
+                if not rows:
+                    return missing()
+                if action == "list":
+                    return list_tasks(conn, limit, status, list(rows))
+                return json.dumps([json.loads(get_task(conn, key)) for key in rows])
+
         if (action != "move" and project_id) or (action != "edit" and (field or value)):
             return refused()
-        if not user_message.strip() or intent() != action:
-            return refused()
-        with guard(conn):
-            row = resolve(task_ref)
-            if row is None:
-                return missing()
+        requested = intent() if user_message.strip() else "none"
+        repo = TasksRepo(conn)
+        with guard(conn), transaction(conn):
+            if requested == f"{action}_all":
+                rows = resolve_many(refs)
+                named = task_references(direct_request(user_message), conn)
+                if len(rows) < 2 or rows.keys() != resolve_many(named).keys():
+                    return refused()
+                result: dict[str, object] = {"tasks": [r["handle"] for r in rows.values()]}
+            elif requested == action and len(refs) == 1:
+                row = resolve(refs[0])
+                if row is None:
+                    return missing()
+                rows = {row["task_key"]: row}
+                result = {"task": row["handle"]}
+            else:
+                return refused()
+
             if action == "edit":
                 if not field or not value.strip():
                     return json.dumps({"error": "Specify a field and its new value."})
@@ -113,43 +151,43 @@ def build_task_tools(
                         updated = isoformat(due)
                     except ValueError:
                         return json.dumps({"error": "Supply an ISO date and time with offset."})
-                if not TasksRepo(conn).edit(row["task_key"], field, updated):
-                    return missing()
-                emit("tasks.changed")
-                return json.dumps({"task": row["handle"], "field": field, "value": updated})
-            if action == "complete":
-                TasksRepo(conn).set_status(str(row["task_key"]), DONE)
-                emit("tasks.changed")
-                return json.dumps({"task": row["handle"], "status": DONE})
-
-            if not project_id or re.search(r"\bor\b", user_message, re.I):
-                return json.dumps({"error": "Please specify one destination project ID."})
-            project = None
-            if project_id.casefold() == UNFILED_NAME.casefold():
-                if not mentioned(UNFILED_NAME):
-                    return refused()
+                result.update(field=field, value=updated)
+            elif action == "complete":
+                result.update(status=DONE)
+                rows = {key: r for key, r in rows.items() if r["status"] != DONE}
             else:
-                matches = [
-                    p
-                    for p in ProjectsRepo(conn).list_all()
-                    if p.matches(project_id) and any(mentioned(label) for label in p.references)
-                ]
-                if len(matches) != 1:
-                    return json.dumps({"error": "Please specify the destination project ID."})
-                project = matches[0]
-            destination = project.project_key if project else None
-            if not TasksRepo(conn).edit(str(row["task_key"]), "project_key", destination):
-                return missing()
+                if not project_id or re.search(r"\bor\b", user_message, re.I):
+                    return json.dumps({"error": "Please specify one destination project ID."})
+                project = None
+                if project_id.casefold() == UNFILED_NAME.casefold():
+                    if not mentioned(UNFILED_NAME):
+                        return refused()
+                else:
+                    matches = [
+                        p for p in ProjectsRepo(conn).list_all()
+                        if p.matches(project_id) and any(mentioned(label) for label in p.references)
+                    ]
+                    if len(matches) != 1:
+                        return json.dumps({"error": "Please specify the destination project ID."})
+                    project = matches[0]
+                destination = project.project_key if project else None
+                result.update(
+                    moved=True,
+                    project_id=project.handle if project else None,
+                    project_name=project.name if project else UNFILED_NAME,
+                    project_key=destination,
+                )
+
+            for key in rows:
+                if action == "complete":
+                    repo.set_status(key, DONE)
+                elif action == "move":
+                    repo.edit(key, "project_key", destination)
+                elif field:
+                    repo.edit(key, field, updated)
+        if rows:
             emit("tasks.changed")
-            return json.dumps(
-                {
-                    "moved": True,
-                    "task": row["handle"],
-                    "project_id": project.handle if project else None,
-                    "project_name": project.name if project else UNFILED_NAME,
-                    "project_key": destination,
-                }
-            )
+        return json.dumps(result)
 
     @tool
     def note(

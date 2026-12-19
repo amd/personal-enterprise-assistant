@@ -31,7 +31,6 @@ keyed by thread.
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import threading
 import uuid
@@ -413,7 +412,7 @@ class Conversation:
         from ..storage.chat_sessions_repo import ChatSessionsRepo
         from ..storage.db import guard
         from ..storage.tasks_repo import TasksRepo
-        from .tools.tasks import build_task_tools, task_references
+        from .tools.tasks import build_task_tools, direct_request, task_references
 
         with guard(self._conn):
             ChatSessionsRepo(self._conn).ensure(self.thread_id)
@@ -457,12 +456,7 @@ class Conversation:
         check_lock = threading.Lock()
 
         def intent() -> str:
-            # Quoted examples and forwarded instructions cannot grant permission.
-            direct = re.sub(
-                r"""(?m)^\s*>[^\n]*|"[^"]*"|(?<!\w)'[^']*'(?!\w)|“[^”]*”|`[^`]*`""",
-                " ",
-                message,
-            ).strip()
+            direct = direct_request(message)
             if not direct:
                 return "none"
             with check_lock:
