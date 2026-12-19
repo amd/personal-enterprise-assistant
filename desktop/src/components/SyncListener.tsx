@@ -26,6 +26,7 @@ export interface SyncState {
   skipped: boolean;
   /** Result of the last run that finished in this session, if any. */
   lastOutcome: string;
+  lastRunId?: string;
   /** The in-flight run as of its latest `sync.progress` snapshot, with its
    * live log; null when idle. */
   live: SyncActivity | null;
@@ -216,6 +217,7 @@ export function SyncListener({ children }: { children?: ReactNode }) {
       setStream({
         skipped: false,
         lastOutcome: String(event.data.outcome ?? ""),
+        lastRunId: String(event.data.run_id ?? ""),
         startedAt: "",
       });
       // Live-only by design: the log goes with the run.
@@ -282,9 +284,10 @@ export function SyncListener({ children }: { children?: ReactNode }) {
       running,
       skipped: stream.skipped,
       lastOutcome: stream.lastOutcome,
+      lastRunId: stream.lastRunId,
       live: running ? live : null,
     }),
-    [running, stream.skipped, stream.lastOutcome, live],
+    [running, stream.skipped, stream.lastOutcome, stream.lastRunId, live],
   );
   return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }

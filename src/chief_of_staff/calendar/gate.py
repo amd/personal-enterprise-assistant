@@ -49,11 +49,15 @@ from typing import Any
 from urllib.parse import quote
 
 from ..config import Settings, get_settings
+from ..connectors.base import FetchContext
+from ..connectors.outlook_calendar import PREFER, SELECT, OutlookCalendarConnector
+from ..dedupe.identity import cluster_items
 from ..errors import ApprovalRequired, NotOrganizer, ProposalRejected, UnknownEvent
 from ..events import emit
 from ..integrations.graph.client import GraphClient
 from ..storage.db import guard
-from ..time_utils import parse_iso, utc_now
+from ..storage.items_repo import ItemsRepo
+from ..time_utils import compute_window, parse_iso, utc_now
 from .args import Action, Args, CancelArgs, CreateArgs, UpdateArgs, build, canonical_json
 from .preview import build_preview, local
 from .proposals import (
@@ -115,7 +119,7 @@ def _create_event(client: GraphClient, args: CreateArgs) -> dict[str, Any]:
             {"emailAddress": {"address": address}, "type": "required"}
             for address in args.attendees
         ]
-    result = client.request("POST", "/me/events", json_body=body)
+    result = client.request("POST", "/me/events", json_body=body, extra_headers=PREFER)
     return dict(result or {})
 
 
@@ -130,7 +134,7 @@ def _update_event(client: GraphClient, args: UpdateArgs) -> dict[str, Any]:
     if args.starts_at is not None and args.ends_at is not None:
         body["start"] = _utc_slot(args.starts_at)
         body["end"] = _utc_slot(args.ends_at)
-    result = client.request("PATCH", _path(args.event_id), json_body=body)
+    result = client.request("PATCH", _path(args.event_id), json_body=body, extra_headers=PREFER)
     return dict(result or {})
 
 
@@ -400,8 +404,32 @@ class CalendarGate:
         self.proposals.finish(
             proposal_id, status=APPLIED, graph_event_id=event_id or None, result=result
         )
+        # Outlook already committed the write. A local cache failure must never
+        # invite another POST. The next sync can repair the agenda.
+        try:
+            self._refresh_agenda(proposal_id, args, result)
+        except Exception as exc:
+            emit("calendar.refresh_failed", proposal_id=proposal_id, error=type(exc).__name__)
         emit("calendar.applied", proposal_id=proposal_id, action=action.value)
         return self._load(proposal_id)
+
+    def _refresh_agenda(self, proposal_id: str, args: Args, result: dict[str, Any]) -> None:
+        repo = ItemsRepo(self._conn)
+        if isinstance(args, CancelArgs):
+            with guard(self._conn):
+                repo.mark_calendar_deleted([args.event_id])
+            return
+
+        event_id = args.event_id if isinstance(args, UpdateArgs) else str(result["id"])
+        if not result.get("start") or not result.get("end"):
+            result = read_event(self._client, event_id, select=SELECT, headers=PREFER)
+        ctx = FetchContext(window=compute_window(self._settings.timezone), me=self.me)
+        connector = OutlookCalendarConnector(client=self._client)
+        item = connector.event_item(event_id, result, ctx)
+        with guard(self._conn), repo.atomic():
+            existing = repo.cluster_keys_for([item.item_key])
+            keys = cluster_items([item], existing=existing).by_item
+            repo.upsert_many([item], cluster_keys=keys, run_id=f"calendar:{proposal_id}")
 
     def apply_batch(self, batch_id: str) -> list[Proposal]:
         """Apply every approved proposal in a batch, independently.

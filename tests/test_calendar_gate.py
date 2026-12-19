@@ -155,6 +155,27 @@ def propose_create(gate, **over):
     )
 
 
+def test_applied_create_is_visible_before_sync(gate, graph, db, monkeypatch):
+    from chief_of_staff.api.routes.calendar import list_events
+
+    request = graph.request
+
+    def respond(method, path, **kwargs):
+        result = request(method, path, **kwargs)
+        return {**kwargs["json_body"], **result, "isOrganizer": True}
+
+    monkeypatch.setattr(graph, "request", respond)
+    proposal = propose_create(gate, attendees=[])
+    gate.approve(proposal.proposal_id)
+    applied = gate.apply(proposal.proposal_id)
+    agenda = list_events(db, Settings(), days=3)
+    events = [e for e in agenda if e["event_id"] == applied.graph_event_id]
+    assert len(events) == 1
+    assert events[0]["subject"] == create_payload()["subject"]
+    assert events[0]["you_organize_it"]
+    assert len(graph.writes) == 1
+
+
 class TestNothingReachesGraphWithoutApproval:
     def test_proposing_writes_nothing(self, gate, graph):
         proposal = propose_create(gate)
@@ -321,13 +342,16 @@ class TestContainment:
         assert path.endswith("/cancel")
         assert MINE in path
         assert body == {"Comment": "Covered in email instead"}
+        with pytest.raises(UnknownEvent):
+            gate.known_event(MINE)
 
 
 class TestAtMostOnce:
     def test_applying_twice_writes_once(self, gate, graph):
         proposal = propose_create(gate)
         gate.approve(proposal.proposal_id)
-        gate.apply(proposal.proposal_id)
+        # The fake returns only an ID and no usable follow-up event.
+        assert gate.apply(proposal.proposal_id).status == APPLIED
         with pytest.raises(ApprovalRequired):
             gate.apply(proposal.proposal_id)
         assert len(graph.writes) == 1

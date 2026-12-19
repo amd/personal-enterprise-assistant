@@ -3,13 +3,16 @@
 
 import { useMemo } from "react";
 import {
+  activitiesFrom,
   buildStream,
+  liveActivityFrom,
   exchangesFrom,
   pendingFrom,
   type StreamEntry,
 } from "../lib/stream";
 import type { ChatMessage } from "../lib/types";
-import { useChatSession } from "./useApi";
+import { useSyncState } from "../components/SyncListener";
+import { useActivity, useChatSession } from "./useApi";
 
 interface Stream {
   entries: StreamEntry[];
@@ -24,6 +27,15 @@ export function useStream(
 ): Stream {
   const saved = useChatSession(threadId);
   const detail = saved.data;
+  const { live, running, lastRunId } = useSyncState();
+  const showFinished = !running && !!lastRunId;
+  const activity = useActivity(showFinished, 1, false);
+  const syncEntries = useMemo(() => {
+    const current = liveActivityFrom(live);
+    if (current) return [current];
+    const latest = activity.data?.[0];
+    return showFinished && latest && latest.id === lastRunId ? activitiesFrom([latest]) : [];
+  }, [live, showFinished, lastRunId, activity.data]);
 
   const chatEntries = useMemo(() => {
     const history: ChatMessage[] = (detail?.turns ?? []).map((turn, index) => ({
@@ -47,9 +59,10 @@ export function useStream(
     () =>
       buildStream([
         ...chatEntries,
+        ...syncEntries,
         ...(pendingEntry ? [pendingEntry] : []),
       ]),
-    [chatEntries, pendingEntry],
+    [chatEntries, pendingEntry, syncEntries],
   );
 
   return {

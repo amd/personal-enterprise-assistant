@@ -279,13 +279,17 @@ class OutlookCalendarConnector:
         from ..calendar.gate import read_event
 
         event = read_event(self._client, event_id, select=SELECT, headers=PREFER)
+        item = self.event_item(event_id, event, ctx)
+        return replace(item, signals=replace(item.signals, is_recent=False))
+
+    def event_item(self, event_id: str, event: dict[str, Any], ctx: FetchContext) -> Item:
+        """Map a single Graph response using the same fields as a calendar sync."""
         if event.get("id") != event_id or not event.get("start") or not event.get("end"):
             raise ValueError("Graph returned an incomplete calendar event")
         response = str((event.get("responseStatus") or {}).get("response", "")).lower()
-        item = self._to_item(
+        return self._to_item(
             event, ctx, response, ctx.window.end + timedelta(hours=BRIEFING_LOOKAHEAD_HOURS)
         )
-        return replace(item, signals=replace(item.signals, is_recent=False))
 
     # -- mapping ----------------------------------------------------------
 
