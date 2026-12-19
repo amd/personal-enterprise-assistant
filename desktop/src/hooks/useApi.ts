@@ -158,32 +158,37 @@ export function useProposals(includeDecided = false) {
   });
 }
 
-export function useApproveProposal() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, edits }: { id: string; edits?: Record<string, unknown> }) =>
-      api.approve(id, edits),
-    onSuccess: () => void client.invalidateQueries({ queryKey: keys.proposals }),
+export function useProposal(id: string) {
+  return useQuery({
+    queryKey: [...keys.proposals, id],
+    queryFn: () => api.proposal(id),
   });
 }
 
-export function useRejectProposal() {
+export function useProposalDecision() {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.reject(id),
-    onSuccess: () => void client.invalidateQueries({ queryKey: keys.proposals }),
-  });
-}
-
-export function useApplyProposal() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (id: string) => api.apply(id),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: keys.proposals });
-      void client.invalidateQueries({ queryKey: keys.calendar });
+  const decision = useMutation({
+    mutationFn: async ({ id, approve }: { id: string; approve: boolean }) => {
+      if (!approve) return api.reject(id);
+      await api.approve(id);
+      return api.apply(id);
     },
+    retry: false,
+    onSuccess: (proposal) => {
+      client.setQueryData([...keys.proposals, proposal.proposal_id], proposal);
+      if (proposal.status === "applied") void client.invalidateQueries({ queryKey: keys.calendar });
+    },
+    // Even a failed apply can change a pending proposal to a decided one.
+    onSettled: () => void client.invalidateQueries({ queryKey: keys.proposals }),
   });
+  return {
+    error: decision.error,
+    actions: (id: string) => ({
+      onApprove: () => decision.mutate({ id, approve: true }),
+      onReject: () => decision.mutate({ id, approve: false }),
+      pending: decision.isPending,
+    }),
+  };
 }
 
 export function useCalendarEvents(days = 14) {

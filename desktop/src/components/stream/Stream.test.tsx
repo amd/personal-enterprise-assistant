@@ -10,6 +10,7 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 
+import { renderWithClient } from "../../test/renderWithClient";
 import { render, screen } from "@testing-library/react";
 import {
   buildStream,
@@ -174,7 +175,7 @@ describe("Stream", () => {
     if (!pendingEntry) throw new Error("expected a pending entry");
 
     const ordered = buildStream([...chatEntries, ...activityEntries, pendingEntry]);
-    render(<Stream entries={ordered} />);
+    renderWithClient(<Stream entries={ordered} />);
 
     const chatNode = document.querySelector('[data-stream-entry="chat"]');
     const activityNode = document.querySelector('[data-stream-entry="activity"]');
@@ -268,7 +269,7 @@ describe("Stream", () => {
     const pendingEntry = pendingFrom([proposal("p1")]);
     if (!pendingEntry) throw new Error("expected a pending entry");
 
-    render(<Stream entries={buildStream([pendingEntry])} />);
+    renderWithClient(<Stream entries={buildStream([pendingEntry])} />);
 
     const pendingWrapper = document.querySelector('[data-stream-entry="pending"]');
     expect(pendingWrapper).not.toBeNull();

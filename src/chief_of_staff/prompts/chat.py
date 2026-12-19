@@ -348,7 +348,8 @@ def build_system_prompt(
         "Use task get to retrieve current notes and source evidence. "
         "Save explicit corrections in the appropriate current topic, retaining compatible facts. "
         "Additional action items belong in notes without subtasks. "
-        "Calendar approvals stay separate.",
+        "Calendar approvals stay separate. For a pending proposal, direct the user to "
+        "click Approve or Reject on its chat card. A typed reply cannot approve it.",
         f"Today is {today} and the user is in {timezone}. "
         f"Their address is {me or 'unknown'}.",
         freshness_line(last_sync),

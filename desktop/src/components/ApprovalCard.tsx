@@ -2,14 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { CalendarCheck } from "@phosphor-icons/react";
-import type { Proposal, ProposalPreview } from "../lib/types";
+import { useProposal, useProposalDecision } from "../hooks/useApi";
+import { ErrorBanner } from "./ui/ErrorBanner";
+import type { ChatProposal, Proposal, ProposalPreview } from "../lib/types";
 
 interface Props {
   preview: ProposalPreview;
-  /** Present for a full Proposal (Approvals view); absent for the compact
-   * inline version rendered inside a chat bubble, which has nothing to act
-   * on -- approving happens in Approvals, this is a preview of what was
-   * proposed, not a second place the write can be triggered from. */
   actions?: {
     onApprove: () => void;
     onReject: () => void;
@@ -73,6 +71,40 @@ export function ApprovalCard({ preview, actions, compact = false }: Props) {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+const statusText: Record<Proposal["status"], string> = {
+  pending: "Waiting for approval",
+  approved: "Approved, awaiting calendar update",
+  edited: "Edited",
+  applied: "Applied to calendar",
+  rejected: "Rejected",
+  expired: "Expired",
+  failed: "Calendar update failed",
+};
+
+export function ChatApprovalCard({ proposal }: { proposal: ChatProposal }) {
+  const current = useProposal(proposal.proposal_id);
+  const decision = useProposalDecision();
+  const error = decision.error ?? current.error;
+  const live = current.data;
+  return (
+    <div className="space-y-2">
+      <ApprovalCard
+        preview={live?.preview ?? proposal.preview}
+        compact
+        actions={live?.status === "pending" && !current.error
+          ? decision.actions(live.proposal_id)
+          : undefined}
+      />
+      {live && live.status !== "pending" && (
+        <p role="status" className="text-xs text-zinc-600 dark:text-ink-secondary">
+          {statusText[live.status]}
+        </p>
+      )}
+      {error && <ErrorBanner error={error} />}
     </div>
   );
 }

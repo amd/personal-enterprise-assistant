@@ -68,6 +68,17 @@ describe("useStream", () => {
     expect(chat.exchange.replies[0]?.webSearchStatus).toBe("completed");
   });
 
+  it("keeps a reopened proposal visible during follow-up messages", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.mocked(api.chatSession).mockResolvedValue(detail({
+      pending_proposals: [{ proposal_id: "p" }] as ChatSessionDetail["pending_proposals"],
+    }));
+    const { result } = renderHook(() => useStream("thread-1", [
+      { id: "u", role: "user", text: "What time?" },
+    ]), { wrapper: wrapper(client) });
+    await waitFor(() => expect(result.current.entries.some(e => e.kind === "pending")).toBe(true));
+  });
+
   it("reports a failed transcript load instead of showing a new conversation", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const error = new Error("Transcript unavailable");

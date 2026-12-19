@@ -3,7 +3,7 @@
 
 import { memo } from "react";
 import { CheckCircle, Globe, WarningCircle } from "@phosphor-icons/react";
-import { ApprovalCard } from "../ApprovalCard";
+import { ChatApprovalCard } from "../ApprovalCard";
 import { Markdown } from "../ui/Markdown";
 import type { ChatMessage } from "../../lib/types";
 import type { Exchange } from "../../lib/stream";
@@ -84,11 +84,7 @@ function ChatBubble({ message }: { message: ChatMessage }) {
         </div>
       </div>
       {message.proposals?.map((proposal) => (
-        <ApprovalCard
-          key={proposal.proposal_id}
-          preview={proposal.preview}
-          compact
-        />
+        <ChatApprovalCard key={proposal.proposal_id} proposal={proposal} />
       ))}
     </div>
   );

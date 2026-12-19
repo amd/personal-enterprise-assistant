@@ -37,10 +37,10 @@ export function useStream(
     return exchangesFrom([...history, ...localMessages], detail?.session);
   }, [detail, localMessages, threadId]);
 
-  const pendingEntry = useMemo(
-    () => pendingFrom(localMessages.length === 0 ? (detail?.pending_proposals ?? []) : []),
-    [detail, localMessages],
-  );
+  const pendingEntry = useMemo(() => {
+    const shown = new Set(localMessages.flatMap(m => m.proposals?.map(p => p.proposal_id) ?? []));
+    return pendingFrom((detail?.pending_proposals ?? []).filter(p => !shown.has(p.proposal_id)));
+  }, [detail, localMessages]);
 
   const loading = saved.isLoading;
   const entries = useMemo(

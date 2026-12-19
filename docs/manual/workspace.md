@@ -27,7 +27,7 @@ Click the microphone in the composer or press **Ctrl+Shift+Space** with the defa
 
 ## Review a calendar change
 
-Ask chat to propose the change. When **Approvals** appears, open it and check the proposed time, attendees, and other details before approving. Approval applies the change to Outlook. Use **Sync** to refresh changes you made directly in Outlook.
+Ask chat to propose the change. Check the time, attendees and other details on the proposal card in chat or in **Approvals**. Select **Approve** to apply the change to Outlook or **Reject** to decline it. Typing “yes” in chat leaves the proposal pending. Use **Sync** to refresh changes you made directly in Outlook.
 
 ## Read the usage panel
 

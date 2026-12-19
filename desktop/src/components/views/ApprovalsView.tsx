@@ -1,14 +1,8 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { useState } from "react";
 import { Bell, CheckCircle, XCircle } from "@phosphor-icons/react";
-import {
-  useApplyProposal,
-  useApproveProposal,
-  useProposals,
-  useRejectProposal,
-} from "../../hooks/useApi";
+import { useProposalDecision, useProposals } from "../../hooks/useApi";
 import { ApprovalCard } from "../ApprovalCard";
 import { relativeToNow } from "../../lib/time";
 import { EmptyState } from "../ui/EmptyState";
@@ -21,10 +15,7 @@ import type { Proposal } from "../../lib/types";
 export function ApprovalsView({ compact = false }: { compact?: boolean } = {}) {
   const pending = useProposals(false);
   const decided = useProposals(true);
-  const approve = useApproveProposal();
-  const reject = useRejectProposal();
-  const apply = useApplyProposal();
-  const [actionError, setActionError] = useState<Error | null>(null);
+  const decision = useProposalDecision();
 
   const recentDecided = (decided.data ?? []).filter((p) => p.status !== "pending").slice(0, 8);
 
@@ -34,14 +25,14 @@ export function ApprovalsView({ compact = false }: { compact?: boolean } = {}) {
         <h1 className="text-xl font-semibold tracking-tight mb-1">Approvals</h1>
       )}
       <p className="text-sm text-zinc-500 dark:text-ink-secondary mb-6">
-        Nothing here happens until you say yes.
+        Select Approve to apply a change to your calendar.
       </p>
 
       {pending.isLoading && <SkeletonLines count={4} />}
       {pending.error && <ErrorBanner error={pending.error} />}
-      {actionError && (
+      {decision.error && (
         <div className="mb-4">
-          <ErrorBanner error={actionError} />
+          <ErrorBanner error={decision.error} />
         </div>
       )}
       {pending.data && pending.data.length === 0 && (
@@ -55,19 +46,7 @@ export function ApprovalsView({ compact = false }: { compact?: boolean } = {}) {
           <ApprovalCard
             key={proposal.proposal_id}
             preview={proposal.preview}
-            actions={{
-              onApprove: async () => {
-                setActionError(null);
-                try {
-                  await approve.mutateAsync({ id: proposal.proposal_id });
-                  await apply.mutateAsync(proposal.proposal_id);
-                } catch (cause) {
-                  setActionError(cause instanceof Error ? cause : new Error("Approval failed."));
-                }
-              },
-              onReject: () => reject.mutate(proposal.proposal_id, { onError: setActionError }),
-              pending: approve.isPending || apply.isPending || reject.isPending,
-            }}
+            actions={decision.actions(proposal.proposal_id)}
           />
         ))}
       </div>

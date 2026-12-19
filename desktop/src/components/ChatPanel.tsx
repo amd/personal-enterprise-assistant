@@ -218,6 +218,7 @@ export function ChatPanel({
       const replyRequest = api.chat(text, target, { focusTaskKey: turnFocusTaskKey });
       if (turnFocusTaskKey !== null) onFocusSent?.();
       const reply = await replyRequest;
+      if (reply.proposals?.length) void client.invalidateQueries({ queryKey: keys.proposals });
       // Again after the turn: the first message names the chat and the last
       // sets its place in the order, and neither is known until now.
       void client.invalidateQueries({ queryKey: keys.chatSessions });

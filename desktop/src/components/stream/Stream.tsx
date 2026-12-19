@@ -208,7 +208,7 @@ export const ENTRY_ICON = {
   // it destroys it for every future kind at once, not just this one.
   chat: null,
   // Also none, and for a reason that outlives the current markup: the pending
-  // block already announces itself in words ("Still awaiting you") and draws
+  // block already announces itself in words ("Calendar proposals") and draws
   // its own `ApprovalCard`s, so a glyph in the time row would be a third
   // statement of the same fact. An approval glyph would be defensible if that
   // heading ever went away; today it would just be noise.
