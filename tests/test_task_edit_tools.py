@@ -63,10 +63,17 @@ def test_explicit_handle_overrides_focus_and_unfiled_locks(tmp_path):
 
 @pytest.mark.parametrize(
     "message_template",
-    ("Mark task {handle} as done", "Mark {handle} as done", "Complete {handle}"),
+    (
+        "Mark task {handle} as done",
+        "Mark {handle} as done",
+        "Complete {handle}",
+        "{handle} is done",
+        "Task {handle} is complete.",
+        "{handle} done!",
+    ),
 )
 def test_mark_task_as_done_accepts_explicit_handle(tmp_path, message_template):
-    """Natural completion wording may include both "task" and "as"."""
+    """A direct command or an explicit status statement identifies one task."""
     conn = connect(tmp_path / "cos.db")
     migrate(conn)
     repo = TasksRepo(conn)
@@ -96,18 +103,19 @@ def test_conversational_completion_requires_the_focused_task(tmp_path):
     )
     first, second = task_key("one", Intent.DO), task_key("two", Intent.DO)
 
-    def complete(focus, reference):
+    def complete(focus, reference, message="OK, mark that as done please."):
         tools = build_task_tools(
             conn,
             thread_id="test",
             focus_task_key=focus,
-            user_message="OK, mark that as done please.",
+            user_message=message,
         )
         tool = next(t for t in tools if t.name == "complete_task")
         return json.loads(tool.invoke({"task_ref": reference}))
 
     assert "task ID" in complete("", first)["error"]
     assert "task ID" in complete(first, second)["error"]
+    assert "task ID" in complete(first, first, f"{repo.get(second)['handle']} is done")["error"]
     assert repo.get(first)["status"] == "open"
     assert complete(first, "")["status"] == "done"
     assert repo.get(first)["status"] == "done"
@@ -145,7 +153,14 @@ def test_non_requests_and_ambiguous_destinations_never_edit(tmp_path):
     repo = TasksRepo(conn)
     repo.upsert_many([Candidate("one", Intent.DO, "First")], run_id="r")
     key = task_key("one", Intent.DO)
+    handle = repo.get(key)["handle"]
     for message in (
+        f"{handle} is done?",
+        f"{handle} is not done",
+        f"{handle} is done if the build passes",
+        f'"{handle} is done"',
+        f"The email says {handle} is done",
+        f"{handle} is done and another task is open",
         "Do not mark it complete",
         "Is it complete?",
         "Mark it not complete",

@@ -64,10 +64,16 @@ def build_task_tools(
 
     @tool
     def complete_task(task_ref: str = "") -> str:
-        """Mark a task complete only when the user explicitly requests it."""
-        target = r"(?:(?:(?:the\s+)?task\s+)?[A-Za-z][0-9]{3,}|it|(?:this|that)(?:\s+task)?)"
-        if not authorized(
-            rf"(?:ok(?:ay)?[,!]?\s+)?(?:mark\s+{target}\s+(?:as\s+)?(?:complete|completed|done)|"
+        """Complete a task on direct request or when the user states a named task is done."""
+        named = r"(?:(?:the\s+)?task\s+)?[A-Za-z][0-9]{3,}"
+        target = rf"(?:{named}|it|(?:this|that)(?:\s+task)?)"
+        status = r"(?:complete|completed|done)"
+        # Match the entire original statement so quoted reports and questions don't count.
+        statement = re.fullmatch(
+            rf"{named}\s+(?:is\s+)?{status}[.!]?", user_message.strip(), re.IGNORECASE | re.ASCII
+        )
+        if not statement and not authorized(
+            rf"(?:ok(?:ay)?[,!]?\s+)?(?:mark\s+{target}\s+(?:as\s+)?{status}|"
             rf"(?:complete|finish|close)\s+{target})(?:,?\s+please)?[.!?]*$"
         ):
             return json.dumps({"error": "An explicit request to complete this task is required."})
