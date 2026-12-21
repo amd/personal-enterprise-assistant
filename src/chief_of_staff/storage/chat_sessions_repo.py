@@ -122,6 +122,14 @@ class ChatSessionsRepo:
             return existing
         return self.create(thread_id=thread_id)
 
+    def focus_task(self, thread_id: str, key: str) -> None:
+        self._conn.execute(
+            "INSERT INTO chat_task_focus VALUES (?, ?, ?) "
+            "ON CONFLICT(thread_id) DO UPDATE SET task_key=excluded.task_key, "
+            "updated_at=excluded.updated_at",
+            (thread_id, key, isoformat(utc_now())),
+        )
+
     def get(self, thread_id: str) -> ChatSession | None:
         row = self._conn.execute(
             "SELECT * FROM chat_sessions WHERE thread_id = ?", (thread_id,)

@@ -431,12 +431,7 @@ class Conversation:
                     "DELETE FROM chat_task_focus WHERE thread_id = ?", (self.thread_id,)
                 )
             if focus_task_key:
-                self._conn.execute(
-                    "INSERT INTO chat_task_focus VALUES (?, ?, ?) "
-                    "ON CONFLICT(thread_id) DO UPDATE SET task_key=excluded.task_key, "
-                    "updated_at=excluded.updated_at",
-                    (self.thread_id, focus_task_key, isoformat(utc_now())),
-                )
+                ChatSessionsRepo(self._conn).focus_task(self.thread_id, focus_task_key)
 
         batch_id = f"batch-{uuid.uuid4().hex[:12]}"
         tools = (

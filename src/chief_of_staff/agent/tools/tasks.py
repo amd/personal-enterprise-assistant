@@ -16,9 +16,10 @@ from typing import Literal
 from langchain_core.tools import BaseTool, tool
 
 from ...events import emit
+from ...storage.chat_sessions_repo import ChatSessionsRepo
 from ...storage.db import guard, transaction
 from ...storage.notes_repo import NotesRepo
-from ...storage.projects_repo import ADMINISTRATIVE, UNFILED_NAME, ProjectsRepo
+from ...storage.projects_repo import ADMINISTRATIVE, UNFILED_NAME, Project, ProjectsRepo
 from ...storage.tasks_repo import DONE, TasksRepo
 from ...time_utils import isoformat
 from .read import get_task, list_tasks
@@ -83,23 +84,104 @@ def build_task_tools(
     def missing() -> str:
         return json.dumps({"error": "Please specify the task ID."})
 
+    def destination_project(reference: str) -> Project | None:
+        if reference.casefold() == UNFILED_NAME.casefold() and mentioned(UNFILED_NAME):
+            return None
+        matches = [
+            p for p in ProjectsRepo(conn).list_all()
+            if p.matches(reference) and any(mentioned(label) for label in p.references)
+        ]
+        if len(matches) != 1:
+            raise ValueError("Please specify one destination project ID.")
+        return matches[0]
+
+    def due_time(raw: str) -> str:
+        try:
+            due = datetime.fromisoformat(raw)
+            if due.tzinfo is None:
+                raise ValueError
+            return isoformat(due)
+        except ValueError as exc:
+            raise ValueError("Supply an ISO date and time with offset.") from exc
+
     @tool
     def task(
-        action: Literal["list", "get", "edit", "complete", "move"],
+        action: Literal["list", "get", "create", "edit", "complete", "move"],
         task_ref: str | list[str] = "",
         project_id: str = "",
         field: Literal["title", "detail", "priority", "due_at"] | None = None,
         value: str = "",
         status: str = "open",
         limit: int = 20,
+        title: str | list[str] = "",
+        detail: str = "",
+        notes: str | list[str] = "",
+        priority: int | None = None,
+        due_at: str = "",
     ) -> str:
-        """For any action use task_ref with one ID or an array of IDs, e.g. ["R921","B305"].
+        """create takes a concise title or an array of titles. Use project_id when named.
+        Put extra context in notes (text or one per title). Optional detail, priority 1-99
+        and ISO due_at with offset. Never pass task_ref for create.
+        Other actions use task_ref with one ID or an array of IDs, e.g. ["R921","B305"].
         list filters by status (open, likely_done, done, dismissed), optional IDs and limit.
         get returns notes, source evidence and any stored code review. Cite that evidence.
         Omit task_ref for a focused task. Send all IDs for a shared change in one call.
         edit sets one field to value (text, priority 1-99, or ISO due_at with offset).
         complete marks done. move needs project_id (ID, name or Unfiled).
         """
+        if action == "create":
+            titles = [" ".join(t.split()) for t in ([title] if isinstance(title, str) else title)]
+            # Some local models put the supporting text in the edit action's value.
+            if value and not notes and not field:
+                notes = value
+                value = ""
+            contexts = [notes] * len(titles) if isinstance(notes, str) else notes
+            if not titles or not all(titles) or len(contexts) != len(titles):
+                return json.dumps({"error": "Supply a title and matching notes for each task."})
+            if priority is not None and not 1 <= priority <= 99:
+                return json.dumps({"error": "Priority must be 1-99."})
+            if task_ref or field or value:
+                return json.dumps({
+                    "error": "Create uses title, project_id and notes. Omit task_ref, field, value."
+                })
+            expected = "create_many" if len(titles) > 1 else "create"
+            if not user_message.strip() or intent() != expected:
+                return refused()
+            created: list[str] = []
+            existing: list[str] = []
+            try:
+                due = due_time(due_at) if due_at else ""
+                with guard(conn), transaction(conn):
+                    project = destination_project(project_id) if project_id else None
+                    if not project_id and any(
+                        mentioned(p.handle) for p in ProjectsRepo(conn).list_all()
+                    ):
+                        return json.dumps({"error": "Pass the named project ID as project_id."})
+                    repo = TasksRepo(conn)
+                    for name, context in zip(titles, contexts, strict=True):
+                        task_row, added = repo.create_manual(
+                            name, project.project_key if project else None, detail=detail.strip(),
+                            priority=priority, due_at=due,
+                        )
+                        (created if added else existing).append(task_row["handle"])
+                        if added and context.strip():
+                            NotesRepo(conn).upsert(
+                                "task", task_row["task_key"], "context", context,
+                                f"chat:{thread_id}:{uuid.uuid4().hex}",
+                            )
+                    sessions = ChatSessionsRepo(conn)
+                    sessions.ensure(thread_id)
+                    sessions.focus_task(thread_id, task_row["task_key"])
+            except ValueError as exc:
+                return json.dumps({"error": str(exc)})
+            if created:
+                emit("tasks.changed")
+            return json.dumps({
+                "created": created, "existing": existing,
+                "project_id": project.handle if project else None,
+                "project_name": project.name if project else UNFILED_NAME,
+            })
+
         if action == "get" and isinstance(task_ref, str):
             return get_task(conn, task_ref or focus_task_key)
         if action == "list" and task_ref == "":
@@ -145,12 +227,9 @@ def build_task_tools(
                     updated = int(value)
                 if field == "due_at":
                     try:
-                        due = datetime.fromisoformat(value)
-                        if due.tzinfo is None:
-                            raise ValueError
-                        updated = isoformat(due)
-                    except ValueError:
-                        return json.dumps({"error": "Supply an ISO date and time with offset."})
+                        updated = due_time(value)
+                    except ValueError as exc:
+                        return json.dumps({"error": str(exc)})
                 result.update(field=field, value=updated)
             elif action == "complete":
                 result.update(status=DONE)
@@ -158,18 +237,10 @@ def build_task_tools(
             else:
                 if not project_id or re.search(r"\bor\b", user_message, re.I):
                     return json.dumps({"error": "Please specify one destination project ID."})
-                project = None
-                if project_id.casefold() == UNFILED_NAME.casefold():
-                    if not mentioned(UNFILED_NAME):
-                        return refused()
-                else:
-                    matches = [
-                        p for p in ProjectsRepo(conn).list_all()
-                        if p.matches(project_id) and any(mentioned(label) for label in p.references)
-                    ]
-                    if len(matches) != 1:
-                        return json.dumps({"error": "Please specify the destination project ID."})
-                    project = matches[0]
+                try:
+                    project = destination_project(project_id)
+                except ValueError as exc:
+                    return json.dumps({"error": str(exc)})
                 destination = project.project_key if project else None
                 result.update(
                     moved=True,

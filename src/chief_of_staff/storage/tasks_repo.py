@@ -257,8 +257,39 @@ class TasksRepo:
             created=created, refreshed=refreshed, evidence_added=evidence_added
         )
 
+    def create_manual(
+        self, title: str, project_key: str | None, *, detail: str = "",
+        priority: int | None = None, due_at: str = "",
+    ) -> tuple[sqlite3.Row, bool]:
+        """Called inside the chat write transaction. A retry must not change an open match."""
+        existing = self._conn.execute(
+            "SELECT * FROM board_tasks WHERE status IN ('open','likely_done') "
+            "AND suppressed=0 AND project_key IS ? AND title = ? COLLATE NOCASE LIMIT 1",
+            (project_key, title),
+        ).fetchone()
+        if existing is not None:
+            return existing, False
+
+        cluster = f"manual:{secrets.token_hex(16)}"
+        key = task_key(cluster, Intent.DO)
+        self._insert(
+            key, Candidate(cluster, Intent.DO, title), evidence_hash(()),
+            cluster, isoformat(utc_now()), actor="user",
+        )
+        self.edit(key, "project_key", project_key)
+        if detail:
+            self.edit(key, "detail", detail)
+        if priority is not None:
+            self.edit(key, "priority", priority)
+        if due_at:
+            self.edit(key, "due_at", due_at)
+        row = self.get(key)
+        assert row is not None
+        return row, True
+
     def _insert(
-        self, key: str, candidate: Candidate, fingerprint: str, run_id: str, now: str
+        self, key: str, candidate: Candidate, fingerprint: str, run_id: str, now: str,
+        *, actor: str = "agent",
     ) -> None:
         handle = self._allocate_handle(key)
         self._conn.execute(
@@ -266,8 +297,8 @@ class TasksRepo:
             INSERT INTO tasks (
                 task_key, handle, cluster_key, intent, title, detail, rank_rationale,
                 evidence_hash, created_run, created_at, last_agent_run,
-                last_refreshed_at, last_evidence_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                last_refreshed_at, last_evidence_at, title_locked
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 key,
@@ -283,9 +314,10 @@ class TasksRepo:
                 run_id,
                 now,
                 now,
+                actor == "user",
             ),
         )
-        self._record(key, "created", None, candidate.title, actor="agent", run_id=run_id)
+        self._record(key, "created", None, candidate.title, actor=actor, run_id=run_id)
 
     def backfill_random_handles(self) -> None:
         """Replace sequential IDs and fill gaps left by older writers."""

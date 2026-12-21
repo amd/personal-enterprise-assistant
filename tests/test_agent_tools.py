@@ -126,7 +126,7 @@ class TestTheToolListIsTheSecurityPosture:
     def test_the_agent_gets_exactly_these_tools(self, tools):
         """A change here is a change to what a compromised turn can reach."""
         actions = {
-            "task": {"list", "get", "edit", "complete", "move"},
+            "task": {"list", "get", "create", "edit", "complete", "move"},
             "note": {"get", "append", "replace"},
             "activity": {"search", "recent"},
             "calendar": {"upcoming", "pending"},

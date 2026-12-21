@@ -15,6 +15,77 @@ from chief_of_staff.storage.projects_repo import ProjectsRepo
 from chief_of_staff.storage.tasks_repo import TasksRepo, task_key
 
 
+def test_create_project_task_preserves_user_fields_and_reuses_open_duplicate(tmp_path):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    repo = TasksRepo(conn)
+    project = ProjectsRepo(conn).create("Publishing")
+    message = f"Create a task under {project.handle} to ship version 2.1, priority 81, due Friday"
+    task, _ = build_task_tools(
+        conn, thread_id="test", intent=lambda: "create", user_message=message,
+    )
+    args = {
+        "action": "create", "title": "Ship version 2.1", "project_id": project.handle.lower(),
+        "detail": "Check the package", "notes": "Save the build logs",
+        "priority": 81, "due_at": "2027-01-08T10:00:00-05:00",
+    }
+    for change in ({"project_id": "UNKNOWN"}, {"title": " "}, {"priority": 100},
+                   {"due_at": "2027-01-08"}, {"task_ref": "A999"}):
+        assert "error" in json.loads(task.invoke(args | change))
+    assert repo.count() == 0
+    result = json.loads(task.invoke(args))
+    assert result["project_id"] == project.handle
+    handle, = result["created"]
+    row = repo.get_by_handle(handle.lower())
+    key = row["task_key"]
+    assert row["project_key"] == project.project_key and row["project_locked"]
+    note, = NotesRepo(conn).for_scope("task", key)
+    assert note.content == "Save the build logs" and note.source_ref.startswith("chat:test:")
+    assert row["user_touched_at"] and row["title_locked"] and row["detail_locked"]
+    assert row["priority_locked"] and row["due_locked"]
+    assert all(entry["actor"] == "user" for entry in repo.history_for(key))
+    assert conn.execute("SELECT task_key FROM chat_task_focus").fetchone()[0] == key
+    assert json.loads(task.invoke(args | {"title": "SHIP version 2.1"}))["existing"] == [handle]
+    assert repo.count() == 1
+    repo.upsert_many([Candidate(row["cluster_key"], Intent.DO, "Changed")], run_id="sync")
+    assert not repo.assign_project(key, None, "basis")
+    row = repo.get(key)
+    assert row["title"] == "Ship version 2.1" and row["detail"] == "Check the package"
+    assert row["priority"] == 81 and row["due_at"] == "2027-01-08T15:00:00Z"
+    repo.set_status(key, "done")
+    retry = json.loads(task.invoke(args | {"notes": "", "value": "Save the build logs"}))
+    new = repo.get_by_handle(retry["created"][0])
+    assert new["handle"] != handle
+    assert NotesRepo(conn).for_scope("task", new["task_key"])[0].content == "Save the build logs"
+    assert repo.get(key)["status"] == "done" and repo.count() == 2
+
+
+def test_create_multiple_unfiled_tasks_requires_explicit_request(tmp_path):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    args = {"action": "create", "title": ["Book a room", "Print badges"]}
+    for label in ("none", "create", "create_many"):
+        task, _ = build_task_tools(
+            conn, thread_id="test", intent=lambda label=label: label,
+            user_message="Create two tasks to book a room and print badges",
+        )
+        if label == "create_many":
+            invalid = args | {"notes": ["First", "x" * 1201]}
+            assert "error" in json.loads(task.invoke(invalid))
+            assert TasksRepo(conn).count() == 0
+            assert not conn.execute("SELECT 1 FROM saved_notes").fetchone()
+            assert not conn.execute("SELECT 1 FROM task_handle_registry").fetchone()
+        result = json.loads(task.invoke(args | {"notes": ["First", "Second"]}))
+        if label != "create_many":
+            assert "error" in result and TasksRepo(conn).count() == 0
+    assert len(set(result["created"])) == 2
+    for handle, expected in zip(result["created"], ["First", "Second"], strict=True):
+        row = TasksRepo(conn).get_by_handle(handle)
+        assert NotesRepo(conn).for_scope("task", row["task_key"])[0].content == expected
+        assert row["project_key"] is None and row["project_locked"]
+        assert not row["priority_locked"] and not row["due_locked"]
+
+
 def test_explicit_handle_overrides_focus_and_unfiled_locks(tmp_path):
     conn = connect(tmp_path / "cos.db")
     migrate(conn)
