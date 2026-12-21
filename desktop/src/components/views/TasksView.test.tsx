@@ -288,6 +288,14 @@ describe("searching the list", () => {
     inProject("a2", "Check the HelmRelease", 60, "administrative", { detail: "" }),
   ];
 
+  it("shows a task ID badge when searching by its lowercase ID", () => {
+    const tasks = [{ ...TASKS[0], handle: "R841" }, TASKS[1]];
+    renderWithClient(<TaskGroups tasks={tasks} query="r841" />);
+    expect(screen.getByText("R841")).toBeTruthy();
+    expect(screen.getByText(TASKS[0].title)).toBeTruthy();
+    expect(screen.queryByText(TASKS[1].title)).toBeNull();
+  });
+
   it("searches across projects for the term as written, word starts first", async () => {
     renderWithClient(<TaskGroups tasks={TASKS} query="lmr" />);
     // Projects step aside: a search answers from every task at once.

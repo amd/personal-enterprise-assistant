@@ -1811,11 +1811,14 @@ app.add_typer(tasks_app, name="tasks")
 
 def _tasks_repo() -> TasksRepo:
     from .storage.db import get_connection
+    from .storage.migrate import repair_missing_handles
     from .storage.tasks_repo import TasksRepo
 
     settings = get_settings()
     settings.ensure_dirs()
-    return TasksRepo(get_connection(settings.db_path))
+    conn = get_connection(settings.db_path)
+    repair_missing_handles(conn)
+    return TasksRepo(conn)
 
 
 @tasks_app.command("list")
@@ -2411,7 +2414,6 @@ def _conversation(thread_id: str = "") -> Conversation:
     from .errors import ConfigError
     from .models.chat_model import build_chat_model
     from .storage.checkpointer import build_checkpointer
-    from .storage.db import get_connection
 
     settings = get_settings()
     settings.ensure_dirs()
@@ -2424,7 +2426,7 @@ def _conversation(thread_id: str = "") -> Conversation:
         existing.base_url, settings.models, api_key=secrets.get("lemonade.api_key"),
         prepare_models=True,
     )
-    conn = get_connection(settings.db_path)
+    conn = _tasks_repo().conn
     checkpointer, _ = build_checkpointer(settings.data_dir / "chat.db")
     return Conversation(
         conn,

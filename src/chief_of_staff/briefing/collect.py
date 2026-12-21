@@ -40,6 +40,7 @@ from ..models.router import ModelRouter, extract_json
 from ..progress_feed import friendly_error, short_model, source_label
 from ..signals.org_chain import as_distance_map, as_id_map, lookup_chain
 from ..storage.items_repo import ItemsRepo, WriteResult
+from ..storage.migrate import repair_missing_handles
 from ..storage.notes_repo import PROJECT, TASK, NotesRepo
 from ..storage.org_chain_repo import OrgChainRepo
 from ..storage.projects_repo import ADMINISTRATIVE
@@ -947,6 +948,9 @@ def collect(
     started = time.monotonic()
     stages = StageLog(run_id=run_id)
     emit("collect.start", run_id=run_id, window_hours=window.lookback_hours)
+
+    if tasks_repo is not None:
+        repair_missing_handles(tasks_repo.conn)
 
     # Callers that need to decide whether model work is useful select once and
     # pass the exact list through. An empty list is meaningful: rebuilding it

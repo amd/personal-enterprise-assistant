@@ -290,8 +290,8 @@ class TasksRepo:
     def backfill_random_handles(self) -> None:
         """Replace sequential IDs and fill gaps left by older writers."""
         rows = self._conn.execute(
-            "SELECT task_key FROM tasks WHERE handle IS NULL OR task_key IN "
-            "(SELECT task_key FROM task_handle_registry WHERE is_alias = 1) ORDER BY rowid"
+            "SELECT task_key FROM tasks WHERE lower(handle) IS NULL OR handle IN "
+            "(SELECT handle FROM task_handle_registry WHERE is_alias = 1) ORDER BY rowid"
         ).fetchall()
         for row in rows:
             key = row["task_key"]
