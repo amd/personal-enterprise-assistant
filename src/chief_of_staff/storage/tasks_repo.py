@@ -511,7 +511,10 @@ class TasksRepo:
                   AND topic='blocker' AND content<>'' AND julianday(source_at) >= coalesce(?,0)""",
             (key, evidence[0]["stamp"] if evidence else None),
         ).fetchone()
-        penalty = dependency_penalty(blocker["content"] if blocker else body)
+        penalty = (
+            dependency_penalty(blocker["content"], note_history=True)
+            if blocker else dependency_penalty(body)
+        )
         return signals, excluded, penalty
 
     # -- user actions -----------------------------------------------------

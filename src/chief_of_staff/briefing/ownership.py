@@ -30,7 +30,7 @@ _PREP = re.compile(
 )
 _ATTEND = re.compile(r"^(?:please )?(?:join|attend|participate in|dial in|show up)\b", re.I)
 _CLEAR = re.compile(
-    r"\b(?:unblocked|no longer (?:blocked|waiting)|(?:blocker|dependency) "
+    r"\b(?:unblocked|(?:not|no longer) (?:blocked|waiting|on hold)|(?:blocker|dependency) "
     r"(?:is )?(?:resolved|removed)|"
     r"(?:approval|access) (?:has been |is )?(?:granted|received)|(?:you )?can (?:now )?proceed)\b",
     re.I,
@@ -47,17 +47,20 @@ def acknowledgement(text: str) -> bool:
     )
 
 
-def dependency_penalty(text: str) -> int:
-    if _CLEAR.search(text) or re.search(
-        r"\b(?:waiting (?:on|for)|awaiting) (?:you|your|me|my)\b", text, re.I
-    ):
-        return 0
-    if re.search(r"\b(?:blocked|cannot proceed|can['\u2019]t proceed|on hold until)\b", text, re.I):
-        return 25
-    if re.search(
-        r"\b(?:waiting (?:on|for)|awaiting|pending (?:approval|input|access))\b", text, re.I
-    ):
-        return 20
+def dependency_penalty(text: str, *, note_history: bool = False) -> int:
+    # Chat appends updates. Use the latest state, skipping continuation lines.
+    updates = reversed(text.splitlines()) if note_history else (text,)
+    for update in updates:
+        if _CLEAR.search(update) or re.search(
+            r"\b(?:waiting (?:on|for)|awaiting) (?:you|your|me|my)\b", update, re.I
+        ):
+            return 0
+        if re.search(r"\b(?:blocked|cannot proceed|can['\u2019]t proceed|on hold)\b", update, re.I):
+            return 25
+        if re.search(
+            r"\b(?:waiting (?:on|for)|awaiting|pending (?:approval|input|access))\b", update, re.I
+        ):
+            return 20
     return 0
 
 

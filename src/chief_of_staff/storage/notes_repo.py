@@ -164,8 +164,10 @@ class NotesRepo:
             current = next((n for n in notes if n.topic == topic), None)
             if current is None:
                 return self.upsert(scope, key, topic, addition, source_ref)
+            lines = current.content.splitlines()
+            # A blocker can recur after a later update cleared it.
             if addition == current.content or (
-                not replace and addition in current.content.splitlines()
+                not replace and addition in (lines[-1:] if topic == "blocker" else lines)
             ):
                 return current
             merged = addition if replace else f"{current.content}\n{addition}"

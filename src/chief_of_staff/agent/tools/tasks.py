@@ -275,8 +275,13 @@ def build_task_tools(
         Topics are context, decision, deadline, action_items, blocker, commitment, preference.
         Supply only new facts for append. For replace retain compatible existing facts.
         """
-        if action != "get" and (not user_message.strip() or intent() != f"{scope}_{action}"):
-            return refused()
+        if action != "get":
+            requested = intent() if user_message.strip() else "none"
+            if requested == "task_blocker" and scope == "task" and topic == "blocker":
+                # A status update can add a fact, never erase previous blockers.
+                action = "append"
+            elif requested != f"{scope}_{action}":
+                return refused()
         if (scope != "project" and project_ref) or (scope == "personal" and task_ref):
             return refused()
         with guard(conn):

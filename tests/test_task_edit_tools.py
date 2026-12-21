@@ -327,6 +327,44 @@ def test_all_task_actions_accept_the_same_id_list(tmp_path):
     assert not repo.get(keys[2])["priority_locked"]
 
 
+@pytest.mark.parametrize("named", [False, True])
+def test_direct_hold_update_is_only_a_task_blocker(tmp_path, named):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    repo = TasksRepo(conn)
+    task, _ = repo.create_manual("Check staging", None)
+    other, _ = repo.create_manual("Book a room", None)
+    reference = task["handle"] if named else "This task"
+    _, note = build_task_tools(
+        conn, thread_id="test", intent=lambda: "task_blocker",
+        focus_task_key=other["task_key"] if named else task["task_key"],
+        user_message=f"{reference} is on hold because the reviewer is away until 03/04",
+    )
+    args = {
+        "action": "append", "topic": "blocker", "task_ref": task["handle"] if named else "",
+        "content": "On hold because the reviewer is away until 03/04.",
+    }
+    for invalid in ({"scope": "personal"}, {"topic": "deadline"}, {"task_ref": other["handle"]}):
+        assert "error" in json.loads(note.invoke(args | invalid))
+    assert json.loads(note.invoke(args))["topic"] == "blocker"
+    row = repo.get(task["task_key"])
+    assert row["status"] == "open" and row["due_at"] is None
+    assert repo.rank_facts(row)[2] == 25
+    changed = json.loads(
+        note.invoke(args | {"action": "replace", "content": "On hold until 03/06."})
+    )
+    assert changed["content"] == args["content"] + "\nOn hold until 03/06."
+    for update, penalty in (
+        ("No longer on hold.", 0), ("Waiting for access.", 20),
+        (args["content"], 25), ("Review again next week.", 25),
+    ):
+        NotesRepo(conn).write_from_chat(
+            "task", row["task_key"], "blocker", update, "chat:test", replace=False,
+        )
+        assert repo.rank_facts(row)[2] == penalty
+    assert not NotesRepo(conn).for_scope("task", other["task_key"])
+
+
 def test_conversational_completion_requires_the_focused_task(tmp_path):
     conn = connect(tmp_path / "cos.db")
     migrate(conn)
