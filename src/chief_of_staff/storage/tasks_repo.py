@@ -508,7 +508,7 @@ class TasksRepo:
             signals["has_deadline"] = False
         blocker = self._conn.execute(
             """SELECT content FROM saved_notes WHERE scope='task' AND scope_key=?
-                  AND topic='blocker' AND julianday(source_at) >= coalesce(?,0)""",
+                  AND topic='blocker' AND content<>'' AND julianday(source_at) >= coalesce(?,0)""",
             (key, evidence[0]["stamp"] if evidence else None),
         ).fetchone()
         penalty = dependency_penalty(blocker["content"] if blocker else body)

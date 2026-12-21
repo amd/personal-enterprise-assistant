@@ -125,12 +125,23 @@ export function useTaskDetail(key: string | null) {
   });
 }
 
-export function useUpdateTaskNote() {
+type NoteChange =
+  | { action: "create"; content: string }
+  | { action: "edit"; update: TaskNoteUpdate }
+  | { action: "delete"; id: number; updated_at: string };
+
+export function useTaskNoteChange(key: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ key, update }: { key: string; update: TaskNoteUpdate }) =>
-      api.updateTaskNote(key, update),
-    // A project or personal correction can appear on several tasks.
+    mutationFn: async (change: NoteChange) => {
+      switch (change.action) {
+        case "create": return api.createTaskNote(key, change.content);
+        case "edit": return api.updateTaskNote(key, change.update);
+        case "delete": return api.deleteTaskNote(key, change.id, change.updated_at);
+      }
+    },
+    retry: false,
+    // A project or personal change can appear on several tasks.
     onSuccess: () => client.invalidateQueries({ queryKey: ["task"] }),
   });
 }

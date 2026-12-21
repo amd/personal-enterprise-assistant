@@ -27,7 +27,7 @@ vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
 // own query wiring in the test.
 vi.mock("../../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api")>();
-  return { ...actual, api: { ...actual.api, task: vi.fn(), updateTaskNote: vi.fn(), setTaskStatus: vi.fn() } };
+  return { ...actual, api: { ...actual.api, task: vi.fn(), createTaskNote: vi.fn(), deleteTaskNote: vi.fn(), updateTaskNote: vi.fn(), setTaskStatus: vi.fn() } };
 });
 
 // The projects client, stubbed the same way: the grouping and the picker
@@ -665,6 +665,34 @@ describe("the task's details", () => {
     expect(screen.getByText(TASK.detail as string)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Project" })).toBeTruthy();
     expect(screen.getByText("Loading context...")).toBeTruthy();
+  });
+
+  it("creates a task comment and confirms shared deletion inside Notes", async () => {
+    const shared = {
+      id: 42, scope: "project" as const, topic: "context", content: "Shared context",
+      source_ref: "", source_at: "2026-12-15T10:00:00Z", updated_at: "2026-12-15T10:00:00Z",
+    };
+    const comment = { ...shared, id: 43, scope: "task" as const, topic: "comment", content: "New comment" };
+    taskDetail.mockResolvedValue(detail(null, [], [shared]));
+    renderWithClient(<TaskDetails task={TASK} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Notes (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note text" }), { target: { value: comment.content } });
+    taskDetail.mockResolvedValue(detail(null, [], [comment, shared]));
+    vi.mocked(api.createTaskNote).mockResolvedValue(comment);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(comment.content);
+    expect(api.createTaskNote).toHaveBeenCalledWith(TASK.task_key, comment.content);
+    fireEvent.click(screen.getByRole("button", { name: "Delete project note" }));
+    expect(screen.getByText(/all tasks in this project/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(api.deleteTaskNote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete project note" }));
+    taskDetail.mockResolvedValue(detail(null, [], [comment]));
+    vi.mocked(api.deleteTaskNote).mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText(shared.content)).toBeNull());
+    expect(api.deleteTaskNote).toHaveBeenCalledWith(TASK.task_key, shared.id, shared.updated_at);
   });
 
   it("shows current task, project and personal notes with their source times", async () => {

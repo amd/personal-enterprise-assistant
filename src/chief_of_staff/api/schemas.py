@@ -479,6 +479,10 @@ class TaskNote(BaseModel):
     updated_at: str
 
 
+class TaskNoteCreate(BaseModel):
+    content: str
+
+
 class TaskNoteUpdate(BaseModel):
     """A user correction to one note returned by ``GET /tasks/{task_key}``."""
 

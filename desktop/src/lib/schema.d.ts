@@ -1273,8 +1273,32 @@ export interface paths {
          * @description Correct one note currently relevant to this task.
          */
         put: operations["update_task_note_tasks__task_key__notes_put"];
-        post?: never;
+        /**
+         * Create Task Note
+         * @description Add an independent comment to this task only.
+         */
+        post: operations["create_task_note_tasks__task_key__notes_post"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/tasks/{task_key}/notes/{note_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Task Note
+         * @description Remove the displayed note at its original scope.
+         */
+        delete: operations["delete_task_note_tasks__task_key__notes__note_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -3081,6 +3105,11 @@ export interface components {
             topic: string;
             /** Updated At */
             updated_at: string;
+        };
+        /** TaskNoteCreate */
+        TaskNoteCreate: {
+            /** Content */
+            content: string;
         };
         /**
          * TaskNoteUpdate
@@ -5479,6 +5508,73 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["TaskNote"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_task_note_tasks__task_key__notes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                task_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskNoteCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskNote"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_task_note_tasks__task_key__notes__note_id__delete: {
+        parameters: {
+            query: {
+                updated_at: string;
+            };
+            header?: never;
+            path: {
+                task_key: string;
+                note_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

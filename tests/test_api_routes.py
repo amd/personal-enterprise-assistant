@@ -336,6 +336,48 @@ class TestTasksOverHttp:
             ("task", "action_items"),
         }
 
+    def test_task_comments_are_independent_and_deletion_checks_the_version(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+
+        url = f"/tasks/{TASK}/notes"
+        repo = NotesRepo(db)
+        original = repo.upsert("task", TASK, "context", "Keep this")
+        for bad in ("  ", "x" * 1201):
+            assert client.post(url, headers=AUTH, json={"content": bad}).status_code == 422
+        for n in range(9):
+            response = client.post(url, headers=AUTH, json={"content": f"Line {n}\nSecond line"})
+            assert response.status_code == 201
+        notes = client.get(f"/tasks/{TASK}", headers=AUTH).json()["notes"]
+        assert len(notes) == 10
+        comment = response.json()
+        assert comment["scope"] == "task" and comment["topic"] == "comment"
+        assert comment["content"] == "Line 8\nSecond line"
+        remove = f"{url}/{comment['id']}"
+        params = {"updated_at": comment["updated_at"]}
+        updated = client.put(url, headers=AUTH, json={**comment, "content": "Corrected"}).json()
+        assert client.delete(remove, headers=AUTH, params=params).status_code == 409
+        params = {"updated_at": updated["updated_at"]}
+        assert client.delete(remove, headers=AUTH, params=params).status_code == 204
+        assert client.delete(remove, headers=AUTH, params=params).status_code == 404
+        remaining = client.get(f"/tasks/{TASK}", headers=AUTH).json()["notes"]
+        assert len(remaining) == 9 and any(n["id"] == original.id for n in remaining)
+
+    def test_remove_only_current_shared_note_and_ignore_replayed_source(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+        from chief_of_staff.storage.projects_repo import ProjectsRepo
+
+        key = ProjectsRepo(db).create("Planning").project_key
+        repo = NotesRepo(db)
+        args = ("project", key, "context", "Old plan", "mail:1", "2026-01-01T00:00:00Z")
+        note = repo.upsert(*args)
+        url = f"/tasks/{TASK}/notes/{note.id}"
+        params = {"updated_at": note.updated_at}
+        assert client.delete(url, headers=AUTH, params=params).status_code == 404
+        db.execute("UPDATE tasks SET project_key = ? WHERE task_key = ?", (key, TASK))
+        assert client.delete(url, headers=AUTH, params=params).status_code == 204
+        repo.upsert(*args)
+        assert repo.for_scope("project", key) == []
+
     def test_user_can_correct_a_current_task_note(self, client, db):
         from chief_of_staff.storage.notes_repo import NotesRepo
 

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { ArrowSquareOut, CaretRight, Check, Files, Info, NotePencil, Tag } from "@phosphor-icons/react";
+import { ArrowSquareOut, CaretRight, Check, Files, Info, NotePencil, Plus, Tag, Trash } from "@phosphor-icons/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useSetTaskStatus, useTaskDetail, useUpdateTaskNote } from "../../hooks/useApi";
+import { useSetTaskStatus, useTaskDetail, useTaskNoteChange } from "../../hooks/useApi";
 import { useCollapsedSet } from "../../hooks/useCollapsedSet";
 import { useWideNav } from "../../hooks/useMediaQuery";
 import {
@@ -488,7 +488,7 @@ export function TaskDetails({ task }: { task: TaskRow }) {
             </HoverCard>
           )}
           <EvidenceList key={`sources-${task.task_key}`} evidence={detail.data?.evidence} failed={detail.isError} />
-          <TaskNotes taskKey={task.task_key} detail={detail.data} />
+          <TaskNotes key={task.task_key} taskKey={task.task_key} detail={detail.data} />
           {task.status === "open" && (
             <button
               type="button"
@@ -534,12 +534,57 @@ function NoteSource({ reference, evidence }: { reference: string; evidence: Evid
 function TaskNotes({ taskKey, detail }: { taskKey: string; detail?: TaskDetail }) {
   const notes = detail?.notes ?? [];
   const ready = !!detail;
-  const [draft, setDraft] = useState<Note | null>(null);
-  const save = useUpdateTaskNote();
+  const [draft, setDraft] = useState<{
+    note?: Note;
+    content: string;
+    deleting?: boolean;
+  } | null>(null);
+  const save = useTaskNoteChange(taskKey);
   function cancel() {
     setDraft(null);
     save.reset();
   }
+  function submit() {
+    if (!draft || save.isPending) return;
+    const content = draft.content.trim();
+    const note = draft.note;
+    const done = { onSuccess: cancel };
+    if (!note) {
+      save.mutate({ action: "create", content }, done);
+    } else if (draft.deleting) {
+      save.mutate({ action: "delete", id: note.id, updated_at: note.updated_at }, done);
+    } else {
+      save.mutate({ action: "edit", update: { id: note.id, updated_at: note.updated_at, content } }, done);
+    }
+  }
+  const unchanged = !draft?.content.trim() || draft.content.trim() === draft.note?.content;
+  const editor = draft && (
+    <div className="space-y-2 text-sm">
+      {draft.deleting ? (
+        <p className="font-medium">
+          {draft.note?.scope === "project" ? "Delete this shared note from all tasks in this project?"
+            : draft.note?.scope === "personal" ? "Delete this personal note from all tasks?"
+            : "Delete this note from this task?"}
+        </p>
+      ) : (
+        <textarea autoFocus aria-label="Note text" rows={4} maxLength={1200}
+          placeholder="Add a comment to this task"
+          className="w-full rounded-md border border-zinc-300 bg-transparent p-2 dark:border-control"
+          readOnly={save.isPending} value={draft.content}
+          onChange={event => setDraft({ ...draft, content: event.target.value })} />
+      )}
+      {save.error && <ErrorBanner error={save.error} />}
+      <div className="flex justify-end gap-4">
+        <button type="button" autoFocus={draft.deleting} disabled={save.isPending} onClick={cancel}>Cancel</button>
+        {/* Disabling the focused button while saving dismisses the popover. */}
+        <button type="button" className="font-semibold disabled:opacity-50"
+          disabled={!draft.deleting && !save.isPending && unchanged}
+          aria-disabled={save.isPending || undefined} onClick={submit}>
+          {draft.deleting ? (save.isPending ? "Deleting…" : "Delete") : (save.isPending ? "Saving…" : "Save")}
+        </button>
+      </div>
+    </div>
+  );
   return (
     <HoverCard
       title="Notes"
@@ -552,9 +597,17 @@ function TaskNotes({ taskKey, detail }: { taskKey: string; detail?: TaskDetail }
         </button>
       )}
     >
-      {notes.length === 0 && (
-        <p className="px-3 py-2 text-sm">No saved notes yet. Ask Chief of Staff in chat to remember a detail about this task.</p>
-      )}
+      <div className="border-b border-zinc-200 px-3 py-2 dark:border-separator">
+        {draft && !draft.note ? editor : (
+          <div className="flex items-center justify-between gap-2 text-sm">
+            {notes.length === 0 && <span>No saved notes yet.</span>}
+            <button type="button" disabled={!!draft} onClick={() => setDraft({ content: "" })}
+              className="ml-auto inline-flex items-center gap-1 text-accent-ink hover:underline disabled:opacity-50">
+              <Plus size={15} aria-hidden="true" /> Add comment
+            </button>
+          </div>
+        )}
+      </div>
       <ul className="divide-y divide-zinc-200 px-3 dark:divide-separator">
         {notes.map(note => (
           <li key={note.id} className="space-y-1.5 py-2.5 text-sm">
@@ -563,32 +616,21 @@ function TaskNotes({ taskKey, detail }: { taskKey: string; detail?: TaskDetail }
               {" · "}<time dateTime={note.source_at}>{formatFull(note.source_at)}</time>
               {note.source_ref && <NoteSource reference={note.source_ref} evidence={detail?.evidence ?? []} />}
             </p>
-            {draft && draft.id === note.id ? (
-              <>
-                <textarea autoFocus aria-label="Note text" rows={4} maxLength={1200}
-                  className="w-full rounded-md border border-zinc-300 bg-transparent p-2 dark:border-control"
-                  readOnly={save.isPending} value={draft.content}
-                  onChange={event => setDraft({ ...draft, content: event.target.value })} />
-                {save.error && <ErrorBanner error={save.error} />}
-                <div className="flex justify-end gap-4">
-                  <button disabled={save.isPending} onClick={cancel}>Cancel</button>
-                  {/* Disabling the focused button during a save blurs it and dismisses the popover. */}
-                  <button className="font-semibold disabled:opacity-50"
-                    disabled={!save.isPending && (!draft.content.trim() || draft.content.trim() === note.content)}
-                    aria-disabled={save.isPending || undefined}
-                    onClick={() => !save.isPending && save.mutate({
-                      key: taskKey,
-                      update: { id: draft.id, updated_at: draft.updated_at, content: draft.content.trim() },
-                    }, { onSuccess: cancel })}>{save.isPending ? "Saving…" : "Save"}</button>
-                </div>
-              </>
-            ) : (
-              <button className="flex w-full items-start justify-between gap-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-left hover:underline"
-                disabled={!!draft} onClick={() => setDraft(note)}>
-                {note.content}
-                <NotePencil size={16} className="shrink-0" aria-hidden="true" />
-              </button>
+            {draft?.note?.id === note.id && !draft.deleting ? editor : (
+              <div className="flex items-start gap-1">
+                <button type="button" className="flex min-w-0 flex-1 items-start justify-between gap-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-left hover:underline"
+                  disabled={!!draft} onClick={() => setDraft({ note, content: note.content })}>
+                  {note.content}
+                  <NotePencil size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                </button>
+                <button type="button" className={TASK_ICON_BUTTON} disabled={!!draft}
+                  aria-label={`Delete ${note.scope} note`} title="Delete note"
+                  onClick={() => setDraft({ note, content: note.content, deleting: true })}>
+                  <Trash size={16} aria-hidden="true" />
+                </button>
+              </div>
             )}
+            {draft?.note?.id === note.id && draft.deleting && editor}
           </li>
         ))}
       </ul>

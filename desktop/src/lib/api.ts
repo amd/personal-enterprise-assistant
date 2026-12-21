@@ -396,6 +396,15 @@ export const api = {
       }`,
     ),
   task: (key: string) => request<TaskDetail>(`/tasks/${key}`),
+  createTaskNote: (key: string, content: string) =>
+    request<NonNullable<TaskDetail["notes"]>[number]>(`/tasks/${key}/notes`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+  deleteTaskNote: (key: string, id: number, updatedAt: string) =>
+    request<void>(`/tasks/${key}/notes/${id}?updated_at=${encodeURIComponent(updatedAt)}`, {
+      method: "DELETE",
+    }),
   updateTaskNote: (key: string, update: TaskNoteUpdate) =>
     request<NonNullable<TaskDetail["notes"]>[number]>(`/tasks/${key}/notes`, {
       method: "PUT",

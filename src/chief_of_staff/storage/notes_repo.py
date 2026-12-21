@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import sqlite3
+import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, timedelta
 
@@ -41,7 +42,7 @@ class SavedNote:
             id=int(row["id"]),
             scope=str(row["scope"]),
             scope_key=str(row["scope_key"]),
-            topic=str(row["topic"]),
+            topic=str(row["topic"]).partition(":")[0],
             content=str(row["content"]),
             source_ref=str(row["source_ref"]),
             source_at=str(row["source_at"]),
@@ -106,20 +107,42 @@ class NotesRepo:
         assert row is not None
         return SavedNote.from_row(row)
 
-    def for_scope(self, scope: str, scope_key: str, *, limit: int = 20) -> list[SavedNote]:
+    def add_comment(self, key: str, content: str) -> SavedNote:
+        """Keep each manual comment independent of the single snapshot per extracted topic."""
+        clean = self._user_content(content)
+        now = self._stamp(None)
+        row = self._conn.execute(
+            """INSERT INTO saved_notes
+               (scope, scope_key, topic, content, source_ref, source_at, created_at, updated_at)
+               VALUES ('task', ?1, ?2, ?3, 'user', ?4, ?4, ?4) RETURNING *""",
+            (key, f"comment:{uuid.uuid4().hex}", clean, now),
+        ).fetchone()
+        return SavedNote.from_row(row)
+
+    def remove(self, note: SavedNote) -> None:
+        if note.topic == "comment":
+            self._conn.execute("DELETE FROM saved_notes WHERE id=?", (note.id,))
+        else:
+            # Clear the text but retain the source timestamp so a replay cannot restore it.
+            self._conn.execute(
+                "UPDATE saved_notes SET content='', source_ref='', updated_at=? WHERE id=?",
+                (self._stamp(None), note.id),
+            )
+
+    def for_scope(self, scope: str, scope_key: str, *, limit: int | None = 20) -> list[SavedNote]:
         clean_scope, clean_key = self._scope(scope, scope_key)
         rows = self._conn.execute(
             """
             SELECT * FROM saved_notes
-             WHERE scope = ? AND scope_key = ?
+             WHERE scope = ? AND scope_key = ? AND content <> ''
              ORDER BY source_at DESC, id DESC LIMIT ?
             """,
-            (clean_scope, clean_key, max(1, min(limit, len(TOPICS)))),
+            (clean_scope, clean_key, -1 if limit is None else max(1, limit)),
         )
         return [SavedNote.from_row(row) for row in rows]
 
     def relevant(
-        self, *, task_key: str, project_key: str | None, limit_per_scope: int = 20
+        self, *, task_key: str, project_key: str | None, limit_per_scope: int | None = 20
     ) -> list[SavedNote]:
         """Return bounded personal, parent-project and task context."""
         found = self.for_scope(PERSONAL, "", limit=limit_per_scope)
@@ -137,7 +160,7 @@ class NotesRepo:
         if not addition:
             raise ValueError("A note needs content.")
         with transaction(self._conn):
-            notes = self.for_scope(scope, key)
+            notes = self.for_scope(scope, key, limit=None)
             current = next((n for n in notes if n.topic == topic), None)
             if current is None:
                 return self.upsert(scope, key, topic, addition, source_ref)
@@ -151,6 +174,15 @@ class NotesRepo:
                 raise ValueError("The note changed. Please try again.")
             return updated
 
+    @staticmethod
+    def _user_content(content: str) -> str:
+        clean_content = content.strip()
+        if not clean_content:
+            raise ValueError("A note needs content.")
+        if len(clean_content) > MAX_CONTENT_CHARS:
+            raise ValueError(f"A note can be at most {MAX_CONTENT_CHARS} characters.")
+        return clean_content
+
     def edit_from_user(
         self, note: SavedNote, content: str, expected_updated_at: str
     ) -> SavedNote | None:
@@ -160,11 +192,7 @@ class NotesRepo:
         based on so chat and retrieval can tell it apart from the source text.
         ``None`` means the row is missing or another writer changed it first.
         """
-        clean_content = content.strip()
-        if not clean_content:
-            raise ValueError("A note needs content.")
-        if len(clean_content) > MAX_CONTENT_CHARS:
-            raise ValueError(f"A note can be at most {MAX_CONTENT_CHARS} characters.")
+        clean_content = self._user_content(content)
         try:
             expected = self._stamp(expected_updated_at)
         except (AttributeError, TypeError, ValueError) as exc:
@@ -181,7 +209,7 @@ class NotesRepo:
         edited_at = stamp.isoformat(timespec="microseconds").replace("+00:00", "Z")
         source_ref = (
             note.source_ref
-            if note.source_ref.startswith("user (based on ")
+            if note.source_ref == "user" or note.source_ref.startswith("user (based on ")
             else "user" if not note.source_ref else f"user (based on {note.source_ref})"
         )
         changed = self._conn.execute(
@@ -208,11 +236,11 @@ class NotesRepo:
             """
             SELECT n.* FROM saved_notes n
               JOIN tasks t ON n.scope = ? AND t.task_key = n.scope_key
-             WHERE t.cluster_key = ?
+             WHERE t.cluster_key = ? AND n.content <> ''
             UNION
             SELECT n.* FROM saved_notes n
               JOIN tasks t ON n.scope = ? AND t.project_key = n.scope_key
-             WHERE t.cluster_key = ? AND t.project_key <> ?
+             WHERE t.cluster_key = ? AND n.content <> '' AND t.project_key <> ?
              ORDER BY source_at DESC, id DESC LIMIT ?
             """,
             (TASK, cluster_key, PROJECT, cluster_key, ADMINISTRATIVE, len(TOPICS) * 12),

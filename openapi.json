@@ -3561,6 +3561,19 @@
         "title": "TaskNote",
         "type": "object"
       },
+      "TaskNoteCreate": {
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "content"
+        ],
+        "title": "TaskNoteCreate",
+        "type": "object"
+      },
       "TaskNoteUpdate": {
         "description": "A user correction to one note returned by ``GET /tasks/{task_key}``.",
         "properties": {
@@ -7498,6 +7511,62 @@
       }
     },
     "/tasks/{task_key}/notes": {
+      "post": {
+        "description": "Add an independent comment to this task only.",
+        "operationId": "create_task_note_tasks__task_key__notes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "title": "Task Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TaskNoteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TaskNote"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Create Task Note",
+        "tags": [
+          "briefing"
+        ]
+      },
       "put": {
         "description": "Correct one note currently relevant to this task.",
         "operationId": "update_task_note_tasks__task_key__notes_put",
@@ -7550,6 +7619,65 @@
           }
         ],
         "summary": "Update Task Note",
+        "tags": [
+          "briefing"
+        ]
+      }
+    },
+    "/tasks/{task_key}/notes/{note_id}": {
+      "delete": {
+        "description": "Remove the displayed note at its original scope.",
+        "operationId": "delete_task_note_tasks__task_key__notes__note_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "task_key",
+            "required": true,
+            "schema": {
+              "title": "Task Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "title": "Note Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "updated_at",
+            "required": true,
+            "schema": {
+              "title": "Updated At",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "Local API token": []
+          }
+        ],
+        "summary": "Delete Task Note",
         "tags": [
           "briefing"
         ]

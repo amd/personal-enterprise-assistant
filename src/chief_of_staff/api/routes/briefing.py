@@ -27,6 +27,7 @@ from ..schemas import (
     TaskDetail,
     TaskEnvelope,
     TaskNote,
+    TaskNoteCreate,
     TaskNoteUpdate,
     TaskRow,
 )
@@ -320,32 +321,56 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
         },
         "notes": [
             _note(note)
-            for note in NotesRepo(conn).relevant(task_key=key, project_key=row["project_key"])
+            for note in NotesRepo(conn).relevant(
+                task_key=key, project_key=row["project_key"], limit_per_scope=None
+            )
         ],
     }
+
+
+def _current_note(conn: Db, task_key: str, note_id: int) -> SavedNote:
+    tasks = TasksRepo(conn)
+    key = _task_key(tasks, task_key)
+    task = tasks.get(key)
+    assert task is not None
+    for note in NotesRepo(conn).relevant(
+        task_key=key, project_key=task["project_key"], limit_per_scope=None
+    ):
+        if note.id == note_id:
+            return note
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "No such note for this task.")
+
+
+@router.post("/tasks/{task_key}/notes", response_model=TaskNote, status_code=201)
+def create_task_note(task_key: str, body: TaskNoteCreate, conn: Db) -> dict[str, Any]:
+    """Add an independent comment to this task only."""
+    with guard(conn), transaction(conn):
+        key = _task_key(TasksRepo(conn), task_key)
+        try:
+            return _note(NotesRepo(conn).add_comment(key, body.content))
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+
+
+@router.delete("/tasks/{task_key}/notes/{note_id}", status_code=204)
+def delete_task_note(task_key: str, note_id: int, updated_at: str, conn: Db) -> None:
+    """Remove the displayed note at its original scope."""
+    with guard(conn), transaction(conn):
+        current = _current_note(conn, task_key, note_id)
+        if current.updated_at != updated_at:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This note changed. Reopen the task and try again."
+            )
+        NotesRepo(conn).remove(current)
 
 
 @router.put("/tasks/{task_key}/notes", response_model=TaskNote)
 def update_task_note(task_key: str, body: TaskNoteUpdate, conn: Db) -> dict[str, Any]:
     """Correct one note currently relevant to this task."""
     with guard(conn), transaction(conn):
-        tasks = TasksRepo(conn)
-        key = _task_key(tasks, task_key)
-        task = tasks.get(key)
-        assert task is not None
-        notes = NotesRepo(conn)
-        current = next(
-            (
-                note
-                for note in notes.relevant(task_key=key, project_key=task["project_key"])
-                if note.id == body.id
-            ),
-            None,
-        )
-        if current is None:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, "No such note for this task.")
+        current = _current_note(conn, task_key, body.id)
         try:
-            updated = notes.edit_from_user(current, body.content, body.updated_at)
+            updated = NotesRepo(conn).edit_from_user(current, body.content, body.updated_at)
         except ValueError as exc:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
         if updated is None:
