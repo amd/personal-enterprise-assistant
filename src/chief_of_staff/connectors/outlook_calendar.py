@@ -92,6 +92,11 @@ DECLINED = "declined"
 NON_COMMITTING = frozenset({"free", "oof", "workingelsewhere"})
 
 
+def event_subject(event: dict[str, Any]) -> str:
+    """Sync and live approval checks must represent untitled events identically."""
+    return str(event.get("subject") or "(no subject)")
+
+
 def _address(entry: dict[str, Any] | None) -> str:
     return str((entry or {}).get("emailAddress", {}).get("address", "")).lower()
 
@@ -302,7 +307,7 @@ class OutlookCalendarConnector:
     ) -> Item:
         organizer = _address(event.get("organizer"))
         attendees = [_address(a) for a in event.get("attendees", [])]
-        subject = event.get("subject") or "(no subject)"
+        subject = event_subject(event)
         me = ctx.me.lower()
 
         # isOrganizer is authoritative when present; the address compare is a

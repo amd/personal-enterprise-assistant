@@ -51,6 +51,13 @@ class FakeGraph:
         self.calls.append((method, path, json_body))
         if path == "/me/calendarView":
             return {"value": []}
+        if method == "GET" and MINE in path:
+            return {
+                "id": MINE, "isOrganizer": True, "subject": "Design review",
+                "start": {"dateTime": isoformat(SOON), "timeZone": "UTC"},
+                "end": {"dateTime": isoformat(SOON + timedelta(hours=1)), "timeZone": "UTC"},
+                "attendees": [{"emailAddress": {"address": "colleague@example.com"}}],
+            }
         return {"id": "AAMkCreated0001", "isOrganizer": MINE in path}
 
     def get(self, path, **kwargs):

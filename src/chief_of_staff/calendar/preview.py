@@ -148,11 +148,10 @@ def _create_preview(args: CreateArgs, *, tz: str, me: str) -> Preview:
 def _update_preview(
     args: UpdateArgs, *, tz: str, me: str, current: Mapping[str, Any]
 ) -> Preview:
-    """A diff, not a restatement.
+    """Show the requested changes alongside current Outlook values.
 
-    ``current`` comes from the stored calendar item -- something the user has
-    already been shown in a briefing -- so the "from" side of every change is
-    data they have seen rather than anything the model supplied.
+    The gate reads the synced occurrence from Outlook when preparing the card
+    and checks the same event again before applying an approved change.
     """
     lines: list[tuple[str, str]] = [
         (LABELS["subject"], str(current.get("subject") or "(unknown event)"))
