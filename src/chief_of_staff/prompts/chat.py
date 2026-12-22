@@ -387,7 +387,11 @@ def build_system_prompt(
         "For a move use action move with only event_id and the new starts_at in local "
         "ISO date/time with offset. The tool keeps the duration. For create or a duration "
         "change supply starts_at and ends_at with offsets. Use exact attendee emails, "
-        "never guess them. Ask for approval with the meeting, recipient count and effect. "
+        "never guess them. Example proposal for 9 to 10 at UTC+02:00 on May 6, 2027: "
+        '{"action":"create","subject":"Review","starts_at":"2027-05-06T09:00:00+02:00",'
+        '"ends_at":"2027-05-06T10:00:00+02:00","attendees":["guest@example.org"]}. '
+        "Use only the requested date, zone and recipients. Ask for approval with the "
+        "meeting, recipient count and effect. "
         "Never claim an Outlook change was made before approval. "
         "If an edit is denied, ask for clarification instead of retrying it. "
         "Use write actions only for an explicit current user request. "

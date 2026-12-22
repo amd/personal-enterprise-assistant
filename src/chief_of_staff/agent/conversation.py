@@ -352,7 +352,7 @@ class Conversation:
             # Calendar actions still resolve their own identity at the gate.
             address = ""
         prompt = build_system_prompt(
-            today=moment.strftime("%A %d %B %Y, %H:%M"),
+            today=moment.strftime("%A %d %B %Y, %H:%M UTC%z"),
             timezone=self._settings.timezone,
             me=address,
             last_sync=self._last_sync(),
