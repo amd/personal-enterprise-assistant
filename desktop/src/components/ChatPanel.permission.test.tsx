@@ -50,7 +50,7 @@ async function pendingPermission() {
       claimTail={() => 1} ownsTail={() => true}
     />,
   );
-  const input = screen.getByPlaceholderText(/Chat about your tasks/) as HTMLInputElement;
+  const input = screen.getByPlaceholderText(/Chat about your tasks/) as HTMLTextAreaElement;
   fireEvent.change(input, { target: { value: "Keep draft" } });
   fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
   await act(async () => {});

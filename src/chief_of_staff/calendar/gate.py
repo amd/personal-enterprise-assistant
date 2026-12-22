@@ -51,7 +51,7 @@ from urllib.parse import quote
 
 from ..config import Settings, get_settings
 from ..connectors.base import FetchContext
-from ..connectors.outlook_calendar import PREFER, SELECT, OutlookCalendarConnector
+from ..connectors.outlook_calendar import PREFER, SELECT, OutlookCalendarConnector, event_subject
 from ..dedupe.identity import cluster_items
 from ..errors import ApprovalRequired, NotOrganizer, ProposalRejected, UnknownEvent
 from ..events import emit
@@ -311,7 +311,7 @@ class CalendarGate:
         )
         return {
             "event_id": event_id,
-            "subject": str(event.get("subject") or ""),
+            "subject": event_subject(event),
             "starts_at": self._slot(event.get("start"), field="start"),
             "ends_at": self._slot(event.get("end"), field="end"),
             "location": str((event.get("location") or {}).get("displayName") or ""),
@@ -362,17 +362,15 @@ class CalendarGate:
                 "You do not organise that meeting, so it cannot be changed or cancelled from here."
             )
 
-    def _attach_snapshot(self, args: Args, current: dict[str, Any]) -> Args:
-        if isinstance(args, UpdateArgs | CancelArgs | ResponseArgs):
-            return replace(args, expected=self._snapshot(current))
-        return args
-
     def _prepare_existing(self, args: Args) -> tuple[Args, dict[str, Any]]:
         if not isinstance(args, UpdateArgs | CancelArgs | ResponseArgs):
             return args, {}
-        current = self.known_event(args.event_id)
+        # Only synced occurrences are addressable. Outlook can change between
+        # sync and proposal, so bind approval to the live details on the card.
+        self._require_existing(args, self.known_event(args.event_id))
+        current = self._live_event(args.event_id)
         self._require_existing(args, current)
-        return self._attach_snapshot(args, current), current
+        return replace(args, expected=self._snapshot(current)), current
 
     def _live_conflicts(
         self, start: datetime, end: datetime, *, excluding: str = ""
@@ -611,7 +609,7 @@ class CalendarGate:
                 self._invalidate(proposal_id, reason)
                 raise ApprovalRequired(reason)
             if self._snapshot(live) != args.expected:
-                reason = "The meeting changed after approval. Propose the change again."
+                reason = "The meeting changed since the preview. Propose the change again."
                 self._invalidate(
                     proposal_id,
                     reason,

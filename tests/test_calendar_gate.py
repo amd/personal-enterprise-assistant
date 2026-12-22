@@ -380,12 +380,13 @@ class TestContainment:
 
     def test_organizer_is_rechecked_live_at_apply_time(self, db):
         """Stored signals can be stale; the write must not be."""
-        graph = FakeGraph(organizes={MINE: False})
+        graph = FakeGraph()
         gate = CalendarGate(db, client=graph, settings=Settings(), me=ME)
         proposal = gate.propose(
             Action.CANCEL, {"event_id": MINE}, thread_id=THREAD, batch_id=BATCH
         )
         gate.approve(proposal.proposal_id)
+        graph.events[MINE]["isOrganizer"] = False
         with pytest.raises(NotOrganizer):
             gate.apply(proposal.proposal_id)
         assert graph.writes == []
@@ -484,11 +485,12 @@ class TestInvitationResponses:
 
 
 class TestCurrentMeetingState:
-    def test_a_series_master_is_refused_but_an_occurrence_is_allowed(self, db, gate):
+    def test_a_series_master_is_refused_but_an_occurrence_is_allowed(self, db, gate, graph):
         master = "AAMkSeriesMaster01"
         occurrence = "AAMkOccurrence001"
         _item(db, master, series_type="seriesMaster")
         _item(db, occurrence, series_type="occurrence")
+        graph.events[occurrence] = dict(graph._event(occurrence, True), type="occurrence")
 
         with pytest.raises(ProposalRejected, match="one occurrence"):
             gate.propose(
@@ -500,6 +502,48 @@ class TestCurrentMeetingState:
         )
         assert proposal.status == PENDING
 
+    @pytest.mark.parametrize("live_subject", ["", None, "Renamed"])
+    def test_move_of_untitled_meeting(self, db, gate, graph, live_subject):
+        db.execute("UPDATE items SET title='(no subject)' WHERE external_id=?", (MINE,))
+        graph.events[MINE]["subject"] = None
+        proposal = gate.propose(
+            Action.UPDATE,
+            {
+                "event_id": MINE,
+                "starts_at": isoformat(SOON + timedelta(hours=2)),
+                "ends_at": isoformat(SOON + timedelta(hours=3)),
+            },
+            thread_id=THREAD,
+            batch_id=BATCH,
+        )
+        gate.approve(proposal.proposal_id)
+        assert ("Subject", "(no subject)") in map(tuple, proposal.preview["lines"])
+        graph.events[MINE]["subject"] = live_subject
+        if live_subject:
+            with pytest.raises(ApprovalRequired, match="changed since the preview"):
+                gate.apply(proposal.proposal_id)
+            assert graph.writes == []
+        else:
+            gate.apply(proposal.proposal_id)
+            assert len(graph.writes) == 1
+            method, _, body = graph.writes[0]
+            assert method == "PATCH"
+            assert set(body) == {"start", "end"}
+
+    def test_change_before_proposal_uses_current_outlook_version(self, gate, graph):
+        event = graph.events[MINE]
+        event["lastModifiedDateTime"] = "2026-12-02T12:00:00Z"
+        event["attendees"] = []
+        proposal = gate.propose(
+            Action.CANCEL, {"event_id": MINE}, thread_id=THREAD, batch_id=BATCH
+        )
+        assert proposal.preview["notifies"] == []
+        assert proposal.args["expected"]["last_modified"] == event["lastModifiedDateTime"]
+        assert not graph.writes
+        gate.approve(proposal.proposal_id)
+        assert gate.apply(proposal.proposal_id).status == APPLIED
+        assert len(graph.writes) == 1
+
     def test_a_changed_meeting_invalidates_the_approval(self, gate, graph):
         proposal = gate.propose(
             Action.CANCEL, {"event_id": MINE}, thread_id=THREAD, batch_id=BATCH
@@ -507,7 +551,7 @@ class TestCurrentMeetingState:
         gate.approve(proposal.proposal_id)
         graph.events[MINE]["lastModifiedDateTime"] = "2026-12-02T12:00:00Z"
 
-        with pytest.raises(ApprovalRequired, match="changed after approval"):
+        with pytest.raises(ApprovalRequired, match="changed since the preview"):
             gate.apply(proposal.proposal_id)
 
         assert gate.proposals.get(proposal.proposal_id).status == "expired"

@@ -86,7 +86,7 @@ export function ChatPanel({
 }: Props) {
   const [input, setInput] = useState("");
   const [chatPreparation, setChatPreparation] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const pendingCaret = useRef<number | null>(null);
   const pendingChatModels = useRef<AbortController | null>(null);
   const client = useQueryClient();
@@ -297,19 +297,21 @@ export function ChatPanel({
             {(dictation.busy || dictation.canRetry) && <button className="underline" onClick={dictation.cancel}>{dictation.canRetry ? "Discard recording" : "Cancel dictation"}</button>}
           </div>
         )}
-        <div className="min-h-[62px] flex items-center gap-2 py-2">
-          <input
+        <div className="h-[62px] flex items-center gap-2">
+          <textarea
+            rows={3}
+            aria-label="Chat message"
             ref={inputRef}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 void send();
               }
             }}
             placeholder="Chat about your tasks and events..."
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-zinc-400 dark:placeholder:text-ink-secondary"
+            className="min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-sm outline-none placeholder:text-zinc-400 dark:placeholder:text-ink-secondary"
           />
           <button
             type="button"

@@ -121,6 +121,19 @@ it("uses only the normal chat composer, with no separate public web prompt", () 
   expect(screen.getAllByRole("textbox")).toHaveLength(1);
 });
 
+it("keeps line breaks in the draft and sends only on plain Enter", async () => {
+  chat.mockResolvedValue(REPLY);
+  renderPanel(null);
+  const draft = screen.getByRole("textbox");
+  fireEvent.change(draft, { target: { value: "First line" } });
+  expect(fireEvent.keyDown(draft, { key: "Enter", shiftKey: true })).toBe(true);
+  fireEvent.change(draft, { target: { value: "First line\nSecond line" } });
+  fireEvent.keyDown(draft, { key: "Enter", isComposing: true });
+  expect(chat).not.toHaveBeenCalled();
+  await act(async () => { fireEvent.keyDown(draft, { key: "Enter" }); });
+  expect(chat).toHaveBeenCalledExactlyOnceWith("First line\nSecond line", "t1", { focusTaskKey: null });
+});
+
 it("carries the recorded web outcome on the live assistant reply", async () => {
   chat.mockResolvedValue({ ...REPLY, web_search_status: "completed" } as ChatReply);
   const setLive = vi.fn();
@@ -199,7 +212,7 @@ describe("dictation in the editable draft", () => {
     await act(async () => {});
   }
   function input() {
-    return screen.getByPlaceholderText(/Chat about your tasks/) as HTMLInputElement;
+    return screen.getByPlaceholderText(/Chat about your tasks/) as HTMLTextAreaElement;
   }
 
   it("does not prepare or capture through either action when dictation is disabled", async () => {
@@ -389,7 +402,7 @@ describe("the starred task on a chat turn", () => {
     await sendMessage("wait for the model");
     expect(chat).not.toHaveBeenCalled();
     expect(screen.getByRole("status").textContent).toBe("Waiting for Qwen3-4B-Instruct-2507-GGUF");
-    expect((screen.getByPlaceholderText(/Chat about your tasks/) as HTMLInputElement).value).toBe("wait for the model");
+    expect((screen.getByPlaceholderText(/Chat about your tasks/) as HTMLTextAreaElement).value).toBe("wait for the model");
     expect(waitForModels).toHaveBeenCalledWith("chat", expect.any(Function), expect.any(AbortSignal));
     await act(async () => { ready(); });
     expect(chat).toHaveBeenCalledExactlyOnceWith("wait for the model", "t1", { focusTaskKey: null });
@@ -399,7 +412,7 @@ describe("the starred task on a chat turn", () => {
     vi.mocked(waitForModels).mockRejectedValue(new Error("Qwen3 model failed to load. Retry preparation."));
     renderWithClient(<Harness focusTaskKey={null} threadId={null} />);
     await sendMessage("keep this unsent draft");
-    expect((screen.getByPlaceholderText(/Chat about your tasks/) as HTMLInputElement).value).toBe("keep this unsent draft");
+    expect((screen.getByPlaceholderText(/Chat about your tasks/) as HTMLTextAreaElement).value).toBe("keep this unsent draft");
     expect(screen.getByRole("alert").textContent).toContain("Qwen3 model failed to load. Retry preparation.");
     expect(api.createChatSession).not.toHaveBeenCalled();
     expect(chat).not.toHaveBeenCalled();
@@ -412,7 +425,7 @@ describe("the starred task on a chat turn", () => {
     renderWithClient(<Harness focusTaskKey={null} threadId={null} />);
     await sendMessage("keep this while Lemonade recovers");
 
-    expect((screen.getByPlaceholderText(/Chat about your tasks/) as HTMLInputElement).value)
+    expect((screen.getByPlaceholderText(/Chat about your tasks/) as HTMLTextAreaElement).value)
       .toBe("keep this while Lemonade recovers");
     expect(screen.getByRole("alert").textContent)
       .toContain("Model status is temporarily unavailable. Check that Lemonade is running, then try again.");
