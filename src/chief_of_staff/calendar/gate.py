@@ -376,7 +376,7 @@ class CalendarGate:
 
     def _live_conflicts(
         self, start: datetime, end: datetime, *, excluding: str = ""
-    ) -> tuple[str, ...]:
+    ) -> dict[str, str]:
         params = {
             "startDateTime": isoformat(start),
             "endDateTime": isoformat(end),
@@ -412,7 +412,7 @@ class CalendarGate:
             if len(events) == 200 and next_link:
                 raise ProposalRejected("Too many calendar events to verify conflicts safely.")
             path = next_link or ""
-        conflicts: list[str] = []
+        conflicts: dict[str, str] = {}
         for event in events[:200]:
             if event.get("isCancelled") is True:
                 continue
@@ -432,17 +432,37 @@ class CalendarGate:
             show_as = show_as_value.lower()
             if response == "declined" or show_as in {"free", "workingelsewhere"}:
                 continue
+            # An unanswered all-day FYI is often shown as tentative by Outlook.
+            if (
+                event.get("isAllDay") is True and event.get("isOrganizer") is False
+                and show_as == "tentative" and response in {"notresponded", "none"}
+            ):
+                continue
             starts_at = self._slot(event.get("start"), field="start")
             ends_at = self._slot(event.get("end"), field="end")
             if starts_at is None or ends_at is None:
                 raise ProposalRejected("Could not verify calendar conflicts.")
             if starts_at < end and start < ends_at:
-                conflicts.append(str(event.get("subject") or "(unnamed meeting)"))
-        return tuple(dict.fromkeys(conflicts))
+                conflicts[event_id] = str(event.get("subject") or "(unnamed meeting)")
+        return conflicts
 
-    def _require_no_conflicts(self, start: datetime, end: datetime, *, excluding: str = "") -> None:
-        if conflicts := self._live_conflicts(start, end, excluding=excluding):
-            raise ProposalRejected(f"That time conflicts with {', '.join(conflicts[:3])}.")
+    def _check_schedule(self, args: Args, *, applying: bool = False) -> Args:
+        if not isinstance(args, CreateArgs | UpdateArgs) or not args.starts_at or not args.ends_at:
+            return args
+        conflicts = self._live_conflicts(
+            args.starts_at, args.ends_at,
+            excluding=args.event_id if isinstance(args, UpdateArgs) else "",
+        )
+        if isinstance(args, CreateArgs) and not args.attendees:
+            if not applying:
+                # Only live results can authorize an overlap, never model-supplied arguments.
+                return replace(args, overlaps=tuple(conflicts.items()))
+            approved = dict(args.overlaps)
+            conflicts = {k: v for k, v in conflicts.items() if approved.get(k) != v}
+        if conflicts:
+            names = ", ".join(list(conflicts.values())[:3])
+            raise ProposalRejected(f"That time conflicts with {names}.")
+        return args
 
     # -- proposing --------------------------------------------------------
 
@@ -468,11 +488,7 @@ class CalendarGate:
     ) -> Proposal:
         args = build(action, payload)
         args, current = self._prepare_existing(args)
-        if isinstance(args, CreateArgs):
-            self._require_no_conflicts(args.starts_at, args.ends_at)
-        elif isinstance(args, UpdateArgs) and args.starts_at and args.ends_at:
-            self._require_no_conflicts(args.starts_at, args.ends_at, excluding=args.event_id)
-
+        args = self._check_schedule(args)
         preview = build_preview(
             args, tz=self._settings.timezone, me=self.me, current=current
         )
@@ -520,10 +536,7 @@ class CalendarGate:
         else:
             args = build(action, edits)
             args, current = self._prepare_existing(args)
-            if isinstance(args, CreateArgs):
-                self._require_no_conflicts(args.starts_at, args.ends_at)
-            elif isinstance(args, UpdateArgs) and args.starts_at and args.ends_at:
-                self._require_no_conflicts(args.starts_at, args.ends_at, excluding=args.event_id)
+            args = self._check_schedule(args)
             preview = build_preview(
                 args, tz=self._settings.timezone, me=self.me, current=current
             )
@@ -582,13 +595,7 @@ class CalendarGate:
                 "The arguments changed after approval; this proposal is no longer valid."
             )
 
-        if isinstance(args, CreateArgs):
-            try:
-                self._require_no_conflicts(args.starts_at, args.ends_at)
-            except ProposalRejected as exc:
-                self._invalidate(proposal_id, str(exc))
-                raise ApprovalRequired(str(exc)) from exc
-        elif isinstance(args, UpdateArgs | CancelArgs | ResponseArgs):
+        if isinstance(args, UpdateArgs | CancelArgs | ResponseArgs):
             live = self._live_event(args.event_id)
             self._require_existing(args, live)
             # Older rows predate event snapshots.  They still have a valid
@@ -610,14 +617,11 @@ class CalendarGate:
                     reason,
                 )
                 raise ApprovalRequired(reason)
-            if isinstance(args, UpdateArgs) and args.starts_at and args.ends_at:
-                try:
-                    self._require_no_conflicts(
-                        args.starts_at, args.ends_at, excluding=args.event_id
-                    )
-                except ProposalRejected as exc:
-                    self._invalidate(proposal_id, str(exc))
-                    raise ApprovalRequired(str(exc)) from exc
+        try:
+            self._check_schedule(args, applying=True)
+        except ProposalRejected as exc:
+            self._invalidate(proposal_id, str(exc))
+            raise ApprovalRequired(str(exc)) from exc
 
         with guard(self._conn):
             claimed = self.proposals.claim(proposal_id)

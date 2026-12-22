@@ -33,7 +33,7 @@ Sync suggests a project for upcoming meetings. Say “Assign ME123 to project 7W
 
 ## Review a calendar change
 
-You can create meetings with attendees, move or cancel meetings you organize, and accept, tentatively accept or decline invitations. Give the meeting ID, subject or date and time. Check the recipient count and names before sending a cancellation. Availability checks cover your own calendar only.
+You can create meetings with attendees, move or cancel meetings you organize, and accept, tentatively accept or decline invitations. Give the meeting ID, subject or date and time. Check the recipient count and names before sending a cancellation. Availability checks cover your own calendar only. An unanswered tentative all-day notice from someone else does not block scheduling. If a new block has no invitees, you can approve an overlap shown on its card. A new conflict after approval requires a fresh proposal. Meetings with invitees and reschedules still require a free slot.
 
 Ask chat to propose the change. Check the time, attendees and other details on the proposal card in chat or in **Approvals**. Select **Approve** to apply the change to Outlook or **Reject** to decline it. Typing “yes” in chat leaves the proposal pending. Use **Sync** to refresh changes you made directly in Outlook.
 

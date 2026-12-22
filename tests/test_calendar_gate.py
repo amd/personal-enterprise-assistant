@@ -563,6 +563,36 @@ class TestSchedulingConflicts:
         event["showAs"] = show_as
         return event
 
+    def test_unanswered_tentative_all_day_notice_does_not_block(self, gate, graph):
+        notice = self._busy_event(graph, show_as="tentative")
+        notice.update(isAllDay=True, isOrganizer=False,
+                      responseStatus={"response": "notResponded"})
+        graph.calendar.append(notice)
+        assert propose_create(gate).status == "pending"
+        notice["responseStatus"] = {"response": "tentativelyAccepted"}
+        with pytest.raises(ProposalRejected, match="Already booked"):
+            propose_create(gate)
+
+    def test_personal_block_warns_before_approval_and_can_overlap(self, gate, graph):
+        graph.calendar.append(self._busy_event(graph))
+        proposal = propose_create(gate, attendees=[])
+        assert any("Already booked" in warning for warning in proposal.preview["warnings"])
+        assert not proposal.preview["notifies"]
+        assert not graph.writes
+        gate.approve(proposal.proposal_id)
+        gate.apply(proposal.proposal_id)
+        assert len(graph.writes) == 1
+        assert "attendees" not in graph.writes[0][2]
+
+    def test_new_overlap_needs_new_approval_even_for_personal_block(self, gate, graph):
+        graph.calendar.append(self._busy_event(graph))
+        proposal = propose_create(gate, attendees=[])
+        gate.approve(proposal.proposal_id)
+        graph.calendar.append(self._busy_event(graph, event_id="AAMkOtherMeeting"))
+        with pytest.raises(ApprovalRequired, match="conflicts"):
+            gate.apply(proposal.proposal_id)
+        assert not graph.writes
+
     def test_a_create_refuses_a_live_conflict(self, gate, graph):
         graph.calendar.append(self._busy_event(graph))
 

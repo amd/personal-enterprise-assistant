@@ -216,9 +216,11 @@ class CreateArgs:
     attendees: tuple[str, ...] = ()
     location: str = ""
     body: str = ""
+    overlaps: tuple[tuple[str, str], ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
+            **({"overlaps": dict(self.overlaps)} if self.overlaps else {}),
             "subject": self.subject,
             "starts_at": isoformat(self.starts_at),
             "ends_at": isoformat(self.ends_at),
@@ -371,7 +373,13 @@ def _build_create(payload: dict[str, Any]) -> CreateArgs:
     starts_at = _moment(payload.get("starts_at"), field="starts_at")
     ends_at = _moment(payload.get("ends_at"), field="ends_at")
     _span(starts_at, ends_at)
+    overlaps = payload.get("overlaps", {})
+    if not isinstance(overlaps, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in overlaps.items()
+    ):
+        raise ProposalRejected("Invalid calendar overlap information.")
     return CreateArgs(
+        overlaps=tuple(overlaps.items()),
         subject=subject,
         starts_at=starts_at,
         ends_at=ends_at,

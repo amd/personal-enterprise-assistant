@@ -133,6 +133,9 @@ def _create_preview(args: CreateArgs, *, tz: str, me: str) -> Preview:
         )
     if not args.attendees:
         warnings.append("No attendees -- this blocks time on your own calendar only.")
+        if args.overlaps:
+            names = ", ".join(title for _, title in args.overlaps)
+            warnings.append(f"Overlaps {names}. Approve to book this time anyway.")
     return Preview(
         action="create",
         headline=HEADLINES["create"],
