@@ -12,6 +12,8 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Body, HTTPException, Query, status
 
 from ...progress_feed import friendly_error
+from ...storage.db import guard, transaction
+from ...storage.notes_repo import NotesRepo, SavedNote
 from ...storage.stages_repo import StagesRepo, totals
 from ...storage.tasks_repo import DISMISSED, DONE, OPEN, TasksRepo
 from ...time_utils import isoformat, parse_iso, utc_now
@@ -24,6 +26,9 @@ from ..schemas import (
     SourcesStatus,
     TaskDetail,
     TaskEnvelope,
+    TaskNote,
+    TaskNoteCreate,
+    TaskNoteUpdate,
     TaskRow,
 )
 
@@ -97,11 +102,11 @@ SELECT t.*,
        -- one and a review nobody can find is a review nobody reads.
        EXISTS (SELECT 1 FROM task_reviews v WHERE v.task_key = t.task_key) AS has_review,
        d.created_at_json
-  FROM tasks t
+  FROM board_tasks t
   LEFT JOIN ranked r ON r.task_key = t.task_key AND r.rn = 1
   LEFT JOIN source_dates d ON d.task_key = t.task_key
  WHERE t.status = ? AND t.suppressed = 0
- ORDER BY t.priority DESC, t.last_evidence_at DESC
+ ORDER BY (t.rank_penalty > 0), t.priority DESC, t.last_evidence_at DESC
 """
 
 # Enough to tell two threads apart at a glance, not enough to read the message
@@ -238,29 +243,49 @@ def _evidence(row: Any) -> dict[str, Any]:
     }
 
 
+def _task_key(repo: TasksRepo, reference: str) -> str:
+    """Resolve an internal key or published task handle for every task route."""
+    row = repo.get_by_reference(reference)
+    if row is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
+    return str(row["task_key"])
+
+
+def _note(note: SavedNote) -> dict[str, Any]:
+    return {
+        "id": note.id,
+        "scope": note.scope,
+        "topic": note.topic,
+        "content": note.content,
+        "source_ref": note.source_ref,
+        "source_at": note.source_at,
+        "updated_at": note.updated_at,
+    }
+
+
 @router.get("/tasks/{task_key}", response_model=TaskDetail)
 def get_task(task_key: str, conn: Db) -> dict[str, Any]:
     from ...storage.org_chain_repo import OrgChainRepo
     from ...storage.reviews_repo import ReviewsRepo
 
     repo = TasksRepo(conn)
-    row = repo.get(task_key)
-    if row is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
+    key = _task_key(repo, task_key)
+    row = repo.get(key)
+    assert row is not None
 
-    rows = repo.evidence_for(task_key)
+    rows = repo.evidence_for(key)
     evidence = [_evidence(e) for e in rows]
 
     # Attached here rather than to the list rows: a review is paragraphs of
     # markdown, and `GET /tasks` is the list the whole to-do view renders.
     # Expanding a row is already the gesture that asks for everything about
     # one task, and this endpoint is what that gesture calls.
-    review = ReviewsRepo(conn).get(task_key)
+    review = ReviewsRepo(conn).get(key)
 
     # Who, by name, rather than a distance the reader has to decode. Resolved
     # from the people actually on this task's evidence, so it names someone
-    # who is really involved -- `signals.chain_distance` is merged across
-    # every item and cannot say which person it came from. Both the address
+    # who is really involved -- `signals.chain_distance` describes current evidence
+    # while this list may also include earlier participants. Both the address
     # and the display name are offered because Teams carries only the latter.
     member = OrgChainRepo(conn).closest_scoped(
         (item["namespace"], item["author"]) for item in rows if item["author"]
@@ -269,8 +294,8 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
     return {
         "task": dict(row),
         "evidence": evidence,
-        "history": [dict(h) for h in repo.history_for(task_key)],
-        "signals": repo.signals_for(task_key),
+        "history": [dict(h) for h in repo.history_for(key)],
+        "signals": repo.rank_facts(row)[0],
         "chain": None
         if member is None
         else {
@@ -294,7 +319,65 @@ def get_task(task_key: str, conn: Db) -> dict[str, Any]:
             "created_at": review.created_at,
             "updated_at": review.updated_at,
         },
+        "notes": [
+            _note(note)
+            for note in NotesRepo(conn).relevant(
+                task_key=key, project_key=row["project_key"], limit_per_scope=None
+            )
+        ],
     }
+
+
+def _current_note(conn: Db, task_key: str, note_id: int) -> SavedNote:
+    tasks = TasksRepo(conn)
+    key = _task_key(tasks, task_key)
+    task = tasks.get(key)
+    assert task is not None
+    for note in NotesRepo(conn).relevant(
+        task_key=key, project_key=task["project_key"], limit_per_scope=None
+    ):
+        if note.id == note_id:
+            return note
+    raise HTTPException(status.HTTP_404_NOT_FOUND, "No such note for this task.")
+
+
+@router.post("/tasks/{task_key}/notes", response_model=TaskNote, status_code=201)
+def create_task_note(task_key: str, body: TaskNoteCreate, conn: Db) -> dict[str, Any]:
+    """Add an independent comment to this task only."""
+    with guard(conn), transaction(conn):
+        key = _task_key(TasksRepo(conn), task_key)
+        try:
+            return _note(NotesRepo(conn).add_comment(key, body.content))
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+
+
+@router.delete("/tasks/{task_key}/notes/{note_id}", status_code=204)
+def delete_task_note(task_key: str, note_id: int, updated_at: str, conn: Db) -> None:
+    """Remove the displayed note at its original scope."""
+    with guard(conn), transaction(conn):
+        current = _current_note(conn, task_key, note_id)
+        if current.updated_at != updated_at:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This note changed. Reopen the task and try again."
+            )
+        NotesRepo(conn).remove(current)
+
+
+@router.put("/tasks/{task_key}/notes", response_model=TaskNote)
+def update_task_note(task_key: str, body: TaskNoteUpdate, conn: Db) -> dict[str, Any]:
+    """Correct one note currently relevant to this task."""
+    with guard(conn), transaction(conn):
+        current = _current_note(conn, task_key, body.id)
+        try:
+            updated = NotesRepo(conn).edit_from_user(current, body.content, body.updated_at)
+        except ValueError as exc:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+        if updated is None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT, "This note changed. Reopen the task and try again."
+            )
+    return _note(updated)
 
 
 @router.post("/tasks/{task_key}/status", response_model=TaskEnvelope)
@@ -315,9 +398,10 @@ def set_status(
             f"status must be one of {sorted(STATUSES)}",
         )
     repo = TasksRepo(conn)
-    if not repo.set_status(task_key, new_status):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
-    return {"task": dict(repo.get(task_key) or {})}
+    key = _task_key(repo, task_key)
+    if not repo.set_status(key, new_status):
+        raise HTTPException(404, "No such task.")
+    return {"task": dict(repo.get(key) or {})}
 
 
 @router.post("/tasks/{task_key}/edit", response_model=TaskEnvelope)
@@ -333,15 +417,15 @@ def edit_task(
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"field must be one of {sorted(EDITABLE)}"
         )
     repo = TasksRepo(conn)
+    key = _task_key(repo, task_key)
     try:
-        edited = repo.edit(task_key, field, value)
+        edited = repo.edit(key, field, value)
     except ValueError as exc:
         # A project move to anything but an existing project -- "Unfiled" (null)
         # is not a choice; handing the task back to the model is unlock.
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
-    if not edited:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
-    return {"task": dict(repo.get(task_key) or {})}
+    assert edited
+    return {"task": dict(repo.get(key) or {})}
 
 
 @router.post("/tasks/{task_key}/unlock", response_model=TaskEnvelope)
@@ -352,9 +436,10 @@ def unlock_task(task_key: str, conn: Db, field: Annotated[str, Body(embed=True)]
             status.HTTP_422_UNPROCESSABLE_CONTENT, f"field must be one of {sorted(EDITABLE)}"
         )
     repo = TasksRepo(conn)
-    if not repo.unlock(task_key, field):
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such task.")
-    return {"task": dict(repo.get(task_key) or {})}
+    key = _task_key(repo, task_key)
+    if not repo.unlock(key, field):
+        raise HTTPException(404, "No such task.")
+    return {"task": dict(repo.get(key) or {})}
 
 
 @router.get("/runs", response_model=list[RunRow])

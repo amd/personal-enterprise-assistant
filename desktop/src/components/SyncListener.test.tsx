@@ -217,6 +217,17 @@ describe("SyncListener live run", () => {
     expect(invalidate).toHaveBeenCalledWith({ queryKey: ["activity"] });
   });
 
+  it("refreshes the board, project counts, and open task context after a chat edit", () => {
+    const { invalidate } = setupLive(false);
+
+    emit("tasks.changed");
+
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["tasks"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["task"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: keys.briefing });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["projects"] });
+  });
+
   it("recovers a run the stream never delivered from /sync/progress", async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },

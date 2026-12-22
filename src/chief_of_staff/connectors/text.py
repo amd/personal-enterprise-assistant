@@ -54,3 +54,9 @@ def clean_text(text: str | None) -> str:
 def mentions_deadline(*parts: str) -> bool:
     """Whether any of the given text fragments names a due date or urgency."""
     return bool(DEADLINE_RE.search(" ".join(p for p in parts if p)))
+
+
+def contribution(body: str) -> str:
+    """Quoted Outlook history does not belong to the current sender."""
+    quoted = r"(?im)^(?:From: |On .+ wrote:|[- ]*Original Message[- ]*|>)"
+    return re.split(quoted, body, maxsplit=1)[0].strip()

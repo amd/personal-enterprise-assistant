@@ -50,7 +50,7 @@ class _WebSearchResults:
                     self.calls[identifier] = call["name"]
         elif isinstance(message, ToolMessage):
             name = message.name or self.calls.get(message.tool_call_id)
-            if name != "search_public_web":
+            if name not in {"web", "search_public_web"}:
                 return
             try:
                 result = json.loads(message.content) if isinstance(message.content, str) else None

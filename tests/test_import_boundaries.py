@@ -30,13 +30,16 @@ from chief_of_staff.calendar.args import (
     FORBIDDEN_FIELDS,
     CancelArgs,
     CreateArgs,
+    ResponseArgs,
     UpdateArgs,
 )
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "chief_of_staff"
 
 # The functions that actually mutate a calendar.
-WRITE_FUNCTIONS = frozenset({"_create_event", "_update_event", "_cancel_event"})
+WRITE_FUNCTIONS = frozenset(
+    {"_create_event", "_update_event", "_cancel_event", "_respond_event"}
+)
 
 # Graph paths that can change a calendar. ``/me/calendarView`` is absent on
 # purpose: it is read-only and the connector uses it.
@@ -153,7 +156,7 @@ class TestNoPredicates:
     approval must reach exactly one event.
     """
 
-    @pytest.mark.parametrize("kind", [CreateArgs, UpdateArgs, CancelArgs])
+    @pytest.mark.parametrize("kind", [CreateArgs, UpdateArgs, CancelArgs, ResponseArgs])
     def test_no_argument_type_declares_a_predicate(self, kind):
         assert {f.name for f in fields(kind)} & FORBIDDEN_FIELDS == set()
 

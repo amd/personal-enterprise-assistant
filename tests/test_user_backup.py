@@ -56,7 +56,7 @@ def _migrated(path: Path, up_to: int | None = None) -> sqlite3.Connection:
 
 def _with_projects(conn: sqlite3.Connection) -> str:
     projects = ProjectsRepo(conn)
-    projects.create("Bluefin", "Anything about Bluefin")
+    projects.create("Bluefin", "Anything about Bluefin", code="B")
     projects.create("Orchid", "Anything about Orchid")
     projects.reorder(["orchid", "bluefin"])
     item = "jira:issue:ORCH-1"
@@ -135,6 +135,9 @@ class TestRestore:
             "bluefin",
             ADMINISTRATIVE,
         ]
+        restored = ProjectsRepo(fresh).get("bluefin")
+        assert restored.code == "B"
+        assert restored.handle == ProjectsRepo(old).get("bluefin").handle
         assert report.moves_missing_task == 1
 
         _with_tasks_only(fresh)

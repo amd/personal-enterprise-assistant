@@ -6,8 +6,8 @@ import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { renderWithClient } from "../../test/renderWithClient";
 import { TaskDetails, TaskGroups } from "./TasksView";
-import { TaskDetailsCard } from "../stream/UpNextCards";
 import { api } from "../../lib/api";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { formatFull } from "../../lib/time";
 import {
   groupTasksByProject,
@@ -21,11 +21,13 @@ import type { TaskDetail, TaskRow } from "../../lib/types";
 import { WIDE_NAV_QUERY } from "../../hooks/useMediaQuery";
 import { SearchQueryContext } from "../ui/Highlight";
 
+vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn() }));
+
 // Stubbing at the api layer rather than at the hooks keeps the components'
 // own query wiring in the test.
 vi.mock("../../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../lib/api")>();
-  return { ...actual, api: { ...actual.api, task: vi.fn(), setTaskStatus: vi.fn() } };
+  return { ...actual, api: { ...actual.api, task: vi.fn(), createTaskNote: vi.fn(), deleteTaskNote: vi.fn(), updateTaskNote: vi.fn(), setTaskStatus: vi.fn() } };
 });
 
 // The projects client, stubbed the same way: the grouping and the picker
@@ -74,6 +76,7 @@ const REVIEW = {
 function detail(
   review: TaskDetail["review"],
   evidence: TaskDetail["evidence"] = [],
+  notes: TaskDetail["notes"] = [],
 ): TaskDetail {
   return {
     task: TASK,
@@ -82,6 +85,7 @@ function detail(
     signals: {},
     chain: null,
     review,
+    notes,
   } as unknown as TaskDetail;
 }
 
@@ -89,6 +93,8 @@ function project(key: string, name: string, extra: Partial<ProjectRow> = {}): Pr
   return {
     project_key: key,
     name,
+    handle: key === "administrative" ? "8HR3" : key === "lemonade" ? "7Q2M" : "K9P6",
+    code: key.slice(0, 1).toUpperCase(),
     instructions: "",
     is_default: false,
     position: 0,
@@ -133,7 +139,7 @@ function inProject(
 function projectTabs(): string[] {
   return screen
     .queryAllByRole("tab")
-    .map((t) => t.querySelector("span")?.textContent ?? "");
+    .map((t) => t.querySelector("span.truncate")?.textContent ?? "");
 }
 
 /** The row button for a task, found by its title. */
@@ -157,6 +163,7 @@ afterEach(() => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  taskDetail.mockResolvedValue(detail(null));
   // The chosen project is remembered in storage; no test may inherit one.
   window.localStorage.clear();
   projectsList.mockResolvedValue(PROJECTS);
@@ -172,14 +179,19 @@ describe("finding a reviewed task in the list", () => {
     priority: 99,
   } as TaskRow;
 
-  it("leads with reviewed pull requests, ahead of higher-priority tasks", () => {
-    // The bug this fixes: ten reviewed PRs at priority 82 sorted to rank ~74
-    // of 269. Present, and unfindable.
+  it("orders actionable categories by their highest priority", () => {
     renderWithClient(<TaskGroups tasks={[PLAIN, REVIEWED]} />);
     // Each band heading ends in its count.
     const headings = screen.getAllByRole("heading").map((h) => h.textContent ?? "");
-    expect(headings[0]).toBe("Code reviewed and waiting on you1");
-    expect(headings[1]).toBe("Needs a decision or a reply1");
+    expect(headings[0]).toBe("Decision or reply1");
+    expect(headings[1]).toBe("Review1");
+  });
+
+  it("places genuine waiting or blocked work after actionable categories", () => {
+    const waiting = { ...REVIEWED, rank_penalty: 25, priority: 99 } as TaskRow;
+    renderWithClient(<TaskGroups tasks={[waiting, { ...PLAIN, priority: 10 }]} />);
+    const headings = screen.getAllByRole("heading").map((heading) => heading.textContent);
+    expect(headings).toEqual(["Decision or reply1", "Waiting or blocked1"]);
   });
 
   it("marks the row so you can tell before opening it", () => {
@@ -194,9 +206,7 @@ describe("finding a reviewed task in the list", () => {
   });
 });
 
-// A row is a link to the task's chat, not a disclosure: its detail lives in
-// the chat now (`TaskDetails`), so the row carries the title and the thread
-// and nothing else.
+// The selected task panel owns the details.
 describe("a row in the nav", () => {
   const WITH_CONTEXT = {
     ...TASK,
@@ -211,7 +221,7 @@ describe("a row in the nav", () => {
     },
   } as unknown as TaskRow;
 
-  it("opens the task on click, and expands nothing", () => {
+  it("requests expansion on click and leaves collapsed rows unfetched", () => {
     const onOpen = vi.fn();
     renderWithClient(<TaskGroups tasks={[WITH_CONTEXT]} onOpen={onOpen} />);
     fireEvent.click(rowOf(WITH_CONTEXT.title));
@@ -225,10 +235,17 @@ describe("a row in the nav", () => {
     expect(taskDetail).not.toHaveBeenCalled();
   });
 
-  it("marks only the active task as the current page", () => {
+  it("expands only the active task under its row", () => {
     const other = { ...TASK, task_key: "k-other", title: "Other task" } as TaskRow;
     renderWithClient(<TaskGroups tasks={[WITH_CONTEXT, other]} activeTaskKey="k-other" />);
-    expect(rowOf("Other task").getAttribute("aria-current")).toBe("page");
+    const active = rowOf("Other task");
+    expect(active.getAttribute("aria-expanded")).toBe("true");
+    expect(rowOf(WITH_CONTEXT.title).getAttribute("aria-expanded")).toBe("false");
+    const panel = screen.getByRole("region", { name: "Active task" });
+    expect(active.nextElementSibling).toBe(panel);
+    expect(active.getAttribute("aria-controls")).toBe(panel.id);
+    expect(taskDetail).toHaveBeenCalledWith("k-other");
+    expect(taskDetail).not.toHaveBeenCalledWith("k-ctx");
     expect(rowOf(WITH_CONTEXT.title).hasAttribute("aria-current")).toBe(false);
   });
 
@@ -237,7 +254,7 @@ describe("a row in the nav", () => {
     const row = rowOf(WITH_CONTEXT.title);
     expect(row.textContent).toContain("Chat with Marcus Adrian");
     expect(row.textContent).toContain("can you take a look before standup");
-    // Where it came from and who sent it are in the chat.
+    // Source metadata is available after expansion.
     expect(screen.queryByText("TEAMS")).toBeNull();
     expect(screen.queryByText("Marcus Adrian")).toBeNull();
     expect(screen.queryByText("Done")).toBeNull();
@@ -270,6 +287,14 @@ describe("searching the list", () => {
     // ...ranks above a mid-word one of higher priority.
     inProject("a2", "Check the HelmRelease", 60, "administrative", { detail: "" }),
   ];
+
+  it("shows a task ID badge when searching by its lowercase ID", () => {
+    const tasks = [{ ...TASKS[0], handle: "R841" }, TASKS[1]];
+    renderWithClient(<TaskGroups tasks={tasks} query="r841" />);
+    expect(screen.getByText("R841")).toBeTruthy();
+    expect(screen.getByText(TASKS[0].title)).toBeTruthy();
+    expect(screen.queryByText(TASKS[1].title)).toBeNull();
+  });
 
   it("searches across projects for the term as written, word starts first", async () => {
     renderWithClient(<TaskGroups tasks={TASKS} query="lmr" />);
@@ -363,6 +388,8 @@ describe("the project column (wide window)", () => {
     const lemonade = screen.getByRole("tab", { name: /Lemonade/ });
     expect(lemonade.getAttribute("aria-selected")).toBe("true");
     expect(lemonade.textContent).toContain("1");
+    expect(lemonade.textContent).toContain("7Q2M");
+    expect(screen.getByRole("tab", { name: /Unfiled/ }).querySelector('[aria-label^="Project ID"]')).toBeNull();
 
     const panel = screen.getByRole("tabpanel", { name: "Lemonade" });
     expect(within(panel).getByText("Lemonade task")).toBeTruthy();
@@ -381,8 +408,8 @@ describe("the project column (wide window)", () => {
   it("keeps the intent bands inside the selected project", async () => {
     renderWithClient(<TaskGroups tasks={MIXED} />);
     const panel = await screen.findByRole("tabpanel", { name: "Lemonade" });
-    expect(within(panel).getByText("Needs a decision or a reply")).toBeTruthy();
-    expect(within(panel).queryByText("Review and follow up")).toBeNull();
+    expect(within(panel).getByText("Decision or reply")).toBeTruthy();
+    expect(within(panel).queryByText("Review")).toBeNull();
   });
 
   it("remembers the chosen project across a remount", async () => {
@@ -411,21 +438,35 @@ describe("the project column (wide window)", () => {
     expect(screen.getByRole("tabpanel", { name: "Unfiled" })).toBeTruthy();
   });
 
-  it("draws no project chips when every task sits in one group", () => {
+  it("shows a single project ID without redundant tabs", async () => {
     renderWithClient(
       <TaskGroups
         tasks={[inProject("a1", "One", 80, "lemonade"), inProject("a2", "Two", 70, "lemonade")]}
       />,
     );
     expect(screen.queryByRole("tablist")).toBeNull();
-    expect(screen.getByText("Review and follow up")).toBeTruthy();
+    expect(screen.getByText("Review")).toBeTruthy();
     expect(screen.getByText("One")).toBeTruthy();
+    expect(await screen.findByText("7Q2M")).toBeTruthy();
   });
 
   it("does not list a project that has no open tasks", async () => {
     renderWithClient(<TaskGroups tasks={MIXED} />);
     await waitFor(() => expect(projectTabs()).toHaveLength(3));
     expect(screen.queryByRole("tab", { name: /ROCm/ })).toBeNull();
+  });
+
+  it("keeps the same task visible after chat moves it to another project", async () => {
+    const view = renderWithClient(<TaskGroups tasks={MIXED} activeTaskKey="a1" />);
+    await screen.findByRole("tabpanel", { name: "Lemonade" });
+    const moved = MIXED.map(task => task.task_key === "a1" ? { ...task, project_key: "rocm" } : task);
+    view.rerender(
+      <QueryClientProvider client={view.client}>
+        <TaskGroups tasks={moved} activeTaskKey="a1" />
+      </QueryClientProvider>,
+    );
+    const panel = await screen.findByRole("tabpanel", { name: "ROCm" });
+    expect(within(panel).getByRole("region", { name: "Active task" })).toBeTruthy();
   });
 
   it("follows the active task into its project when it changes from outside", async () => {
@@ -465,7 +506,8 @@ describe("the project tree (narrow window)", () => {
       project(new RegExp(`^${n}`)),
     );
     headings.forEach((h) => expect(h.getAttribute("aria-expanded")).toBe("true"));
-    expect(headings[0].textContent).toBe("Lemonade1");
+    expect(headings[0].textContent).toContain("7Q2M");
+    expect(within(headings[0]).getByText("1")).toBeTruthy();
     for (const title of ["Loose end", "Lemonade task", "Timesheet"]) {
       expect(screen.getByText(title)).toBeTruthy();
     }
@@ -508,7 +550,7 @@ describe("folding an intent band", () => {
 
   it("hides the band's rows behind its triangle and keeps the count, the other band untouched", () => {
     renderWithClient(<TaskGroups tasks={BANDED} />);
-    const decide = band(/^Needs a decision/);
+    const decide = band(/^Decision or reply/);
     expect(decide.getAttribute("aria-expanded")).toBe("true");
 
     fireEvent.click(decide);
@@ -527,13 +569,13 @@ describe("folding an intent band", () => {
       <TaskGroups tasks={[...BANDED, inProject("l1", "Lemonade task", 80, "lemonade")]} />,
     );
     const panel = await screen.findByRole("tabpanel", { name: "Lemonade" });
-    fireEvent.click(within(panel).getByRole("button", { name: /^Review and follow up/ }));
+    fireEvent.click(within(panel).getByRole("button", { name: /^Review/ }));
     expect(screen.queryByText("Lemonade task")).toBeNull();
   });
 
   it("reopens the band holding a task that becomes active from outside", () => {
     const view = renderWithClient(<TaskGroups tasks={BANDED} activeTaskKey="f1" />);
-    fireEvent.click(band(/^Needs a decision/));
+    fireEvent.click(band(/^Decision or reply/));
     view.rerender(
       <QueryClientProvider client={view.client}>
         <TaskGroups tasks={BANDED} activeTaskKey="r1" />
@@ -543,15 +585,29 @@ describe("folding an intent band", () => {
   });
 });
 
-// -- The task's detail, shown in its chat ------------------------------------
+// -- Selected task panel ------------------------------------
 
 describe("the task's details", () => {
+  it("shows the baseline, blocked deduction, AI adjustment and rationale on priority click", async () => {
+    taskDetail.mockResolvedValue(detail(null));
+    renderWithClient(<TaskDetails task={{ ...TASK, rank_baseline: 90, rank_penalty: 25,
+      agent_priority: 70, priority: 70, rank_rationale: "Prepare before the release." }} />);
+    expect(screen.queryByRole("region", { name: "Priority breakdown" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Priority 70 of 99" }));
+    const breakdown = screen.getByRole("region", { name: "Priority breakdown" });
+    expect(within(breakdown).getByText("Priority 70 of 99")).toBeTruthy();
+    expect(within(breakdown).getByText(/Baseline 90/).textContent).toContain("25 blocked");
+    expect(within(breakdown).getByText(/AI adjustment/).textContent).toContain("+5");
+    expect(within(breakdown).getByText("Prepare before the release.")).toBeTruthy();
+    await screen.findByText(TASK.detail);
+  });
+
   it("shows the first source age and local timestamp under the active title", () => {
     const firstSeen = new Date(Date.now() - 6 * 86_400_000).toISOString();
     const task = { ...TASK, first_seen_at: firstSeen };
-    renderWithClient(<TaskDetailsCard task={task} />);
-    const header = screen.getByRole("heading", { name: task.title }).closest("header")!;
-    const byline = within(header).getByText("First seen 6 days ago").closest("time")!;
+    renderWithClient(<TaskGroups tasks={[task]} activeTaskKey={task.task_key} />);
+    const header = rowOf(task.title);
+    const byline = within(header).getByText(/First seen 6 days ago/).closest("time")!;
     expect(byline.dateTime).toBe(firstSeen);
     expect(byline.textContent).toContain(formatFull(firstSeen));
   });
@@ -566,12 +622,12 @@ describe("the task's details", () => {
       item_key: "review-mail", source: "outlook_mail", author: "Sam", title: "Release checklist",
       excerpt: "", occurs_at: null, role: "primary", url: "",
     }]));
-    renderWithClient(<TaskDetailsCard task={task} />);
+    renderWithClient(<TaskGroups tasks={[task]} activeTaskKey={task.task_key} />);
     const card = within(screen.getByRole("region", { name: "Active task" }));
-    expect(card.getByText("Age unknown")).toBeTruthy();
+    expect(within(rowOf(task.title)).getByText("Age unknown")).toBeTruthy();
     const information = card.getByRole("complementary", { name: "Task information" });
     const sources = await card.findByRole("button", { name: "Sources (1)" });
-    for (const content of [card.getByText(task.title), card.getByText(task.detail), card.getByText("Blocking")]) {
+    for (const content of [rowOf(task.title), card.getByText(task.detail), card.getByText("Blocking")]) {
       expect(information.contains(content)).toBe(false);
     }
     const priority = within(information).getByRole("button", { name: "Priority 82 of 99" });
@@ -580,19 +636,23 @@ describe("the task's details", () => {
     fireEvent.focus(priority);
     const explanation = within(screen.getByRole("dialog", { name: "Priority" }));
     expect(explanation.getByText(task.rank_rationale)).toBeTruthy();
-    expect(explanation.getByText("82 of 99")).toBeTruthy();
+    expect(explanation.getByText("Priority 82 of 99")).toBeTruthy();
     fireEvent.keyDown(priority, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    const tags = within(information).getByRole("button", { name: "Tags" });
-    expect(tags.textContent).not.toContain("Tags");
-    expect(sources.textContent).not.toContain("Sources");
-    fireEvent.focus(tags);
-    const tagTable = within(within(screen.getByRole("dialog", { name: "Tags" })).getByRole("table"));
-    expect(tagTable.getAllByRole("columnheader").map((column) => column.textContent)).toEqual(["Tag", "Value"]);
-    expect(tagTable.getByRole("row", { name: /Review/ })).toBeTruthy();
+    const actions = card.getByRole("group", { name: "Task actions" });
+    const tags = within(actions).getByRole("button", { name: "Tags" });
+    expect(actions.contains(priority)).toBe(true);
+    expect(actions.contains(sources)).toBe(true);
+    fireEvent.click(tags);
+    const table = screen.getByRole("table", { name: "Tags" });
+    expect(within(table).getByRole("row", { name: "Intent Review" })).toBeTruthy();
     fireEvent.keyDown(tags, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(within(actions).getByRole("button", { name: "Notes (0)" }));
+    expect(screen.getByRole("dialog", { name: "Notes" }).textContent).toContain("No saved notes yet");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Notes" })).toBeNull();
+    expect(sources.textContent).not.toContain("Sources");
     expect(within(information).getByRole("button", { name: "Project" })).toBeTruthy();
     const done = within(information).getByRole("button", { name: "Done" });
     expect(done.querySelector("svg")).toBeTruthy();
@@ -605,6 +665,115 @@ describe("the task's details", () => {
     expect(screen.getByText(TASK.detail as string)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Project" })).toBeTruthy();
     expect(screen.getByText("Loading context...")).toBeTruthy();
+  });
+
+  it("creates a task comment and confirms shared deletion inside Notes", async () => {
+    const shared = {
+      id: 42, scope: "project" as const, topic: "context", content: "Shared context",
+      source_ref: "", source_at: "2026-12-15T10:00:00Z", updated_at: "2026-12-15T10:00:00Z",
+    };
+    const comment = { ...shared, id: 43, scope: "task" as const, topic: "comment", content: "New comment" };
+    taskDetail.mockResolvedValue(detail(null, [], [shared]));
+    renderWithClient(<TaskDetails task={TASK} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Notes (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add comment" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Note text" }), { target: { value: comment.content } });
+    taskDetail.mockResolvedValue(detail(null, [], [comment, shared]));
+    vi.mocked(api.createTaskNote).mockResolvedValue(comment);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(comment.content);
+    expect(api.createTaskNote).toHaveBeenCalledWith(TASK.task_key, comment.content);
+    fireEvent.click(screen.getByRole("button", { name: "Delete project note" }));
+    expect(screen.getByText(/all tasks in this project/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(api.deleteTaskNote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Delete project note" }));
+    taskDetail.mockResolvedValue(detail(null, [], [comment]));
+    vi.mocked(api.deleteTaskNote).mockResolvedValue(undefined);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText(shared.content)).toBeNull());
+    expect(api.deleteTaskNote).toHaveBeenCalledWith(TASK.task_key, shared.id, shared.updated_at);
+  });
+
+  it("shows current task, project and personal notes with their source times", async () => {
+    const notes = [
+      {
+        id: 1,
+        scope: "task" as const,
+        topic: "release date",
+        content: "The review is due Thursday.",
+        source_ref: "outlook_mail:message:synthetic-message-id",
+        source_at: "2026-12-16T10:00:00Z",
+        updated_at: "2026-12-16T10:00:00Z",
+      },
+      {
+        id: 2,
+        scope: "project" as const,
+        topic: "convention",
+        content: "Use the release checklist before requesting approval.",
+        source_ref: "user (based on teams:message:synthetic-thread-id)",
+        source_at: "2026-12-15T10:00:00Z",
+        updated_at: "2026-12-15T10:00:00Z",
+      },
+      {
+        id: 3,
+        scope: "personal" as const,
+        topic: "preference",
+        content: "Keep task titles concise.",
+        source_ref: "chat:synthetic-chat-id",
+        source_at: "2026-12-14T10:00:00Z",
+        updated_at: "2026-12-14T10:00:00Z",
+      },
+    ];
+    const mail: TaskDetail["evidence"][number] = {
+      item_key: notes[0].source_ref, source: "outlook_mail", url: "https://example.org/mail/42",
+      author: "", title: "Review", excerpt: "", occurs_at: null, role: "primary",
+    };
+    taskDetail.mockResolvedValue(detail(null, [mail], notes));
+    renderWithClient(<TaskDetails task={TASK} />);
+
+    const button = await screen.findByRole("button", { name: "Notes (3)" });
+    expect(screen.queryByText(notes[0].content)).toBeNull();
+    fireEvent.click(button);
+    const section = screen.getByRole("dialog", { name: "Notes" });
+    expect(section.hasAttribute("aria-modal")).toBe(false);
+    expect(button.getAttribute("aria-controls")).toBe(section.id);
+    expect(section.textContent).toContain("The review is due Thursday.");
+    expect(section.textContent).toContain("Use the release checklist before requesting approval.");
+    expect(section.textContent).toContain("Keep task titles concise.");
+    expect(section.innerHTML).not.toContain("synthetic-");
+    expect(section.textContent).toContain("Teams");
+    expect(section.textContent).toContain("Chat");
+    expect(within(section).queryByRole("button", { name: "Teams" })).toBeNull();
+    fireEvent.click(within(section).getByRole("button", { name: "Outlook" }));
+    expect(openUrl).toHaveBeenCalledWith(mail.url);
+    fireEvent.click(screen.getByText(notes[0].content));
+    const input = within(section).getByRole("textbox", { name: "Note text" });
+    fireEvent.change(input, { target: { value: " " } });
+    expect(screen.getByRole("button", { name: "Save" }).hasAttribute("disabled")).toBe(true);
+    const saved = { ...notes[0], content: "The review is due Friday." };
+    fireEvent.change(input, { target: { value: saved.content } });
+    let rejectSave!: (error: Error) => void;
+    vi.mocked(api.updateTaskNote)
+      .mockImplementationOnce(() => new Promise((_, reject) => { rejectSave = reject; }))
+      .mockResolvedValue(saved);
+    const save = screen.getByRole("button", { name: "Save" });
+    save.focus();
+    fireEvent.click(save);
+    await screen.findByText("Saving…");
+    expect(document.activeElement).toBe(save);
+    expect(save.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(save);
+    expect(api.updateTaskNote).toHaveBeenCalledTimes(1);
+    rejectSave(new Error("This note changed."));
+    await screen.findByText(/This note changed/);
+    expect((input as HTMLTextAreaElement).value).toBe(saved.content);
+    taskDetail.mockResolvedValue(detail(null, [], [saved, ...notes.slice(1)]));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("button", { name: saved.content });
+    expect(api.updateTaskNote).toHaveBeenCalledWith(TASK.task_key, {
+      id: saved.id, content: saved.content, updated_at: notes[0].updated_at,
+    });
   });
 
   it("highlights the nav's search in the task's detail and its sources", async () => {
@@ -810,14 +979,13 @@ describe("moving a task to another project", () => {
     expect(within(screen.getByRole("dialog", { name: "Project information" })).getByText("Set by you. Future syncs leave it here.")).toBeTruthy();
   });
 
-  it("offers the user's projects and Administrative, never Unfiled", async () => {
+  it("offers the user's projects, Administrative and an explicit Unfiled move", async () => {
     fireEvent.click(await openPicker(inProject("k1", "Loose end", 50, null)));
     const list = screen.getByRole("listbox", { name: "Project" });
     const labels = within(list)
       .getAllByRole("option")
       .map((o) => o.textContent);
-    expect(labels).toEqual(["Lemonade", "ROCm", "Administrative", "Let the model decide"]);
-    expect(labels.some((l) => /unfiled|other/i.test(l ?? ""))).toBe(false);
+    expect(labels).toEqual(["Lemonade", "ROCm", "Administrative", "Unfiled", "Let the model decide"]);
   });
 
   it("shows an automatically assigned project on the button and model assignment as the selected option", async () => {
@@ -834,6 +1002,15 @@ describe("moving a task to another project", () => {
     const list = screen.getByRole("listbox", { name: "Project" });
     fireEvent.click(within(list).getByRole("option", { name: "Lemonade" }));
     await waitFor(() => expect(moveTask).toHaveBeenCalledWith("k1", "lemonade"));
+    expect(unlockTask).not.toHaveBeenCalled();
+  });
+
+  it("moves a task to Unfiled with the edit route and keeps it locked", async () => {
+    moveTask.mockResolvedValue({ task: {} as never });
+    fireEvent.click(await openPicker(inProject("k1", "Pinned", 50, "lemonade", { project_locked: true })));
+    const list = screen.getByRole("listbox", { name: "Project" });
+    fireEvent.click(within(list).getByRole("option", { name: "Unfiled" }));
+    await waitFor(() => expect(moveTask).toHaveBeenCalledWith("k1", null));
     expect(unlockTask).not.toHaveBeenCalled();
   });
 

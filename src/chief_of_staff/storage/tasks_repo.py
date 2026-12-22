@@ -33,11 +33,22 @@ The split is worth stating plainly, because every method here honours it:
 from __future__ import annotations
 
 import hashlib
+import json
+import secrets
 import sqlite3
+import string
 from collections.abc import Iterable
 from dataclasses import dataclass
 
 from ..briefing.extract import Candidate, Intent
+from ..briefing.ownership import (
+    MESSAGES,
+    acknowledgement,
+    dependency_penalty,
+    excludes_work,
+)
+from ..connectors.base import Item
+from ..connectors.text import contribution
 from ..time_utils import isoformat, utc_now
 from .projects_repo import project_basis
 
@@ -74,6 +85,9 @@ OPEN = "open"
 DONE = "done"
 DISMISSED = "dismissed"
 LIKELY_DONE = "likely_done"
+
+_HANDLE_LETTERS = string.ascii_uppercase
+_SHORT_HANDLE_ATTEMPTS = 32
 
 # A locked field keeps the user's value; an unlocked one takes the agent's.
 # The lock columns are *read* here and never assigned -- that distinction is
@@ -140,6 +154,19 @@ class TasksRepo:
         ).fetchone()
         return row
 
+    def get_by_handle(self, handle: str) -> sqlite3.Row | None:
+        """Look up a short human-facing handle case-insensitively."""
+        row: sqlite3.Row | None = self._conn.execute(
+            "SELECT * FROM tasks WHERE lower(handle) = lower(?1) OR task_key IN "
+            "(SELECT task_key FROM task_handle_registry WHERE handle = ?1 AND is_alias = 1)",
+            (handle.strip(),),
+        ).fetchone()
+        return row
+
+    def get_by_reference(self, reference: str) -> sqlite3.Row | None:
+        """Resolve an internal task key or a published handle."""
+        return self.get(reference) or self.get_by_handle(reference)
+
     def count(self, *, status: str | None = None) -> int:
         if status is None:
             return int(self._conn.execute("SELECT COUNT(*) n FROM tasks").fetchone()["n"])
@@ -164,10 +191,10 @@ class TasksRepo:
         was trying to correct).
         """
         query = """
-            SELECT * FROM tasks
+            SELECT * FROM board_tasks
              WHERE status IN ('open', 'likely_done')
                AND suppressed = 0
-             ORDER BY priority DESC, last_evidence_at DESC
+             ORDER BY (rank_penalty > 0), priority DESC, last_evidence_at DESC
         """
         if limit is None:
             return list(self._conn.execute(query))
@@ -230,19 +257,52 @@ class TasksRepo:
             created=created, refreshed=refreshed, evidence_added=evidence_added
         )
 
+    def create_manual(
+        self, title: str, project_key: str | None, *, detail: str = "",
+        priority: int | None = None, due_at: str = "",
+    ) -> tuple[sqlite3.Row, bool]:
+        """Called inside the chat write transaction. A retry must not change an open match."""
+        existing = self._conn.execute(
+            "SELECT * FROM board_tasks WHERE status IN ('open','likely_done') "
+            "AND suppressed=0 AND project_key IS ? AND title = ? COLLATE NOCASE LIMIT 1",
+            (project_key, title),
+        ).fetchone()
+        if existing is not None:
+            return existing, False
+
+        cluster = f"manual:{secrets.token_hex(16)}"
+        key = task_key(cluster, Intent.DO)
+        self._insert(
+            key, Candidate(cluster, Intent.DO, title), evidence_hash(()),
+            cluster, isoformat(utc_now()), actor="user",
+        )
+        self.edit(key, "project_key", project_key)
+        if detail:
+            self.edit(key, "detail", detail)
+        if priority is not None:
+            self.edit(key, "priority", priority)
+        if due_at:
+            self.edit(key, "due_at", due_at)
+        row = self.get(key)
+        assert row is not None
+        return row, True
+
     def _insert(
-        self, key: str, candidate: Candidate, fingerprint: str, run_id: str, now: str
+        self, key: str, candidate: Candidate, fingerprint: str, run_id: str, now: str,
+        *, actor: str = "agent",
     ) -> None:
+        handle = self._allocate_handle(key)
         self._conn.execute(
             """
             INSERT INTO tasks (
-                task_key, cluster_key, intent, title, detail, rank_rationale,
+                task_key, handle, cluster_key, intent, title, detail, rank_rationale,
                 evidence_hash, created_run, created_at, last_agent_run,
-                last_refreshed_at, last_evidence_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                last_refreshed_at, last_evidence_at, title_locked
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 key,
+                handle,
                 candidate.cluster_key,
                 candidate.intent.value,
                 candidate.title,
@@ -254,9 +314,54 @@ class TasksRepo:
                 run_id,
                 now,
                 now,
+                actor == "user",
             ),
         )
-        self._record(key, "created", None, candidate.title, actor="agent", run_id=run_id)
+        self._record(key, "created", None, candidate.title, actor=actor, run_id=run_id)
+
+    def backfill_random_handles(self) -> None:
+        """Replace sequential IDs and fill gaps left by older writers."""
+        rows = self._conn.execute(
+            "SELECT task_key FROM tasks WHERE lower(handle) IS NULL OR handle IN "
+            "(SELECT handle FROM task_handle_registry WHERE is_alias = 1) ORDER BY rowid"
+        ).fetchall()
+        for row in rows:
+            key = row["task_key"]
+            self._conn.execute(
+                "UPDATE tasks SET handle = ? WHERE task_key = ?", (self._allocate_handle(key), key)
+            )
+
+    def _allocate_handle(self, key: str) -> str:
+        """Reserve a permanent opaque handle and retry database collisions."""
+        existing = self._conn.execute(
+            "SELECT handle FROM task_handle_registry WHERE task_key = ? AND is_alias = 0", (key,)
+        ).fetchone()
+        if existing is not None:
+            return str(existing["handle"])
+        for attempt in range(128):
+            handle = self._handle_candidate(attempt)
+            try:
+                self._conn.execute(
+                    "INSERT INTO task_handle_registry (handle, task_key) VALUES (?, ?)",
+                    (handle, key),
+                )
+            except sqlite3.IntegrityError:
+                existing = self._conn.execute(
+                    "SELECT handle FROM task_handle_registry WHERE task_key = ? AND is_alias = 0",
+                    (key,),
+                ).fetchone()
+                if existing is not None:
+                    return str(existing["handle"])
+                continue
+            return handle
+        raise RuntimeError("Could not allocate a unique task handle.")
+
+    @staticmethod
+    def _handle_candidate(attempt: int) -> str:
+        if attempt < _SHORT_HANDLE_ATTEMPTS:
+            return f"{secrets.choice(_HANDLE_LETTERS)}{secrets.randbelow(1000):03d}"
+        digits = 4 + ((attempt - _SHORT_HANDLE_ATTEMPTS) // 32)
+        return f"{secrets.choice(_HANDLE_LETTERS)}{secrets.randbelow(10**digits):0{digits}d}"
 
     def _refresh(
         self,
@@ -312,7 +417,28 @@ class TasksRepo:
         ).fetchone()
         return bool(row) and row["first_run"] == run_id
 
-    def apply_ranking(self, ranked: Iterable[tuple[str, int, str]], *, run_id: str) -> int:
+    def link_thread_updates(self, grouped: dict[str, list[Item]], run_id: str) -> None:
+        """A reply can retire an ask even when it produces no candidate."""
+        for row in self._conn.execute(
+            """SELECT DISTINCT t.task_key, t.cluster_key, i.source, i.thread_key
+                 FROM tasks t JOIN task_evidence e USING(task_key) JOIN items i USING(item_key)
+                WHERE t.status IN ('open','likely_done') AND t.suppressed=0
+                  AND i.thread_key IS NOT NULL"""
+        ).fetchall():
+            keys = (
+                item.item_key for item in grouped.get(row["cluster_key"], [])
+                if item.source in MESSAGES and item.source == row["source"]
+                and item.thread_key == row["thread_key"]
+            )
+            self._conn.executemany(
+                """INSERT INTO task_evidence (task_key, item_key, first_run, last_run)
+                   VALUES (?, ?, ?, ?) ON CONFLICT(task_key,item_key) DO NOTHING""",
+                ((row["task_key"], k, run_id, run_id) for k in keys),
+            )
+
+    def apply_ranking(
+        self, ranked: Iterable[tuple[str, int, str, int, int]], *, run_id: str
+    ) -> int:
         """Write agent priorities and rationales.
 
         ``agent_priority`` is always the agent's, so it records what the
@@ -321,52 +447,75 @@ class TasksRepo:
         resync statement, for the same reason.
         """
         applied = 0
-        for key, priority, rationale in ranked:
+        for key, priority, rationale, baseline, penalty in ranked:
             cursor = self._conn.execute(
                 """
                 UPDATE tasks SET
+                    rank_baseline = ?, rank_penalty = ?, agent_excluded = 0,
                     agent_priority = ?,
                     rank_rationale = ?,
                     priority = CASE WHEN priority_locked = 1 THEN priority ELSE ? END,
                     last_agent_run = ?
                 WHERE task_key = ?
                 """,
-                (priority, rationale, priority, run_id, key),
+                (baseline, penalty, priority, rationale, priority, run_id, key),
             )
             applied += cursor.rowcount
         return applied
 
-    def signals_for(self, key: str) -> dict[str, object]:
-        """The merged signals of a task's evidence.
-
-        Any evidence item carrying a signal makes it true for the task: a
-        thread where one message was addressed to the user is a thread awaiting
-        the user, regardless of what the other messages look like.
-        """
-        import json
-
-        merged: dict[str, object] = {}
+    def ranking_inputs(self) -> Iterable[tuple[sqlite3.Row, dict[str, object], int]]:
+        """Reconsider even previously filtered suggestions, using source time."""
         rows = self._conn.execute(
-            """
-            SELECT i.signals_json FROM task_evidence e
-              JOIN items i ON i.item_key = e.item_key
-             WHERE e.task_key = ?
-            """,
-            (key,),
+            "SELECT * FROM tasks WHERE status IN ('open','likely_done') AND suppressed=0 "
+            "ORDER BY priority DESC, last_evidence_at DESC"
+        ).fetchall()
+        for task in rows:
+            signals, excluded, penalty = self.rank_facts(task)
+            if excluded and not task["user_touched_at"]:
+                self._conn.execute(
+                    "UPDATE tasks SET agent_excluded=1 WHERE task_key=? AND agent_excluded=0",
+                    (task["task_key"],),
+                )
+                continue
+            yield task, signals, penalty
+
+    def rank_facts(self, task: sqlite3.Row) -> tuple[dict[str, object], bool, int]:
+        """Current signals, suggestion exclusion and dependency deduction."""
+        key = task["task_key"]
+        evidence = self._conn.execute(
+            """SELECT i.source, i.signals_json, substr(i.body,1,1500) AS body,
+                      julianday(coalesce(i.updated_at,i.created_at)) AS stamp
+                 FROM task_evidence e JOIN items i USING(item_key)
+                WHERE e.task_key=? ORDER BY stamp DESC, i.item_key DESC LIMIT 8""", (key,)
+        ).fetchall()
+        evidence = [
+            row for row in evidence if row["source"] not in MESSAGES
+            or not acknowledgement(contribution(row["body"] or ""))
+        ]
+        signals = json.loads(evidence[0]["signals_json"] or "{}") if evidence else {}
+        messages = [
+            (bool(json.loads(row["signals_json"] or "{}").get("i_authored")),
+             contribution(row["body"] or ""))
+            for row in evidence if row["source"] in MESSAGES
+        ]
+        excluded = bool(messages) and len(messages) == len(evidence) and excludes_work(
+            messages, task["title"], task["intent"]
         )
-        for row in rows:
-            for name, value in json.loads(row["signals_json"] or "{}").items():
-                if value is None:
-                    continue
-                if name == "chain_distance":
-                    current = merged.get(name)
-                    # Nearest wins: the closest person involved is the one who
-                    # makes the task urgent.
-                    if not isinstance(current, int) or value < current:
-                        merged[name] = value
-                elif value:
-                    merged[name] = value
-        return merged
+        body = contribution(evidence[0]["body"] or "") if evidence else ""
+        if excluded or signals.get("i_authored"):
+            signals["awaiting_me"] = False
+        if excluded or task["due_locked"] or "no deadline" in body.lower():
+            signals["has_deadline"] = False
+        blocker = self._conn.execute(
+            """SELECT content FROM saved_notes WHERE scope='task' AND scope_key=?
+                  AND topic='blocker' AND content<>'' AND julianday(source_at) >= coalesce(?,0)""",
+            (key, evidence[0]["stamp"] if evidence else None),
+        ).fetchone()
+        penalty = (
+            dependency_penalty(blocker["content"], note_history=True)
+            if blocker else dependency_penalty(body)
+        )
+        return signals, excluded, penalty
 
     # -- user actions -----------------------------------------------------
 
@@ -398,10 +547,11 @@ class TasksRepo:
         if field not in LOCKS:
             raise ValueError(f"{field!r} is not user-editable. Editable: {sorted(LOCKS)}")
         if field == "project_key":
-            # A closed vocabulary: an existing project, never "Unfiled" (NULL) and
-            # never a key that does not exist. Moving to no project is not a
-            # choice the user is offered; "let the model decide" is unlock().
-            if not isinstance(value, str) or not self._project_exists(value):
+            # NULL is an explicit Unfiled assignment and must be locked so a
+            # later sync does not immediately classify the task again.
+            if value is not None and (
+                not isinstance(value, str) or not self._project_exists(value)
+            ):
                 raise ValueError(f"{value!r} is not a project.")
         existing = self.get(key)
         if existing is None:

@@ -78,10 +78,12 @@ function Harness({
   focusTaskKey,
   threadId = "t1",
   onThreadStarted = () => {},
+  onFocusSent = () => {},
 }: {
   focusTaskKey: string | null;
   threadId?: string | null;
   onThreadStarted?: (id: string) => void;
+  onFocusSent?: () => void;
 }) {
   const [live, setLive] = useState<ChatMessage[]>([]);
   const [sending, setSending] = useState(false);
@@ -94,6 +96,7 @@ function Harness({
       prefill=""
       onPrefillConsumed={() => {}}
       focusTaskKey={focusTaskKey}
+      onFocusSent={onFocusSent}
       live={live}
       setLive={setLive}
       sending={sending}
@@ -150,6 +153,11 @@ function Restarrable() {
       <Harness focusTaskKey={key} />
     </>
   );
+}
+
+function OneTurnFocus() {
+  const [key, setKey] = useState<string | null>("k1");
+  return <Harness focusTaskKey={key} onFocusSent={() => setKey(null)} />;
 }
 
 beforeEach(() => {
@@ -328,45 +336,46 @@ describe("dictation in the editable draft", () => {
 });
 
 describe("the starred task on a chat turn", () => {
-  // Reported from use: two chats for one task. The session used to be bound
-  // only when its first turn finished, so for those seconds the task looked
-  // chat-less and a second draft for it became a second chat. A draft's
-  // session is now created *with* its task, and the server returns the
-  // task's existing chat if it already has one.
-  it("creates a draft's session bound to the starred task, before the turn", async () => {
+  it("creates an unbound session before sending its first focused turn", async () => {
     const pinned = vi.fn();
     chat.mockResolvedValueOnce({ ...REPLY, thread_id: "t-new" } as ChatReply);
     vi.mocked(api.createChatSession).mockResolvedValue({
       thread_id: "t-new",
       title: "",
       title_locked: false,
-      task_key: "k9",
+      task_key: null,
       created_at: "2026-10-07T08:00:00Z",
       updated_at: "2026-10-07T08:00:00Z",
     });
     renderWithClient(<Harness focusTaskKey="k9" threadId={null} onThreadStarted={pinned} />);
     await sendMessage("what is this about");
 
-    expect(api.createChatSession).toHaveBeenCalledWith("", { taskKey: "k9" });
+    expect(api.createChatSession).toHaveBeenCalledWith("");
     expect(vi.mocked(api.createChatSession).mock.invocationCallOrder[0]).toBeLessThan(
       chat.mock.invocationCallOrder[0],
     );
     expect(chat).toHaveBeenCalledWith("what is this about", "t-new", { focusTaskKey: "k9" });
-    // Review finding: a task's chat is found through the session list, never
-    // pinned -- a pin would outlive the star when it moved by itself.
-    expect(pinned).not.toHaveBeenCalled();
+    expect(pinned).toHaveBeenCalledWith("t-new");
   });
 
-  it("never starts a chat about no task: a stale task key says so and sends nothing", async () => {
-    vi.mocked(api.createChatSession).mockRejectedValueOnce(
+  it("keeps an unbound chat when the focused task has closed", async () => {
+    vi.mocked(api.createChatSession).mockResolvedValueOnce({
+      thread_id: "t-new",
+      title: "",
+      title_locked: false,
+      task_key: null,
+      created_at: "2026-10-07T08:00:00Z",
+      updated_at: "2026-10-07T08:00:00Z",
+    });
+    chat.mockRejectedValueOnce(
       new ApiError(422, "No open task with that key."),
     );
     renderWithClient(<Harness focusTaskKey="k-gone" threadId={null} />);
     await sendMessage("still worth asking");
 
     expect(api.createChatSession).toHaveBeenCalledTimes(1);
-    expect(chat).not.toHaveBeenCalled();
-    expect(await screen.findByText(/no longer open/i)).toBeTruthy();
+    expect(chat).toHaveBeenCalledWith("still worth asking", "t-new", { focusTaskKey: "k-gone" });
+    expect(await screen.findByText(/No open task with that key/i)).toBeTruthy();
   });
 
   it("waits for shared chat prerequisites before sending the explicit turn", async () => {
@@ -430,6 +439,20 @@ describe("the starred task on a chat turn", () => {
 
     expect(chat).toHaveBeenCalledWith("what is this about", "t1", {
       focusTaskKey: "k9",
+    });
+  });
+
+  it("sends an explicit task focus only once", async () => {
+    renderWithClient(<OneTurnFocus />);
+
+    await sendMessage("focus this task");
+    await sendMessage("then complete it");
+
+    expect(chat).toHaveBeenNthCalledWith(1, "focus this task", "t1", {
+      focusTaskKey: "k1",
+    });
+    expect(chat).toHaveBeenNthCalledWith(2, "then complete it", "t1", {
+      focusTaskKey: null,
     });
   });
 

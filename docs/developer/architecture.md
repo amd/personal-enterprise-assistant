@@ -57,10 +57,27 @@ skill clients call `sys.exit(1)` on HTTP errors. Failure becomes graph state.
 hash of model output. User-owned columns (`status`, `suppressed`,
 the `*_locked` flags) are not named in any resync statement.
 
-**No calendar write reaches Outlook without explicit approval.** The agent only sees
-`propose_*` tools; the functions that call Graph are private to `calendar/gate.py`,
-enforced by an AST-walking test. Untrusted mail and Jira text shares a context with
-those tools, so this is a security boundary.
+**No calendar write reaches Outlook without explicit approval.** Chat can read meetings and propose changes. Only `calendar/gate.py` can apply approved proposals through Graph. An import boundary test enforces that restriction.
+
+## Chat tools
+
+The model chooses a tool by area and supplies its required `action`. The schemas and [chat prompt](../../src/chief_of_staff/prompts/chat.py) describe each operation. [Tool tests](../../tests/test_agent_tools.py) check the complete list.
+
+| Tool | Actions | Purpose |
+| --- | --- | --- |
+| `task` | `list`, `get`, `create`, `edit`, `complete`, `move` | Read tasks and evidence, create tasks with notes, edit fields, mark tasks done or change their project. |
+| `note` | `get`, `append`, `replace`, `delete` | Read, append or replace task, project or personal notes. Delete one task note by explicit note number, unique match today (local creation date), or sole note on the task. |
+| `activity` | `search`, `recent` | Search synced items by relevance or list them by time window, source and author. |
+| `calendar` | `upcoming`, `pending`, `find`, `assign_project` | Look up synced meetings or proposals and file a meeting locally. |
+| `propose_calendar` | `create`, `update`, `move`, `cancel`, `accept`, `tentative`, `decline` | Propose one Outlook change for explicit approval. |
+| `briefing` | `latest` | Read the latest briefing and source status. |
+| `web` | `search` | Send a public query to hosted search. |
+
+Use `task` with `action="create"` and a short `title` or an array of titles. Pass a named project in `project_id` or omit it for Unfiled. Save supporting context in `notes`, with one entry per title for distinct notes. An open task with the same title in that project is returned unchanged. The last returned task becomes the focus for follow-up questions.
+
+Each action on existing tasks accepts a single ID or an array in `task_ref`. For example, `{"action":"move","task_ref":["R921","B305"],"project_id":"7WZ4"}` moves both tasks together. A batch write requires one shared change and the complete set of explicitly named tasks. If any ID fails validation, no tasks change.
+
+For a proposed task or note write, chat checks the current request with a separate model call that excludes retrieved evidence, tools and prior turns. It reuses the result within the turn. The backend checks the action, scope and target before writing. Intent classification is probabilistic, and an ambiguous request may require clarification.
 
 ## Where the data lives
 

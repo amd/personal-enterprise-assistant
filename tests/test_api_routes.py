@@ -52,7 +52,15 @@ class FakeGraph:
     def request(self, method, path, *, params=None, json_body=None, extra_headers=None):
         self.calls.append((method, path, json_body))
         if method == "GET":
-            return {"id": MINE, "isOrganizer": True}
+            if path == "/me/calendarView":
+                return {"value": []}
+            return {
+                "id": MINE, "isOrganizer": True, "subject": "Design review",
+                "organizer": {"emailAddress": {"address": ME}},
+                "start": {"dateTime": isoformat(SOON), "timeZone": "UTC"},
+                "end": {"dateTime": isoformat(SOON + timedelta(hours=1)), "timeZone": "UTC"},
+                "attendees": [{"emailAddress": {"address": "colleague@example.com"}}],
+            }
         if self._fail:
             raise self._fail
         return {"id": "AAMkCreated0001"}
@@ -316,6 +324,156 @@ class TestApprovalsOverHttp:
 
 
 class TestTasksOverHttp:
+    def test_task_detail_carries_relevant_saved_notes(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+        from chief_of_staff.storage.projects_repo import ProjectsRepo
+
+        project = ProjectsRepo(db).create("Dashboard")
+        db.execute(
+            "UPDATE tasks SET project_key = ? WHERE task_key = ?", (project.project_key, TASK)
+        )
+        notes = NotesRepo(db)
+        notes.upsert("personal", "", "preference", "Prefer Thursday reviews", "chat:1")
+        notes.upsert("project", project.project_key, "decision", "Ship after sign-off", "mail:1")
+        notes.upsert("task", TASK, "action_items", "Verify the release candidate", "mail:2")
+
+        body = client.get(f"/tasks/{TASK}", headers=AUTH).json()
+        assert {(note["scope"], note["topic"]) for note in body["notes"]} == {
+            ("personal", "preference"),
+            ("project", "decision"),
+            ("task", "action_items"),
+        }
+
+    def test_task_comments_are_independent_and_deletion_checks_the_version(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+
+        url = f"/tasks/{TASK}/notes"
+        repo = NotesRepo(db)
+        original = repo.upsert("task", TASK, "context", "Keep this")
+        for bad in ("  ", "x" * 1201):
+            assert client.post(url, headers=AUTH, json={"content": bad}).status_code == 422
+        for n in range(9):
+            response = client.post(url, headers=AUTH, json={"content": f"Line {n}\nSecond line"})
+            assert response.status_code == 201
+        notes = client.get(f"/tasks/{TASK}", headers=AUTH).json()["notes"]
+        assert len(notes) == 10
+        comment = response.json()
+        assert comment["scope"] == "task" and comment["topic"] == "comment"
+        assert comment["content"] == "Line 8\nSecond line"
+        remove = f"{url}/{comment['id']}"
+        params = {"updated_at": comment["updated_at"]}
+        updated = client.put(url, headers=AUTH, json={**comment, "content": "Corrected"}).json()
+        assert client.delete(remove, headers=AUTH, params=params).status_code == 409
+        params = {"updated_at": updated["updated_at"]}
+        assert client.delete(remove, headers=AUTH, params=params).status_code == 204
+        assert client.delete(remove, headers=AUTH, params=params).status_code == 404
+        remaining = client.get(f"/tasks/{TASK}", headers=AUTH).json()["notes"]
+        assert len(remaining) == 9 and any(n["id"] == original.id for n in remaining)
+
+    def test_remove_only_current_shared_note_and_ignore_replayed_source(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+        from chief_of_staff.storage.projects_repo import ProjectsRepo
+
+        key = ProjectsRepo(db).create("Planning").project_key
+        repo = NotesRepo(db)
+        args = ("project", key, "context", "Old plan", "mail:1", "2026-01-01T00:00:00Z")
+        note = repo.upsert(*args)
+        url = f"/tasks/{TASK}/notes/{note.id}"
+        params = {"updated_at": note.updated_at}
+        assert client.delete(url, headers=AUTH, params=params).status_code == 404
+        db.execute("UPDATE tasks SET project_key = ? WHERE task_key = ?", (key, TASK))
+        assert client.delete(url, headers=AUTH, params=params).status_code == 204
+        repo.upsert(*args)
+        assert repo.for_scope("project", key) == []
+
+    def test_user_can_correct_a_current_task_note(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+
+        original = NotesRepo(db).upsert(
+            "task", TASK, "deadline", "Finish on Wednesday", "mail:1", "2026-12-10T00:00:00Z"
+        )
+
+        response = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": original.id,
+                "content": "Finish on Thursday",
+                "updated_at": original.updated_at,
+            },
+        )
+
+        assert response.status_code == 200
+        first = response.json()
+        assert first["content"] == "Finish on Thursday"
+        assert first["source_ref"] == "user (based on mail:1)"
+        assert first["id"] == original.id
+        assert first["updated_at"] > original.updated_at
+        again = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": original.id,
+                "content": "Finish on Thursday\nConfirm the handoff.",
+                "updated_at": first["updated_at"],
+            },
+        )
+        assert again.status_code == 200
+        assert again.json()["content"] == "Finish on Thursday\nConfirm the handoff."
+        assert again.json()["updated_at"] > first["updated_at"]
+        saved = NotesRepo(db).for_scope("task", TASK)[0]
+        assert saved.content == "Finish on Thursday\nConfirm the handoff."
+        assert saved.source_ref == "user (based on mail:1)"
+
+    def test_note_correction_rejects_a_stale_task_or_project_note(self, client, db):
+        from chief_of_staff.storage.notes_repo import NotesRepo
+        from chief_of_staff.storage.projects_repo import ProjectsRepo
+
+        notes = NotesRepo(db)
+        original = notes.upsert("task", TASK, "deadline", "Finish on Wednesday", "mail:1")
+        edited = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": original.id,
+                "content": "Finish on Thursday",
+                "updated_at": original.updated_at,
+            },
+        ).json()
+        stale = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": original.id,
+                "content": "Finish on Friday",
+                "updated_at": original.updated_at,
+            },
+        )
+        assert stale.status_code == 409
+
+        old_project = ProjectsRepo(db).create("Old project")
+        new_project = ProjectsRepo(db).create("New project")
+        db.execute(
+            "UPDATE tasks SET project_key = ? WHERE task_key = ?", (old_project.project_key, TASK)
+        )
+        stale_project_note = notes.upsert(
+            "project", old_project.project_key, "deadline", "Old date", "mail:2"
+        )
+        db.execute(
+            "UPDATE tasks SET project_key = ? WHERE task_key = ?", (new_project.project_key, TASK)
+        )
+        unavailable = client.put(
+            f"/tasks/{TASK}/notes",
+            headers=AUTH,
+            json={
+                "id": stale_project_note.id,
+                "content": "Wrong task",
+                "updated_at": stale_project_note.updated_at,
+            },
+        )
+        assert unavailable.status_code == 404
+        assert edited["id"] == original.id
+
     @staticmethod
     def _add_task(db, key: str, *, priority: int = 50, status: str = "open") -> None:
         now = isoformat(utc_now())
@@ -600,7 +758,7 @@ class TestTasksOverHttp:
     def test_a_task_carries_its_evidence_and_history(self, client):
         body = client.get(f"/tasks/{TASK}", headers=AUTH).json()
         assert set(body) == {
-            "task", "evidence", "history", "signals", "chain", "review",
+            "task", "evidence", "history", "signals", "chain", "review", "notes",
         }
 
     def test_the_list_says_which_rows_have_a_review(self, client):
@@ -683,12 +841,34 @@ class TestTasksOverHttp:
     def test_a_missing_task_is_a_404(self, client):
         assert client.get("/tasks/nope", headers=AUTH).status_code == 404
 
+    def test_a_task_handle_resolves_case_insensitively_for_read_and_edits(self, client, db):
+        db.execute("UPDATE tasks SET handle = 'D078' WHERE task_key = ?", (TASK,))
+        db.execute(
+            "INSERT INTO task_handle_registry (handle, task_key) VALUES ('D078', ?)", (TASK,)
+        )
+
+        assert client.get("/tasks/d078", headers=AUTH).json()["task"]["task_key"] == TASK
+        changed = client.post("/tasks/D078/status", headers=AUTH, json={"status": "done"})
+        assert changed.status_code == 200
+        assert changed.json()["task"]["task_key"] == TASK
+
 
 class TestStatusAndBriefing:
     def test_no_briefing_yet_is_a_404_with_advice(self, client):
         response = client.get("/briefing", headers=AUTH)
         assert response.status_code == 404
         assert "sync" in response.json()["detail"].lower()
+
+    def test_running_identity_is_authenticated_and_optional(self, client, monkeypatch):
+        monkeypatch.setattr("getpass.getuser", lambda: "sample-user")
+        assert client.get("/status", headers=AUTH).json()["running_as"] == "sample-user"
+        assert "running_as" not in client.get("/health").json()
+
+        def unavailable():
+            raise OSError
+
+        monkeypatch.setattr("getpass.getuser", unavailable)
+        assert client.get("/status", headers=AUTH).json()["running_as"] is None
 
     def test_status_reports_what_the_ui_needs(self, client):
         body = client.get("/status", headers=AUTH).json()
@@ -896,6 +1076,7 @@ class TestCalendarOverHttp:
         rows = client.get("/calendar/events", headers=AUTH).json()
         ids = {r["event_id"] for r in rows}
         assert MINE in ids and THEIRS in ids
+        assert len({r["handle"] for r in rows if r["handle"].startswith("ME")}) == len(rows)
 
     def test_an_event_in_progress_right_now_is_still_listed(self, client, db):
         """A meeting that started ten minutes ago and runs for another twenty

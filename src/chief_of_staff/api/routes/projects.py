@@ -17,6 +17,7 @@ from fastapi import APIRouter, HTTPException, status
 from ...storage.db import transaction
 from ...storage.projects_repo import (
     Project,
+    ProjectCodeError,
     ProjectError,
     ProjectNameError,
     ProjectNotFound,
@@ -39,7 +40,7 @@ router = APIRouter(prefix="/projects", tags=["projects"])
 
 def _http_error(exc: ProjectError) -> HTTPException:
     code = status.HTTP_500_INTERNAL_SERVER_ERROR
-    if isinstance(exc, (ProjectNameError, ProjectOrderError)):
+    if isinstance(exc, (ProjectNameError, ProjectOrderError, ProjectCodeError)):
         code = status.HTTP_422_UNPROCESSABLE_CONTENT
     elif isinstance(exc, ProjectProtected):
         code = status.HTTP_409_CONFLICT
@@ -52,6 +53,8 @@ def _row(project: Project, open_count: int) -> dict[str, Any]:
     return {
         "project_key": project.project_key,
         "name": project.name,
+        "code": project.code,
+        "handle": project.handle,
         "instructions": project.instructions,
         "is_default": project.is_default,
         "position": project.position,
@@ -86,7 +89,7 @@ def create_project(body: ProjectCreate, conn: Db) -> dict[str, Any]:
     repo = ProjectsRepo(conn)
     try:
         with transaction(conn):
-            project = repo.create(body.name, body.instructions)
+            project = repo.create(body.name, body.instructions, body.code)
     except ProjectError as exc:
         raise _http_error(exc) from exc
     return _with_count(repo, project)
@@ -115,7 +118,7 @@ def update_project(project_key: str, body: ProjectUpdate, conn: Db) -> dict[str,
     repo = ProjectsRepo(conn)
     try:
         with transaction(conn):
-            project = repo.update(project_key, body.name, body.instructions)
+            project = repo.update(project_key, body.name, body.instructions, body.code)
     except ProjectError as exc:
         raise _http_error(exc) from exc
     return _with_count(repo, project)

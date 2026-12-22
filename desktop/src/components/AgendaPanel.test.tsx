@@ -94,6 +94,7 @@ function event(overrides: Partial<CalendarEvent> = {}): CalendarEvent {
   nextId += 1;
   const [starts_at, ends_at] = upcomingTimes(15, 15);
   return {
+    handle: "ME001",
     event_id: `evt-${nextId}`,
     subject: `Event ${nextId}`,
     starts_at,
@@ -140,6 +141,14 @@ async function renderAgenda(events: CalendarEvent[]) {
 describe.skipIf(tooCloseToMidnight)(
   "AgendaPanel (skipped too close to local midnight: no room for both a past and an upcoming fixture on today's calendar day)",
   () => {
+    it("shows the meeting ID before the subject and the assigned project on hover", async () => {
+      const [starts_at, ends_at] = upcomingTimes(15, 15);
+      await renderAgenda([event({
+        subject: "Review", handle: "ME123", project_name: "Planning", starts_at, ends_at,
+      })]);
+      expect(screen.getByTitle(/ME123 · Review · Planning/).textContent).toContain("ME123 Review");
+    });
+
     it("renders a finished event, distinguished from an upcoming one", async () => {
       const [pastStart, pastEnd] = pastTimes(-45, 15);
       const [upStart, upEnd] = upcomingTimes(15, 15);

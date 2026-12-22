@@ -199,6 +199,95 @@ def _migrate_below(db, tmp_path, version):
     return migrate(db, before)
 
 
+def test_calendar_handles_backfill_and_survive_refetch(tmp_path):
+    from chief_of_staff.storage.calendar_events import resolve_event_id
+
+    db = connect(tmp_path / "calendar.db")
+    _migrate_below(db, tmp_path, 31)
+    insert = """INSERT INTO items (item_key,source,kind,external_id,cluster_key,
+                title,body,author,content_hash,first_seen_run,last_seen_run,last_seen_at,
+                occurs_at,ends_at,signals_json,raw_json)
+                VALUES (?1,'outlook_calendar','event',?1,'series','Review','','','h',
+                        'r','r','2026-01-01','2026-01-02','2026-01-03','{}','{}')"""
+    db.execute(insert, ("first",))
+    migrate(db)
+    db.execute(insert, ("second",))
+    assert resolve_event_id(db, "me001") == "first"
+    assert resolve_event_id(db, "ME002") == "second"
+    db.execute("DELETE FROM items WHERE item_key='first'")
+    db.execute(insert, ("first",))
+    assert resolve_event_id(db, "ME001") == "first"
+    assert db.execute("SELECT count(*) FROM calendar_events").fetchone()[0] == 2
+
+
+def test_missing_handles_after_upgrade_and_legacy_refresh(tmp_path):
+    import json
+
+    from chief_of_staff.agent.tools.read import get_task
+    from chief_of_staff.api.routes.briefing import list_tasks
+    from chief_of_staff.briefing.collect import collect
+    from chief_of_staff.storage.items_repo import ItemsRepo
+    from chief_of_staff.storage.notes_repo import NotesRepo
+    from chief_of_staff.storage.scopes_repo import ScopesRepo
+    from chief_of_staff.storage.tasks_repo import TasksRepo
+    from chief_of_staff.time_utils import compute_window
+
+    path = tmp_path / "upgrade.db"
+    db = connect(path)
+    _migrate_below(db, tmp_path, 25)
+    insert = """INSERT INTO tasks (task_key, cluster_key, intent, title, title_locked,
+                    status, project_key, created_run, created_at, last_agent_run,
+                    last_refreshed_at, last_evidence_at)
+                VALUES (?1, ?1, 'do', 'User title', 1, ?2, ?3, 'r', 'now', 'r', 'now', 'now')"""
+    db.execute(insert, ("original", "done", None))
+    migrate(db)
+    original = TasksRepo(db).get("original")["handle"]
+    db.execute("UPDATE tasks SET handle = NULL WHERE task_key = 'original'")
+    db.execute(
+        "INSERT INTO projects (project_key, name, created_at, updated_at) "
+        "VALUES ('plan', 'Planning', 'now', 'now')"
+    )
+    db.execute(insert, ("late", "open", "plan"))
+    db.execute(insert, ("other", "dismissed", None))
+    NotesRepo(db).upsert("task", "late", "context", "Keep this note")
+    db.close()
+
+    db = connect(path)
+    assert migrate(db) == []
+    tasks = TasksRepo(db)
+    assert tasks.get("original")["handle"] == original
+    assert tasks.get("original")["status"] == "done"
+    assert tasks.get_by_handle("t001")["handle"] == original
+    late = tasks.get("late")
+    assert late["handle"] and late["project_key"] == "plan" and late["title_locked"]
+    assert tasks.get("other")["handle"] and tasks.get("other")["status"] == "dismissed"
+    assert NotesRepo(db).for_scope("task", "late")[0].content == "Keep this note"
+    assert json.loads(get_task(db, late["handle"].lower()))["task_key"] == "late"
+    assert list_tasks(db, max_age_days=None)[0]["handle"] == late["handle"]
+    project_query = "SELECT handle FROM projects WHERE project_key='plan'"
+    project = db.execute(project_query).fetchone()[0]
+    assert project
+
+    # A second client can still insert after the service has started.
+    legacy = connect(path)
+    legacy.execute(insert, ("unfiled", "open", None))
+    legacy.close()
+    for _ in range(2):
+        collect(
+            compute_window("UTC"), items_repo=ItemsRepo(db), scopes_repo=ScopesRepo(db),
+            tasks_repo=tasks, connectors=[],
+        )
+        assert tasks.get("unfiled")["handle"] and tasks.get("unfiled")["project_key"] is None
+        assert migrate(db) == []
+        assert tasks.get("late")["handle"] == late["handle"]
+        assert db.execute(project_query).fetchone()[0] == project
+        assert db.execute(
+            "SELECT count(*) FROM tasks t JOIN task_handle_registry r "
+            "ON t.task_key=r.task_key AND t.handle=r.handle WHERE r.is_alias=0"
+        ).fetchone()[0] == 4
+    db.close()
+
+
 def test_chat_session_task_applies_over_existing_chats(db, tmp_path):
     """Migration 015 lands on a database that already holds conversations;
     they come through unbound rather than invented a task."""

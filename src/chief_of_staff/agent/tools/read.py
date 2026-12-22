@@ -3,8 +3,8 @@
 
 """What the conversation agent is allowed to know.
 
-Every tool here reads ``cos.db`` and nothing else. The agent never re-fetches
-from Graph, Jira or GitHub, for a reason that matters more than latency: the
+Every lookup uses the local store. Project filing uses a separate authorized callback.
+The agent never re-fetches from Graph, Jira or GitHub. The
 briefing the user is looking at was built from stored items, and an explanation
 assembled from a *fresh* fetch can cite something the briefing never saw.
 "Why is this at the top?" has to be answerable from the same evidence that put
@@ -19,7 +19,7 @@ for:
   payload is more convincing than a short one and costs the user tokens either
   way;
 * nothing here returns an event id in a shape the calendar tools would accept
-  from free text -- ``list_upcoming_events`` returns real ids on purpose, since
+  from free text -- calendar lookups return real ids on purpose, since
   those come from the store and are exactly the set the user has been shown.
 
 The tools are built by a factory rather than declared at module scope because
@@ -31,8 +31,10 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import timedelta
-from typing import Any
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 from langchain_core.tools import BaseTool, tool
 
@@ -41,10 +43,12 @@ from ...errors import UpstreamError
 from ...events import emit
 from ...search import Backend
 from ...search.keyword import columns, row_to_hit
+from ...storage.calendar_events import resolve_event_id
 from ...storage.db import guard
+from ...storage.notes_repo import NotesRepo
 from ...storage.projects_repo import UNFILED_NAME
 from ...storage.reviews_repo import ReviewsRepo
-from ...time_utils import isoformat, utc_now
+from ...time_utils import isoformat, parse_iso, utc_now
 
 # Long enough to explain a task, short enough that fifty of them do not fill a
 # context window -- and short enough that an injected instruction buried in a
@@ -76,13 +80,160 @@ def _row(conn: sqlite3.Connection, sql: str, params: tuple[Any, ...]) -> sqlite3
 
 
 def _project(row: sqlite3.Row) -> dict[str, Any]:
-    """A task's project, read-only: chat can see it but never change it (#158).
-
-    No project is shown as "Unfiled", the same group the task list uses.
-    """
+    """Expose the same project ID the user sees in the task list."""
     if row["project_key"] is None:
         return {"project": {"project_key": None, "name": UNFILED_NAME}}
-    return {"project": {"project_key": row["project_key"], "name": row["project_name"]}}
+    return {
+        "project": {
+            "project_id": row["project_id"],
+            "project_key": row["project_key"],
+            "name": row["project_name"],
+        }
+    }
+
+
+def list_tasks(
+    conn: sqlite3.Connection, limit: int = 20, status: str = "open", keys: list[str] | None = None
+) -> str:
+    """List the user's tasks, highest priority first.
+
+    Args:
+        limit: How many to return, at most 50.
+        status: One of open, done, dismissed, likely_done.
+    """
+    rows = _rows(
+        conn,
+        """
+        SELECT t.task_key, t.handle, t.title, t.intent, t.priority, t.status, t.due_at,
+               t.rank_rationale, t.project_key, p.name AS project_name, p.handle AS project_id
+          FROM board_tasks t
+          LEFT JOIN projects p ON p.project_key = t.project_key
+         WHERE t.status = ? AND t.suppressed = 0
+           AND (?2 IS NULL OR t.task_key IN (SELECT value FROM json_each(?2)))
+         ORDER BY (t.rank_penalty > 0), t.priority DESC, t.last_evidence_at DESC
+         LIMIT ?
+        """,
+        (status, json.dumps(keys) if keys is not None else None, min(max(int(limit), 1), MAX_ROWS)),
+    )
+    return json.dumps(
+        [
+            {
+                "task_key": row["task_key"],
+                "handle": row["handle"],
+                "title": _clip(row["title"], 200),
+                "intent": row["intent"],
+                "priority": row["priority"],
+                "due_at": row["due_at"],
+                "why": _clip(row["rank_rationale"], 200),
+                **_project(row),
+            }
+            for row in rows
+        ]
+    )
+
+
+def get_task(conn: sqlite3.Connection, task_key: str) -> str:
+    """Everything known about one task, including the items that justify it.
+
+    Use this before explaining why a task matters. The `evidence` list is
+    the source material the task was extracted from; cite it rather than
+    describing it from memory.
+
+    For a pull request review, `code_review` is the review this application
+    already wrote after reading the diff. Quote it rather than forming a
+    fresh opinion -- you cannot see the diff from here, and the stored
+    review is what the user is looking at on screen.
+
+    Args:
+        task_key: The task_key or short handle from list_tasks.
+    """
+    row = _row(
+        conn,
+        """
+        SELECT t.*, p.name AS project_name, p.handle AS project_id
+          FROM tasks t
+          LEFT JOIN projects p ON p.project_key = t.project_key
+         WHERE t.task_key = ?1 OR lower(t.handle) = lower(?1)
+            OR t.task_key = (SELECT task_key FROM task_handle_registry WHERE handle = ?1)
+        """,
+        (task_key,),
+    )
+    if row is None:
+        return json.dumps({"error": "No such task."})
+
+    resolved_key = str(row["task_key"])
+    with guard(conn):
+        notes = NotesRepo(conn).relevant(task_key=resolved_key, project_key=row["project_key"])
+
+    review = ReviewsRepo(conn).get(resolved_key)
+
+    evidence = _rows(
+        conn,
+        """
+        SELECT i.item_key, i.source, i.title, i.author, i.url, i.occurs_at,
+               i.created_at, i.body, e.role, e.excerpt
+          FROM task_evidence e
+          JOIN items i ON i.item_key = e.item_key
+         WHERE e.task_key = ?
+         ORDER BY e.role DESC, i.last_seen_at DESC
+        """,
+        (resolved_key,),
+    )
+    return json.dumps(
+        {
+            "task_key": row["task_key"],
+            "handle": row["handle"],
+            "title": row["title"],
+            "detail": _clip(row["detail"], EVIDENCE_SNIPPET),
+            "notes": [
+                {
+                    "scope": n.scope,
+                    "topic": n.topic,
+                    "content": n.content,
+                    "source_ref": n.source_ref,
+                    "source_at": n.source_at,
+                }
+                for n in notes
+            ],
+            "intent": row["intent"],
+            "priority": row["priority"],
+            "status": row["status"],
+            "due_at": row["due_at"],
+            "why": row["rank_rationale"],
+            "edited_by_user": bool(row["user_touched_at"]),
+            **_project(row),
+            # Sent whole rather than clipped: the point of carrying it is
+            # that the model can answer "what did you find in Dana's PR"
+            # accurately, and a review cut off mid-finding would invite it
+            # to finish the sentence itself.
+            "code_review": None
+            if review is None
+            else {
+                "pull_request": review.pr,
+                "url": review.url,
+                "reviewed_at": review.updated_at,
+                "files_reviewed": review.files,
+                "files_omitted": review.files_omitted,
+                "review": review.review_md,
+            },
+            "evidence": [
+                {
+                    "item_key": e["item_key"],
+                    "source": e["source"],
+                    "title": _clip(e["title"], 200),
+                    "from": e["author"],
+                    "url": e["url"],
+                    # Same fallback as search_items: only calendar items
+                    # carry occurs_at, so citing evidence without this
+                    # hands the model a dateless quote to reason about.
+                    "when": e["occurs_at"] or e["created_at"],
+                    "role": e["role"],
+                    "text": _clip(e["excerpt"] or e["body"], EVIDENCE_SNIPPET),
+                }
+                for e in evidence
+            ],
+        }
+    )
 
 
 def build_read_tools(
@@ -92,6 +243,8 @@ def build_read_tools(
     settings: object | None = None,
     base_url: str = "",
     managed_default: bool = False,
+    assign_event: Callable[[str, str], str] | None = None,
+    meeting_matches: set[str] | None = None,
 ) -> list[BaseTool]:
     """Read-only tools over the stored briefing.
 
@@ -125,131 +278,6 @@ def build_read_tools(
     else:
         finder = search.build(search.FALLBACK)
 
-    @tool
-    def list_tasks(limit: int = 20, status: str = "open") -> str:
-        """List the user's tasks, highest priority first.
-
-        Args:
-            limit: How many to return, at most 50.
-            status: One of open, done, dismissed, likely_done.
-        """
-        rows = _rows(
-            conn,
-            """
-            SELECT t.task_key, t.title, t.intent, t.priority, t.status, t.due_at,
-                   t.rank_rationale, t.project_key, p.name AS project_name
-              FROM tasks t
-              LEFT JOIN projects p ON p.project_key = t.project_key
-             WHERE t.status = ? AND t.suppressed = 0
-             ORDER BY t.priority DESC, t.last_evidence_at DESC
-             LIMIT ?
-            """,
-            (status, min(max(int(limit), 1), MAX_ROWS)),
-        )
-        return json.dumps(
-            [
-                {
-                    "task_key": row["task_key"],
-                    "title": _clip(row["title"], 200),
-                    "intent": row["intent"],
-                    "priority": row["priority"],
-                    "due_at": row["due_at"],
-                    "why": _clip(row["rank_rationale"], 200),
-                    **_project(row),
-                }
-                for row in rows
-            ]
-        )
-
-    @tool
-    def get_task(task_key: str) -> str:
-        """Everything known about one task, including the items that justify it.
-
-        Use this before explaining why a task matters. The `evidence` list is
-        the source material the task was extracted from; cite it rather than
-        describing it from memory.
-
-        For a pull request review, `code_review` is the review this application
-        already wrote after reading the diff. Quote it rather than forming a
-        fresh opinion -- you cannot see the diff from here, and the stored
-        review is what the user is looking at on screen.
-
-        Args:
-            task_key: The task_key from list_tasks.
-        """
-        row = _row(
-            conn,
-            """
-            SELECT t.*, p.name AS project_name
-              FROM tasks t
-              LEFT JOIN projects p ON p.project_key = t.project_key
-             WHERE t.task_key = ?
-            """,
-            (task_key,),
-        )
-        if row is None:
-            return json.dumps({"error": "No such task."})
-
-        review = ReviewsRepo(conn).get(task_key)
-
-        evidence = _rows(
-            conn,
-            """
-            SELECT i.item_key, i.source, i.title, i.author, i.url, i.occurs_at,
-                   i.created_at, i.body, e.role, e.excerpt
-              FROM task_evidence e
-              JOIN items i ON i.item_key = e.item_key
-             WHERE e.task_key = ?
-             ORDER BY e.role DESC, i.last_seen_at DESC
-            """,
-            (task_key,),
-        )
-        return json.dumps(
-            {
-                "task_key": row["task_key"],
-                "title": row["title"],
-                "detail": _clip(row["detail"], EVIDENCE_SNIPPET),
-                "intent": row["intent"],
-                "priority": row["priority"],
-                "status": row["status"],
-                "due_at": row["due_at"],
-                "why": row["rank_rationale"],
-                "edited_by_user": bool(row["user_touched_at"]),
-                **_project(row),
-                # Sent whole rather than clipped: the point of carrying it is
-                # that the model can answer "what did you find in Dana's PR"
-                # accurately, and a review cut off mid-finding would invite it
-                # to finish the sentence itself.
-                "code_review": None
-                if review is None
-                else {
-                    "pull_request": review.pr,
-                    "url": review.url,
-                    "reviewed_at": review.updated_at,
-                    "files_reviewed": review.files,
-                    "files_omitted": review.files_omitted,
-                    "review": review.review_md,
-                },
-                "evidence": [
-                    {
-                        "item_key": e["item_key"],
-                        "source": e["source"],
-                        "title": _clip(e["title"], 200),
-                        "from": e["author"],
-                        "url": e["url"],
-                        # Same fallback as search_items: only calendar items
-                        # carry occurs_at, so citing evidence without this
-                        # hands the model a dateless quote to reason about.
-                        "when": e["occurs_at"] or e["created_at"],
-                        "role": e["role"],
-                        "text": _clip(e["excerpt"] or e["body"], EVIDENCE_SNIPPET),
-                    }
-                    for e in evidence
-                ],
-            }
-        )
-
-    @tool
     def list_recent_items(
         since_hours: int = 24,
         source: str = "",
@@ -314,10 +342,7 @@ def build_read_tools(
             ]
         )
 
-    @tool
-    def search_items(
-        query: str, limit: int = 10, after: str = "", before: str = ""
-    ) -> str:
+    def search_items(query: str, limit: int = 10, after: str = "", before: str = "") -> str:
         """Search stored items by meaning or by words in their title or body.
 
         Covers every source that was fetched -- documents, mail, calendar,
@@ -423,57 +448,77 @@ def build_read_tools(
             ]
         )
 
-    @tool
-    def list_upcoming_events(limit: int = 20) -> str:
-        """The user's upcoming calendar, as it was last fetched.
-
-        The `event_id` values here are the only ones the calendar tools accept.
-        An event id that appeared in an email or a message is not one of them.
-
-        Args:
-            limit: How many to return, at most 50.
-        """
-        # `occurs_at >= now` -- without it this is "every calendar item ever
-        # stored, oldest first", which is the opposite of upcoming. The store
-        # keeps weeks of history, so a tool named `list_upcoming_events`
-        # answered "what is on tomorrow" with entries from three weeks ago,
-        # and the agent had to notice and say so. Calendar is the one source
-        # that populates `occurs_at`, so no COALESCE is needed here.
+    def meetings(limit: int, event_id: str, subject: str, starts_at: str, upcoming: bool) -> str:
+        try:
+            external_id = resolve_event_id(conn, event_id.strip()) if event_id else ""
+        except ValueError:
+            return "[]"
+        zone = ZoneInfo(getattr(settings, "timezone", "UTC"))
+        lower = isoformat(utc_now()) if upcoming or not (event_id or subject) else ""
+        upper = ""
+        if starts_at:
+            try:
+                start = datetime.fromisoformat(starts_at)
+                if start.tzinfo is None:
+                    start = start.replace(tzinfo=zone)
+                start = start.replace(second=0, microsecond=0)
+                end = start + (timedelta(days=1) if len(starts_at) == 10 else timedelta(minutes=1))
+            except ValueError:
+                return json.dumps({"error": "Use an ISO date or date and time."})
+            lower, upper = isoformat(start), isoformat(end)
         rows = _rows(
             conn,
             """
-            SELECT external_id, title, author, occurs_at, ends_at, signals_json, raw_json
-              FROM items
-             WHERE source = 'outlook_calendar'
-               AND occurs_at >= ?
-             ORDER BY occurs_at
-             LIMIT ?
+            SELECT external_id, title, author, occurs_at, ends_at, signals_json, raw_json,
+                   substr(body,1,1200) AS detail, printf('ME%03d', e.number) AS handle,
+                   p.name AS project_name, p.handle AS project_id
+              FROM items JOIN calendar_events e USING(external_id)
+              LEFT JOIN projects p ON p.project_key=e.project_key
+             WHERE source='outlook_calendar' AND calendar_deleted=0
+               AND json_extract(raw_json,'$.response') IS NOT 'declined'
+               AND (?1='' OR external_id=?1)
+               AND instr(lower(title), lower(?2)) > 0
+               AND occurs_at >= ?3 AND (?4='' OR occurs_at < ?4)
+             ORDER BY CASE WHEN ?3='' THEN abs(unixepoch(occurs_at)-unixepoch('now')) END,
+                      occurs_at LIMIT ?5
             """,
-            (isoformat(utc_now()), min(max(int(limit), 1), MAX_ROWS)),
+            (external_id, subject.strip(), lower, upper,
+             min(max(limit, 1 if upcoming else 2), MAX_ROWS)),
         )
+        if meeting_matches is not None and not upcoming and not event_id and (subject or starts_at):
+            meeting_matches.update(row["handle"] for row in rows)
+        def display_time(value: str | None) -> str | None:
+            if upcoming or not value:
+                return value
+            return parse_iso(value).astimezone(zone).isoformat()
+
         out = []
         for row in rows:
             raw = json.loads(row["raw_json"] or "{}")
             signals = json.loads(row["signals_json"] or "{}")
-            out.append(
-                {
-                    "event_id": row["external_id"],
-                    "subject": _clip(row["title"], 200),
-                    "organizer": row["author"],
-                    "starts_at": row["occurs_at"],
-                    "ends_at": row["ends_at"],
-                    "you_organise_it": bool(signals.get("i_authored")),
-                    "awaiting_your_response": bool(signals.get("awaiting_me")),
-                    "attendees": list(raw.get("attendees") or ())[:20],
-                    "location": _clip(raw.get("location"), 120),
-                    "cancelled": bool(raw.get("is_cancelled")),
-                    "conflicts_with": raw.get("conflicts_with") or [],
-                }
-            )
+            details = not upcoming and len(rows) == 1
+            out.append({
+                "event_id": row["external_id"] if upcoming else row["handle"],
+                "handle": row["handle"],
+                "subject": _clip(row["title"], 200),
+                "organizer": row["author"],
+                "starts_at": display_time(row["occurs_at"]),
+                "ends_at": display_time(row["ends_at"]),
+                "you_organise_it": bool(signals.get("i_authored")),
+                "awaiting_your_response": bool(signals.get("awaiting_me")),
+                "response": raw.get("response"),
+                "attendees": (raw.get("attendees") or [])[:None if details else 20],
+                "location": _clip(raw.get("location"), 120),
+                "cancelled": bool(raw.get("is_cancelled")),
+                "conflicts_with": raw.get("conflicts_with") or [],
+                "project": row["project_name"] or UNFILED_NAME,
+                "project_id": row["project_id"],
+                **({"details": _clip(row["detail"], 1200)} if details else {}),
+            })
         return json.dumps(out)
 
     @tool
-    def get_latest_briefing() -> str:
+    def briefing(action: Literal["latest"]) -> str:
         """The most recent morning briefing: the narrative and which sources failed."""
         row = _row(conn, "SELECT * FROM briefings ORDER BY created_at DESC LIMIT 1", ())
         if row is None:
@@ -488,7 +533,6 @@ def build_read_tools(
             }
         )
 
-    @tool
     def list_pending_calendar_proposals() -> str:
         """Calendar changes already proposed and waiting on the user's approval.
 
@@ -518,12 +562,46 @@ def build_read_tools(
             ]
         )
 
-    return [
-        list_tasks,
-        get_task,
-        search_items,
-        list_recent_items,
-        list_upcoming_events,
-        get_latest_briefing,
-        list_pending_calendar_proposals,
-    ]
+    @tool
+    def activity(
+        action: Literal["search", "recent"],
+        query: str = "",
+        limit: int | None = None,
+        after: str = "",
+        before: str = "",
+        since_hours: int = 24,
+        source: str = "",
+        author: str = "",
+    ) -> str:
+        """Read synced items. search ranks query matches with optional ISO after/before dates.
+        recent lists the last since_hours newest first, optionally filtered by source or author.
+        Both accept limit. Use recent for everything in a time window.
+        """
+        if action == "recent":
+            if query or after or before:
+                return json.dumps({"error": "Use search for query or date bounds."})
+            return list_recent_items(since_hours, source, author, 30 if limit is None else limit)
+        if not query.strip() or source or author or since_hours != 24:
+            return json.dumps({"error": "Search needs a query. Use recent for source or author."})
+        return search_items(query, 10 if limit is None else limit, after, before)
+
+    @tool
+    def calendar(
+        action: Literal["upcoming", "pending", "find", "assign_project"],
+        limit: int = 20, event_id: str = "", subject: str = "", starts_at: str = "",
+        project_id: str = "",
+    ) -> str:
+        """Find a meeting by ME ID, subject fragment, local YYYY-MM-DD or YYYY-MM-DDTHH:MM.
+        Multiple matches require clarification. Use handle for proposals. upcoming lists
+        meetings, pending lists approvals. assign_project files one meeting locally by
+        event_id and project_id or Unfiled. It does not move the meeting in Outlook.
+        """
+        if action == "pending":
+            return list_pending_calendar_proposals()
+        if action == "assign_project":
+            if assign_event is None or not event_id or not project_id:
+                return json.dumps({"error": "Specify a meeting ID and project."})
+            return assign_event(event_id, project_id)
+        return meetings(limit, event_id, subject, starts_at, action == "upcoming")
+
+    return [activity, calendar, briefing]

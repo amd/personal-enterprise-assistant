@@ -22,10 +22,10 @@ export function listProjects(): Promise<ProjectsResponse> {
   return request<ProjectsResponse>("/projects");
 }
 
-export function createProject(name: string, instructions: string): Promise<ProjectRow> {
+export function createProject(name: string, instructions: string, code?: string): Promise<ProjectRow> {
   return request<ProjectRow>("/projects", {
     method: "POST",
-    body: JSON.stringify({ name, instructions }),
+    body: JSON.stringify({ name, instructions, ...(code ? { code } : {}) }),
   });
 }
 
@@ -33,10 +33,11 @@ export function updateProject(
   projectKey: string,
   name: string,
   instructions: string,
+  code?: string,
 ): Promise<ProjectRow> {
   return request<ProjectRow>(`/projects/${encodeURIComponent(projectKey)}`, {
     method: "PUT",
-    body: JSON.stringify({ name, instructions }),
+    body: JSON.stringify({ name, instructions, ...(code ? { code } : {}) }),
   });
 }
 
@@ -62,7 +63,7 @@ export function deleteProject(projectKey: string): Promise<ProjectDeleteResponse
  * association stage leaves it alone. */
 export function moveTaskToProject(
   taskKey: string,
-  projectKey: string,
+  projectKey: string | null,
 ): Promise<{ task: ProjectTaskRow }> {
   return request<{ task: ProjectTaskRow }>(`/tasks/${taskKey}/edit`, {
     method: "POST",
@@ -81,6 +82,7 @@ export function letModelDecideProject(taskKey: string): Promise<{ task: ProjectT
 export interface ProjectGroup<T extends TaskRow = TaskRow> {
   /** The task's `project_key`, or null for Unfiled. */
   projectKey: string | null;
+  handle?: string;
   title: string;
   /** Highest priority first, as the list renders them. */
   tasks: T[];
@@ -102,7 +104,7 @@ export function groupTasksByProject<T extends TaskRow>(
   tasks: readonly T[],
   projects?: readonly ProjectRow[],
 ): ProjectGroup<T>[] {
-  const names = new Map((projects ?? []).map((p) => [p.project_key, p.name]));
+  const byProject = new Map((projects ?? []).map((p) => [p.project_key, p]));
   const sorted = [...tasks].sort((a, b) => b.priority - a.priority);
 
   const byKey = new Map<string | null, T[]>();
@@ -115,10 +117,11 @@ export function groupTasksByProject<T extends TaskRow>(
 
   const groups: ProjectGroup<T>[] = [...byKey.entries()].map(([projectKey, rows]) => ({
     projectKey,
+    handle: projectKey ? byProject.get(projectKey)?.handle : undefined,
     title:
       projectKey === null
         ? UNFILED_LABEL
-        : (names.get(projectKey) ??
+        : (byProject.get(projectKey)?.name ??
           (projectKey === ADMINISTRATIVE_KEY ? "Administrative" : projectKey)),
     tasks: rows,
   }));

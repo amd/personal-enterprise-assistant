@@ -48,6 +48,8 @@ function project(key: string, name: string, extra: Partial<ProjectRow> = {}): Pr
   return {
     project_key: key,
     name,
+    handle: key === "administrative" ? "8HR3" : key === "lemonade" ? "7Q2M" : "K9P6",
+    code: key.slice(0, 1).toUpperCase(),
     instructions: "",
     is_default: false,
     position: 0,
@@ -82,6 +84,7 @@ describe("ProjectsSection", () => {
     const admin = await screen.findByRole("listitem", { name: "Administrative" });
 
     expect(within(admin).getByText(ADMIN_INSTRUCTIONS)).toBeTruthy();
+    expect(within(admin).getByLabelText("Project ID 8HR3")).toBeTruthy();
     expect(within(admin).getByText(ADMINISTRATIVE_LOCKED)).toBeTruthy();
     expect(within(admin).queryByRole("button")).toBeNull();
     expect(screen.queryByRole("button", { name: /Edit Administrative|Delete Administrative/ })).toBeNull();
@@ -112,6 +115,7 @@ describe("ProjectsSection", () => {
     renderWithClient(<ProjectsSection />);
     fireEvent.click(await screen.findByRole("button", { name: /New project/ }));
 
+    expect(screen.queryByLabelText("Project code")).toBeNull();
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "ROCm" } });
     fireEvent.change(screen.getByLabelText("Instructions"), { target: { value: "GPU stack" } });
     fireEvent.click(screen.getByRole("button", { name: "Create" }));

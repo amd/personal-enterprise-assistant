@@ -147,6 +147,20 @@ class ItemsRepo:
         )
         return frozenset(str(row["scope"]).upper() for row in rows)
 
+    def recent_messages(self, cluster: str, item: Item) -> list[tuple[bool, str]]:
+        """Include earlier syncs from this account's thread, in source order."""
+        return [
+            (bool(row["mine"]), row["body"] or "")
+            for row in self._conn.execute(
+                """SELECT json_extract(signals_json, '$.i_authored') AS mine,
+                          substr(body, 1, 1500) AS body FROM items
+                    WHERE cluster_key=? AND source=? AND thread_key=?
+                    ORDER BY julianday(coalesce(updated_at,created_at)) DESC, item_key DESC
+                    LIMIT 8""",
+                (cluster, item.source, item.thread_key),
+            )
+        ]
+
     def get(self, item_key: str) -> sqlite3.Row | None:
         cursor = self._conn.execute("SELECT * FROM items WHERE item_key = ?", (item_key,))
         row: sqlite3.Row | None = cursor.fetchone()

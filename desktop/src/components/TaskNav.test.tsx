@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { renderWithClient } from "../test/renderWithClient";
 import { TaskNav } from "./TaskNav";
 import { api } from "../lib/api";
@@ -22,7 +22,15 @@ vi.mock("../lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../lib/api")>();
   return {
     ...actual,
-    api: { ...actual.api, tasks: vi.fn(), models: vi.fn(), usage: vi.fn() },
+    api: {
+      ...actual.api,
+      tasks: vi.fn(),
+      task: vi.fn(() => new Promise(() => {})),
+      models: vi.fn(),
+      usage: vi.fn(),
+      chatRetention: vi.fn(),
+      setChatRetention: vi.fn(),
+    },
   };
 });
 // `TaskGroups` groups by project, so it mounts `useProjects` too.
@@ -58,6 +66,8 @@ beforeEach(() => {
   vi.mocked(listProjects).mockResolvedValue({ projects: [] } as never);
   vi.mocked(api.models).mockRejectedValue(new Error("not under test"));
   vi.mocked(api.usage).mockRejectedValue(new Error("not under test"));
+  vi.mocked(api.chatRetention).mockResolvedValue({ enabled: false, limit: 50 });
+  vi.mocked(api.setChatRetention).mockResolvedValue({ enabled: true, limit: 50 });
 });
 
 // Demo mode is backed by `localStorage`, which survives a render teardown.
@@ -139,8 +149,44 @@ describe("TaskNav: the collapsible rail", () => {
     expect(vi.mocked(api.usage)).not.toHaveBeenCalled();
   });
 });
+
+describe("TaskNav: Chats", () => {
+  it("keeps chat history separate from tasks and explains destructive retention before enabling it", async () => {
+    const openThread = vi.fn();
+    const newChat = vi.fn();
+    renderNav({
+      sessions: [{
+        thread_id: "thread-1",
+        title: "Dashboard follow-up",
+        title_locked: false,
+        task_key: null,
+        created_at: "2026-12-17T10:00:00Z",
+        updated_at: "2026-12-17T10:05:00Z",
+      }] as never,
+      activeThreadId: "thread-1",
+      onOpenThread: openThread,
+      onNewChat: newChat,
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "Chats" }));
+    expect(await screen.findByRole("button", { name: "New chat" })).toBeTruthy();
+    expect(screen.getByText("Dashboard follow-up")).toBeTruthy();
+    expect(screen.getByText(/permanently deletes all but the 50 newest chats now/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Dashboard follow-up/ }));
+    expect(openThread).toHaveBeenCalledWith("thread-1");
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(newChat).toHaveBeenCalledOnce();
+
+    const enable = screen.getByRole("button", { name: "Enable recent-chat retention" }) as HTMLButtonElement;
+    await waitFor(() => expect(enable.disabled).toBe(false));
+    await act(async () => { fireEvent.click(enable); });
+    await waitFor(() => expect(api.setChatRetention).toHaveBeenCalledWith(true));
+    expect(await screen.findByText(/keeps the 50 newest chats/i)).toBeTruthy();
+  });
+});
 describe("TaskNav: the open task list", () => {
-  it("opens a task's chat on click, and marks the active row", async () => {
+  it("requests task expansion and marks the active row", async () => {
     const onOpenTask = vi.fn();
     renderNav({ onOpenTask, activeTaskKey: "k-2" });
 

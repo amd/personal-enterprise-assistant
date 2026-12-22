@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { describe, it, expect, vi } from "vitest";
-import { act, render, screen, fireEvent, within, waitFor } from "@testing-library/react";
+import { act, screen, fireEvent, within, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import pkg from "../../../package.json";
 import { DEMO_MODE_KEY } from "../../hooks/useDemoMode";
@@ -13,11 +13,22 @@ import { AboutSection, SettingsView } from "./SettingsView";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
+// Keep status refreshes off the native bridge used by the support log tests.
+vi.spyOn(api, "status").mockRejectedValue(new Error("Offline"));
+
 describe("AboutSection", () => {
+  it.each([
+    { running_as: "sample-user", label: "Chief of Staff is running for sample-user" },
+    { running_as: null, label: "Account unavailable" },
+  ])("shows the running account or a fallback for $running_as", ({ running_as, label }) => {
+    renderWithClient(<AboutSection />, [[["status"], { running_as }]]);
+    expect(screen.getByText(label)).toBeTruthy();
+  });
+
   // The reason the section exists: a release has to be identifiable from
   // inside the app, by someone reading it back over a call.
   it("names the app and the version it is running", () => {
-    render(<AboutSection />);
+    renderWithClient(<AboutSection />);
 
     const version = screen.getByText(pkg.version);
     expect(version.parentElement?.textContent).toBe(`Chief of Staff ${pkg.version}`);
@@ -27,7 +38,7 @@ describe("AboutSection", () => {
   // Not a literal in the component: the release bumps five files, and a
   // hand-written sixth is the one that would go stale.
   it("takes the version from the build rather than a literal", () => {
-    render(<AboutSection />);
+    renderWithClient(<AboutSection />);
 
     expect(screen.getByText(new RegExp(`\\b${pkg.version.replace(/\./g, "\\.")}\\b`))).toBeTruthy();
   });
@@ -38,7 +49,7 @@ describe("SettingsView", () => {
   it("selects the actual service log path for attaching without Explorer", async () => {
     const path = "C:\\Example Folder\\logs\\cos.log";
     vi.mocked(invoke).mockResolvedValueOnce(path);
-    render(<AboutSection />);
+    renderWithClient(<AboutSection />);
     const field = await screen.findByDisplayValue<HTMLInputElement>(path);
     fireEvent.click(field);
     expect(field.readOnly).toBe(true);
@@ -48,7 +59,7 @@ describe("SettingsView", () => {
 
   it("opens the live log directly without exporting a copy", async () => {
     vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce(true);
-    render(<AboutSection />);
+    renderWithClient(<AboutSection />);
     expect(screen.queryByRole("button", { name: /Export support logs/ })).toBeNull();
     expect(screen.getByDisplayValue(/cos\.log/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Open log file" }));
@@ -63,7 +74,7 @@ describe("SettingsView", () => {
 
   it("selects the live log in Explorer while keeping the editor available", async () => {
     vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce(true);
-    render(<AboutSection />);
+    renderWithClient(<AboutSection />);
     fireEvent.click(screen.getByRole("button", { name: "Show in File Explorer" }));
     expect(invoke).toHaveBeenCalledWith("reveal_service_log");
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Open log file" }).disabled).toBe(false);
@@ -79,7 +90,7 @@ describe("SettingsView", () => {
     vi.useFakeTimers();
     try {
       vi.mocked(invoke).mockResolvedValueOnce(null).mockResolvedValueOnce(true);
-      render(<AboutSection />);
+      renderWithClient(<AboutSection />);
       const button = screen.getByRole<HTMLButtonElement>("button", { name: label });
       fireEvent.click(button);
       expect(button.textContent).toBe(label);
@@ -100,7 +111,7 @@ describe("SettingsView", () => {
       vi.mocked(invoke).mockResolvedValueOnce(null)
         .mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }))
         .mockResolvedValueOnce(true);
-      render(<AboutSection />);
+      renderWithClient(<AboutSection />);
       const button = screen.getByRole<HTMLButtonElement>("button", { name: "Show in File Explorer" });
       fireEvent.click(button);
       await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
@@ -119,7 +130,7 @@ describe("SettingsView", () => {
     try {
       let finish!: (found: boolean) => void;
       vi.mocked(invoke).mockResolvedValueOnce(null).mockReturnValueOnce(new Promise<boolean>((resolve) => { finish = resolve; }));
-      render(<AboutSection />);
+      renderWithClient(<AboutSection />);
       const show = screen.getByRole<HTMLButtonElement>("button", { name: "Open log file" });
       fireEvent.click(show);
       expect(show.disabled).toBe(true);
@@ -140,7 +151,7 @@ describe("SettingsView", () => {
 
   it("keeps the log location visible if the editor fails to launch", async () => {
     vi.mocked(invoke).mockResolvedValueOnce(null).mockRejectedValueOnce(new Error("unavailable"));
-    render(<AboutSection />);
+    renderWithClient(<AboutSection />);
     fireEvent.click(screen.getByRole("button", { name: "Open log file" }));
     expect((await screen.findByRole("alert")).textContent).toMatch(/live service log/);
     expect(screen.getByDisplayValue(/cos\.log/)).toBeTruthy();

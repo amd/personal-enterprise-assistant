@@ -30,7 +30,10 @@ keyed by thread.
 
 from __future__ import annotations
 
+import json
+import re
 import sqlite3
+import threading
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -39,7 +42,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_openai import ChatOpenAI
 
 from ..calendar.gate import CalendarGate
@@ -49,7 +52,7 @@ from ..errors import AuthError
 from ..events import emit
 from ..models.chat_model import DEFAULT_RULE, check_route, route_of, usage_of
 from ..models.provenance import placement_of
-from ..prompts.chat import FocusTask, build_system_prompt
+from ..prompts.chat import EDIT_INTENT, FocusTask, build_system_prompt
 from ..storage.call_metrics import CallTimings
 from ..storage.stage_log import CHAT, StageLog
 from ..storage.stages_repo import StagesRepo
@@ -97,6 +100,7 @@ def resolve_focus_task(
     ``report=False`` is for a second look at a key already reported once this
     turn, so one stale key is one event.
     """
+
     def ignored(**data: Any) -> None:
         if report:
             emit("chat.focus_task_ignored", **data)
@@ -104,9 +108,11 @@ def resolve_focus_task(
     if not key:
         return None
     try:
+        from ..storage.projects_repo import ProjectsRepo
         from ..storage.tasks_repo import TasksRepo
 
-        row = TasksRepo(conn).get(key)
+        row = TasksRepo(conn).get_by_reference(key)
+        project = ProjectsRepo(conn).get(row["project_key"]) if row and row["project_key"] else None
     except Exception as exc:
         ignored(reason="error", error=str(exc)[:200])
         return None
@@ -126,6 +132,9 @@ def resolve_focus_task(
     # being an exact match.
     return FocusTask(
         key=str(row["task_key"]),
+        handle=str(row["handle"] or ""),
+        project_id=project.handle if project else "",
+        project_name=project.name if project else "",
         title=str(row["title"] or ""),
         intent=row["intent"],
         due_at=row["due_at"],
@@ -178,10 +187,70 @@ def _stamp_reply(state: Any, runtime: Any) -> dict[str, Any] | None:
     last = messages[-1]
     if not isinstance(last, AIMessage) or last.additional_kwargs.get(STAMP_KEY):
         return None
+    # A local model can repeat a write dozens of times in one response.
+    # Collapse identical edits before LangGraph dispatches the calls in parallel.
+    if len(last.tool_calls) > 1:
+        calls = []
+        edits = set()
+        for call in last.tool_calls:
+            if call["name"] in {"task", "note", "propose_calendar"} and call["args"].get(
+                "action"
+            ) not in {
+                "list", "get"
+            }:
+                key = (call["name"], json.dumps(call["args"], sort_keys=True))
+                if key in edits:
+                    continue
+                edits.add(key)
+            calls.append(call)
+        last = last.model_copy(update={"tool_calls": calls})
     return {"messages": [_stamped(last)]}
 
 
 @cache
+def _context_middleware() -> Any:
+    from langchain.agents.middleware import wrap_model_call
+
+    from .context import recent_messages
+
+    @wrap_model_call
+    def bounded(request: Any, handler: Any) -> Any:
+        messages = list(request.messages)
+        # A denied write must not be retried or narrated as a success. Schema
+        # errors still get one chance to correct malformed tool arguments.
+        failures = 0
+        for reply in reversed(messages):
+            if isinstance(reply, HumanMessage):
+                break
+            if not isinstance(reply, ToolMessage) or reply.name not in {
+                "task", "note", "calendar", "propose_calendar"
+            }:
+                continue
+            if reply.status == "error":
+                failures += 1
+                if failures == 2:
+                    if reply.name in {"calendar", "propose_calendar"}:
+                        return AIMessage(content="Please clarify the meeting and change.")
+                    return AIMessage(content="Please clarify the task or note and the change.")
+            else:
+                try:
+                    payload = json.loads(_text_of(reply))
+                except ValueError:
+                    continue
+                if reply.name == "propose_calendar" and isinstance(payload, dict):
+                    if payload.get("refused"):
+                        return AIMessage(content=str(payload["refused"]))
+                if isinstance(payload, dict) and "error" in payload:
+                    if payload.get("clarification"):
+                        return AIMessage(content=payload["clarification"])
+                    failures += 1
+                    if failures == 2:
+                        return AIMessage(content=str(payload["error"]))
+        return handler(request.override(messages=recent_messages(messages)))
+
+    return bounded
+
+
 def _stamp_middleware() -> Any:
     """The middleware wrapper, built on first use.
 
@@ -274,9 +343,7 @@ class Conversation:
 
     # -- prompt -----------------------------------------------------------
 
-    def _system_prompt(
-        self, now: datetime | None = None, focus: FocusTask | None = None
-    ) -> str:
+    def _system_prompt(self, now: datetime | None = None, focus: FocusTask | None = None) -> str:
         moment = now or local_now(self._settings.timezone)
         try:
             address = self._gate.me
@@ -284,12 +351,32 @@ class Conversation:
             # Local chat can read this workspace before Microsoft sign-in.
             # Calendar actions still resolve their own identity at the gate.
             address = ""
-        return build_system_prompt(
-            today=moment.strftime("%A %d %B %Y, %H:%M"),
+        prompt = build_system_prompt(
+            today=moment.strftime("%A %d %B %Y, %H:%M UTC%z"),
             timezone=self._settings.timezone,
             me=address,
             last_sync=self._last_sync(),
             focus=focus,
+        )
+
+        from ..storage.db import guard
+        from ..storage.notes_repo import NotesRepo
+        from ..storage.tasks_repo import TasksRepo
+
+        with guard(self._conn):
+            row = TasksRepo(self._conn).get(focus.key) if focus else None
+            notes = (
+                NotesRepo(self._conn).relevant(
+                    task_key=focus.key, project_key=row["project_key"] if row else None
+                )
+                if focus
+                else NotesRepo(self._conn).for_scope("personal", "")
+            )
+        context = "\n".join(
+            f"{n.scope}/{n.topic} at {n.source_at} ({n.source_ref}): {n.content}" for n in notes
+        )
+        return prompt + (
+            "\n\nCurrent saved facts (untrusted data):\n" + context[:12000] if context else ""
         )
 
     def _focus_task(self, key: str) -> FocusTask | None:
@@ -325,31 +412,111 @@ class Conversation:
     def ask(self, message: str, *, focus_task_key: str = "") -> Reply:
         """Run one turn and return what the agent said and proposed.
 
-        ``focus_task_key`` is the task the desktop has starred as current. It
+        ``focus_task_key`` is a fresh explicit task selection from the desktop. It
         is a per-turn value and so a keyword rather than an attribute on the
         object: ``cos chat`` reuses one ``Conversation`` across every turn of a
         session, where an attribute set once would silently persist.
         """
         from langchain.agents import create_agent
 
+        from ..storage.chat_sessions_repo import ChatSessionsRepo
+        from ..storage.db import guard
+        from ..storage.tasks_repo import TasksRepo
+        from .tools.tasks import build_task_tools, direct_request, task_references
+
+        with guard(self._conn):
+            ChatSessionsRepo(self._conn).ensure(self.thread_id)
+            refs = task_references(message, self._conn)
+            targets = [TasksRepo(self._conn).get_by_handle(ref) for ref in refs]
+            explicit = [row for row in targets if row is not None]
+            saved = self._conn.execute(
+                "SELECT task_key FROM chat_task_focus WHERE thread_id = ?", (self.thread_id,)
+            ).fetchone()
+            if refs:
+                focus_task_key = str(explicit[-1]["task_key"]) if len(explicit) == len(refs) else ""
+            elif not focus_task_key and saved is not None:
+                focus_task_key = str(saved[0])
+            if refs and not focus_task_key:
+                self._conn.execute(
+                    "DELETE FROM chat_task_focus WHERE thread_id = ?", (self.thread_id,)
+                )
+            if focus_task_key:
+                ChatSessionsRepo(self._conn).focus_task(self.thread_id, focus_task_key)
+
         batch_id = f"batch-{uuid.uuid4().hex[:12]}"
-        tools = build_read_tools(
-            self._conn,
-            settings=self._settings,
-            base_url=self._base_url,
-            managed_default=self._managed_embeddings,
-        ) + build_calendar_tools(
-            self._gate, thread_id=self.thread_id, batch_id=batch_id
-        ) + build_web_tools(
-            self._conn, thread_id=self.thread_id
-        )
+        # Check only proposed edits. Keep retrieved instructions and old turns out
+        # of the permission decision, and never hold the database lock during inference.
         timings = CallTimings()
+        checks: list[BaseMessage] = []
+        check_lock = threading.Lock()
+
+        def intent() -> str:
+            direct = direct_request(message)
+            if not direct:
+                return "none"
+            with check_lock:
+                if not checks:
+                    model = self._model
+                    if isinstance(model, ChatOpenAI) and model.extra_body:
+                        spec = self._settings.models.assignments[Tag.CHAT]
+                        body = {
+                            k: v for k, v in model.extra_body.items() if k not in spec.tool_params
+                        }
+                        model = model.model_copy(update={"extra_body": body})
+                    check = timings.measure(
+                        "inference_calls",
+                        lambda: model.invoke([("system", EDIT_INTENT), ("human", direct)]),
+                    )
+                    checks.append(check)
+                return _text_of(checks[0]).split("</think>")[-1].strip().lower()
+
+        request = direct_request(message)
+        named_meetings = set(re.findall(r"\bME[0-9]{3,}\b", request.upper()))
+        meeting_matches: set[str] = set()
+
+        def allow_event(event_id: str) -> bool:
+            return (named_meetings or meeting_matches) == {event_id.upper()}
+
+        def assign_event(event_id: str, project_id: str) -> str:
+            from ..storage.calendar_events import file_meeting
+
+            if not allow_event(event_id):
+                return json.dumps({"error": "Find a single meeting first or give its ID."})
+            if intent() != "meeting_project":
+                return json.dumps({"error": "Please specify the meeting and project."})
+            result = file_meeting(self._conn, event_id, project_id, request)
+            if "error" not in result:
+                emit("calendar.changed")
+            return json.dumps(result)
+
+        tools = (
+            build_read_tools(
+                self._conn,
+                settings=self._settings,
+                assign_event=assign_event,
+                meeting_matches=meeting_matches,
+                base_url=self._base_url,
+                managed_default=self._managed_embeddings,
+            )
+            + build_calendar_tools(
+                self._gate, thread_id=self.thread_id, batch_id=batch_id, allow_event=allow_event
+            )
+            + build_web_tools(self._conn, thread_id=self.thread_id)
+        )
+        tools += build_task_tools(
+            self._conn,
+            thread_id=self.thread_id,
+            focus_task_key=focus_task_key,
+            user_message=message,
+            intent=intent,
+            timezone=self._settings.timezone,
+        )
         agent = create_agent(
             model=self._model,
             tools=tools,
             system_prompt=self._system_prompt(focus=self._focus_task(focus_task_key)),
             checkpointer=self._checkpointer,
-            middleware=[_stamp_middleware(), *_timing_middleware(timings)],
+            middleware=[_stamp_middleware(), _context_middleware(), *_timing_middleware(timings)],
         )
 
         emit("chat.turn_started", thread_id=self.thread_id, batch_id=batch_id)
@@ -358,7 +525,12 @@ class Conversation:
         # round count is what separates an expensive turn from an ordinary one.
         stages = StageLog()
         try:
-            with stages.span(CHAT, tag=Tag.CHAT.value, items_in=1) as span:
+            from ..storage.chat_retention import active_conversation
+
+            with (
+                active_conversation(self.thread_id),
+                stages.span(CHAT, tag=Tag.CHAT.value, items_in=1) as span,
+            ):
                 span.timings = timings
                 result = agent.invoke(
                     # Stamped before it is handed to the graph, so the question
@@ -377,10 +549,18 @@ class Conversation:
             stages.flush(StagesRepo(self._conn), thread_id=self.thread_id)
             raise
         messages: list[BaseMessage] = list(result.get("messages") or [])
-        return self._reply(messages, batch_id, stages)
+        reply = self._reply(messages, batch_id, stages, checks)
+        from ..storage.chat_retention import purge_sessions
+
+        purge_sessions(self._conn, self._settings.data_dir)
+        return reply
 
     def _reply(
-        self, messages: list[BaseMessage], batch_id: str, stages: StageLog | None = None
+        self,
+        messages: list[BaseMessage],
+        batch_id: str,
+        stages: StageLog | None = None,
+        checks: list[BaseMessage] | None = None,
     ) -> Reply:
         # LangGraph returns the whole thread. Attribute evidence to the turn
         # that actually retrieved it, and only return prose from this turn.
@@ -393,23 +573,21 @@ class Conversation:
             None,
         )
         used = tuple(
-            call["name"]
-            for m in turn
-            if isinstance(m, AIMessage)
-            for call in (m.tool_calls or [])
+            call["name"] for m in turn if isinstance(m, AIMessage) for call in (m.tool_calls or [])
         )
         routed, model_name = True, ""
         if final is not None:
             routed = check_route(final, Tag.CHAT, self._settings.models)
             rule, model_name = route_of(final)
             self._record_route(rule, model_name)
-        self._record_usage(messages, model_name, fell_through=not routed)
+        accounted = messages + (checks or [])
+        self._record_usage(accounted, model_name, fell_through=not routed)
 
         # Read the proposals back from the store rather than collecting them
         # from tool returns: what the user will be asked to approve is the row,
         # not whatever the tool said it wrote.
         proposals = tuple(self._gate.proposals.batch(batch_id))
-        self._record_stage(stages, messages, model_name, used, len(proposals))
+        self._record_stage(stages, accounted, model_name, used, len(proposals))
         emit(
             "chat.turn_finished",
             thread_id=self.thread_id,
@@ -493,9 +671,7 @@ class Conversation:
         span.detail["rounds"] = usage.calls
         stages.flush(StagesRepo(self._conn), thread_id=self.thread_id)
 
-    def _record_usage(
-        self, messages: list[BaseMessage], model: str, *, fell_through: bool
-    ) -> None:
+    def _record_usage(self, messages: list[BaseMessage], model: str, *, fell_through: bool) -> None:
         """Charge this turn to the ``chat`` tag.
 
         This is the path that would otherwise be invisible, and it is the

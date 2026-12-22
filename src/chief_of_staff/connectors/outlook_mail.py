@@ -33,7 +33,7 @@ from .base import (
     Signals,
 )
 from .registry import register
-from .text import clean_text, mentions_deadline
+from .text import clean_text, contribution, mentions_deadline
 
 SOURCE = "outlook_mail"
 
@@ -224,38 +224,48 @@ class OutlookMailConnector:
 
     def fetch(self, ctx: FetchContext) -> FetchResult:
         start = ctx.window.start.astimezone().isoformat()
-        messages = self._client.paged(
-            "/me/mailFolders/inbox/messages",
-            params={
-                "$select": SELECT,
-                "$orderby": "receivedDateTime desc",
-                "$filter": f"receivedDateTime ge {ctx.window.start.strftime('%Y-%m-%dT%H:%M:%SZ')}",
-                # Smaller pages than the preview-only version used: each message
-                # now carries its full body, so a 50-item page is a large response.
-                "$top": "25",
-            },
-            extra_headers=PREFER_TEXT,
-            max_items=ctx.max_items,
-        )
-
         items: list[Item] = []
-        filtered = 0
-        for message in messages:
-            if message.get("isDraft"):
-                continue
-            sender = _address(message.get("from"))
-            subject = message.get("subject") or "(no subject)"
-            if is_noise(sender, subject):
-                filtered += 1
-                continue
-            items.append(self._to_item(message, ctx, sender, subject))
+        fetched = filtered = 0
+        error = ""
+        for folder, stamp in (("inbox", "receivedDateTime"), ("sentitems", "sentDateTime")):
+            try:
+                messages = self._client.paged(
+                    f"/me/mailFolders/{folder}/messages",
+                    params={
+                        "$select": SELECT,
+                        "$orderby": f"{stamp} desc",
+                        "$filter": f"{stamp} ge {ctx.window.start.strftime('%Y-%m-%dT%H:%M:%SZ')}",
+                        "$top": "25",
+                    },
+                    extra_headers=PREFER_TEXT,
+                    max_items=ctx.max_items,
+                )
+            except CosError:
+                if folder == "inbox":
+                    raise
+                error = "Sent Items unavailable. Replies may be missing."
+                break
+            fetched += len(messages)
+            for message in messages:
+                if message.get("isDraft"):
+                    continue
+                sender = _address(message.get("from"))
+                subject = message.get("subject") or "(no subject)"
+                if is_noise(sender, subject):
+                    filtered += 1
+                    continue
+                items.append(self._to_item(message, ctx, sender, subject, folder=folder))
 
+        # Both folders share the caller's cap. Preserve the newest evidence
+        # even when a busy Inbox would otherwise crowd out every sent reply.
+        items.sort(key=lambda item: item.created_at or ctx.window.start, reverse=True)
         return FetchResult(
             source=SOURCE,
-            items=items,
-            outcome=Outcome.OK,
+            items=items[:ctx.max_items],
+            outcome=Outcome.PARTIAL if error else Outcome.OK,
+            error=error,
             stats={
-                "fetched": len(messages),
+                "fetched": fetched,
                 "filtered_noise": filtered,
                 "window_start": start,
             },
@@ -264,21 +274,22 @@ class OutlookMailConnector:
     # -- mapping ----------------------------------------------------------
 
     def _to_item(
-        self, message: dict[str, Any], ctx: FetchContext, sender: str, subject: str
+        self, message: dict[str, Any], ctx: FetchContext, sender: str, subject: str,
+        *, folder: str = "inbox",
     ) -> Item:
         to_addresses = [_address(r) for r in message.get("toRecipients", [])]
         cc_addresses = [_address(r) for r in message.get("ccRecipients", [])]
         received: datetime | None = None
-        if stamp := message.get("receivedDateTime"):
+        if stamp := message.get("sentDateTime" if folder == "sentitems" else "receivedDateTime"):
             received = parse_iso(stamp)
 
         # Prefer the real body; fall back to the preview if Graph omitted it
         # (drafts and some item types return an empty body).
         raw_body = (message.get("body") or {}).get("content") or ""
         body = clean_text(raw_body) or clean_text(message.get("bodyPreview", ""))
-        preview = body[:PREVIEW_CHARS]
+        preview = contribution(body)[:PREVIEW_CHARS]
         me = ctx.me.lower()
-        i_authored = sender == me
+        i_authored = bool(me) and sender == me
 
         is_bulk = len(to_addresses) + len(cc_addresses) > BULK_RECIPIENT_THRESHOLD
 
@@ -305,7 +316,7 @@ class OutlookMailConnector:
             url=message.get("webLink", ""),
             body=body[:BODY_CHARS],
             author=sender,
-            scope="inbox",
+            scope=folder,
             created_at=received,
             updated_at=received,
             thread_key=message.get("conversationId") or None,

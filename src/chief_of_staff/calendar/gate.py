@@ -44,17 +44,32 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from urllib.parse import quote
 
 from ..config import Settings, get_settings
+from ..connectors.base import FetchContext
+from ..connectors.outlook_calendar import PREFER, SELECT, OutlookCalendarConnector
+from ..dedupe.identity import cluster_items
 from ..errors import ApprovalRequired, NotOrganizer, ProposalRejected, UnknownEvent
 from ..events import emit
 from ..integrations.graph.client import GraphClient
 from ..storage.db import guard
-from ..time_utils import parse_iso, utc_now
-from .args import Action, Args, CancelArgs, CreateArgs, UpdateArgs, build, canonical_json
+from ..storage.items_repo import ItemsRepo
+from ..time_utils import compute_window, isoformat, parse_iso, utc_now
+from .args import (
+    Action,
+    Args,
+    CancelArgs,
+    CreateArgs,
+    EventSnapshot,
+    ResponseArgs,
+    UpdateArgs,
+    build,
+    canonical_json,
+)
 from .preview import build_preview, local
 from .proposals import (
     APPLIED,
@@ -115,7 +130,7 @@ def _create_event(client: GraphClient, args: CreateArgs) -> dict[str, Any]:
             {"emailAddress": {"address": address}, "type": "required"}
             for address in args.attendees
         ]
-    result = client.request("POST", "/me/events", json_body=body)
+    result = client.request("POST", "/me/events", json_body=body, extra_headers=PREFER)
     return dict(result or {})
 
 
@@ -130,7 +145,7 @@ def _update_event(client: GraphClient, args: UpdateArgs) -> dict[str, Any]:
     if args.starts_at is not None and args.ends_at is not None:
         body["start"] = _utc_slot(args.starts_at)
         body["end"] = _utc_slot(args.ends_at)
-    result = client.request("PATCH", _path(args.event_id), json_body=body)
+    result = client.request("PATCH", _path(args.event_id), json_body=body, extra_headers=PREFER)
     return dict(result or {})
 
 
@@ -143,10 +158,30 @@ def _cancel_event(client: GraphClient, args: CancelArgs) -> dict[str, Any]:
     return dict(result or {})
 
 
+def _respond_event(client: GraphClient, args: ResponseArgs) -> dict[str, Any]:
+    suffix = {
+        "accept": "/accept",
+        "tentative": "/tentativelyAccept",
+        "decline": "/decline",
+    }[args.response]
+    # Graph may answer 202 without a body. ``sendResponse`` is deliberately
+    # always true: an RSVP that silently changes only the local calendar is
+    # not what the approval preview promises.
+    result = client.request(
+        "POST",
+        _path(args.event_id, suffix),
+        json_body={"comment": args.comment, "sendResponse": True},
+    )
+    return dict(result or {})
+
+
 _WRITERS = {
     Action.CREATE: _create_event,
     Action.UPDATE: _update_event,
     Action.CANCEL: _cancel_event,
+    Action.ACCEPT: _respond_event,
+    Action.TENTATIVE: _respond_event,
+    Action.DECLINE: _respond_event,
 }
 
 # Every action must have both a writer and a preview, or the gate would be able
@@ -194,6 +229,11 @@ class CalendarGate:
             self._me = str(profile.get("mail") or profile.get("userPrincipalName") or "")
         return self._me
 
+    @property
+    def connection(self) -> sqlite3.Connection:
+        """The local event resolver's connection. It never reaches Graph."""
+        return self._conn
+
     # -- containment ------------------------------------------------------
 
     def known_event(self, event_id: str) -> dict[str, Any]:
@@ -216,37 +256,213 @@ class CalendarGate:
         raw = json.loads(row["raw_json"] or "{}")
         signals = json.loads(row["signals_json"] or "{}")
         return {
+            "event_id": event_id,
             "subject": row["title"],
             "starts_at": parse_iso(row["occurs_at"]) if row["occurs_at"] else None,
             "ends_at": parse_iso(row["ends_at"]) if row["ends_at"] else None,
             "location": raw.get("location", ""),
             "attendees": tuple(raw.get("attendees") or ()),
+            "organizer": str(row["author"] or "").lower(),
             "i_organized": bool(signals.get("i_authored")),
             "is_cancelled": bool(raw.get("is_cancelled")),
+            "series_type": str(raw.get("series_type") or "").lower(),
+            "last_modified": str(raw.get("last_modified") or ""),
+            "response": str(raw.get("response") or "").lower(),
+            "show_as": str(raw.get("show_as") or "").lower(),
         }
 
-    def _require_organizer(self, event_id: str, *, live: bool) -> dict[str, Any]:
-        """Refuse a mutation on somebody else's meeting.
+    @staticmethod
+    def _slot(slot: object, *, field: str) -> datetime | None:
+        if not isinstance(slot, dict) or not slot.get("dateTime"):
+            return None
+        zone = str(slot.get("timeZone") or "UTC")
+        if zone.upper() != "UTC":
+            raise ProposalRejected(f"Graph returned {field} outside UTC")
+        raw = str(slot["dateTime"])
+        if "." in raw:
+            head, _, fraction = raw.partition(".")
+            raw = f"{head}.{fraction[:6]}"
+        return parse_iso(raw if raw.endswith("Z") else f"{raw}Z")
 
-        Checked against stored data when a proposal is raised, so the agent
-        gets an immediate and cheap refusal, and against Graph when it is
-        applied, because that is the answer that is actually true at the moment
-        of the write. Declining an invitation is the correct action on a
-        meeting you do not own, and is deliberately not built yet.
-        """
-        current = self.known_event(event_id)
-        organized = current["i_organized"]
-        if live:
-            event = self._client.get(
-                _path(event_id), params={"$select": "id,isOrganizer,subject"}
-            )
-            organized = bool(event.get("isOrganizer"))
-        if not organized:
+    @staticmethod
+    def _addresses(entries: object) -> tuple[str, ...]:
+        values: set[str] = set()
+        if isinstance(entries, list | tuple):
+            for entry in entries:
+                if isinstance(entry, str):
+                    address = entry
+                elif isinstance(entry, dict):
+                    address = str((entry.get("emailAddress") or {}).get("address") or "")
+                else:
+                    continue
+                if address:
+                    values.add(address.lower())
+        return tuple(sorted(values))
+
+    def _live_event(self, event_id: str) -> dict[str, Any]:
+        event = read_event(self._client, event_id, select=SELECT, headers=PREFER)
+        if event.get("id") != event_id:
+            raise ProposalRejected("Graph returned a different meeting.")
+        organizer = str((event.get("organizer") or {}).get("emailAddress", {}).get("address") or "")
+        organized = (
+            bool(event["isOrganizer"])
+            if "isOrganizer" in event
+            else organizer.casefold() == self.me.casefold()
+        )
+        return {
+            "event_id": event_id,
+            "subject": str(event.get("subject") or ""),
+            "starts_at": self._slot(event.get("start"), field="start"),
+            "ends_at": self._slot(event.get("end"), field="end"),
+            "location": str((event.get("location") or {}).get("displayName") or ""),
+            "attendees": self._addresses(event.get("attendees")),
+            "organizer": organizer.lower(),
+            "i_organized": organized,
+            "is_cancelled": bool(event.get("isCancelled")),
+            "series_type": str(event.get("type") or "").lower(),
+            "last_modified": str(event.get("lastModifiedDateTime") or ""),
+            "response": str((event.get("responseStatus") or {}).get("response") or "").lower(),
+            "show_as": str(event.get("showAs") or "").lower(),
+        }
+
+    @staticmethod
+    def _snapshot(current: dict[str, Any]) -> EventSnapshot:
+        return EventSnapshot(
+            subject=str(current["subject"]),
+            starts_at=current.get("starts_at"),
+            ends_at=current.get("ends_at"),
+            attendees=CalendarGate._addresses(current.get("attendees")),
+            organizer=str(current.get("organizer") or "").lower(),
+            role="organizer" if current.get("i_organized") else "attendee",
+            series_type=str(current.get("series_type") or "").lower(),
+            last_modified=str(current.get("last_modified") or ""),
+        )
+
+    @staticmethod
+    def _is_series_master(current: dict[str, Any]) -> bool:
+        return current.get("series_type") == "seriesmaster"
+
+    def _require_existing(
+        self, args: UpdateArgs | CancelArgs | ResponseArgs, current: dict[str, Any]
+    ) -> None:
+        if current["is_cancelled"]:
+            raise ProposalRejected("That meeting is already cancelled.")
+        if self._is_series_master(current):
+            raise ProposalRejected("Choose one occurrence of a recurring meeting, not its series.")
+        if isinstance(args, ResponseArgs):
+            if current["i_organized"]:
+                raise ProposalRejected(
+                    "You organise that meeting, so it cannot be RSVP'd from here."
+                )
+            if not current["organizer"]:
+                raise ProposalRejected("That invitation has no organizer to notify.")
+            return
+        if not current["i_organized"]:
             raise NotOrganizer(
-                "You do not organise that meeting, so it cannot be changed or "
-                "cancelled from here."
+                "You do not organise that meeting, so it cannot be changed or cancelled from here."
             )
-        return current
+
+    def _attach_snapshot(self, args: Args, current: dict[str, Any]) -> Args:
+        if isinstance(args, UpdateArgs | CancelArgs | ResponseArgs):
+            return replace(args, expected=self._snapshot(current))
+        return args
+
+    def _prepare_existing(self, args: Args) -> tuple[Args, dict[str, Any]]:
+        if not isinstance(args, UpdateArgs | CancelArgs | ResponseArgs):
+            return args, {}
+        current = self.known_event(args.event_id)
+        self._require_existing(args, current)
+        return self._attach_snapshot(args, current), current
+
+    def _live_conflicts(
+        self, start: datetime, end: datetime, *, excluding: str = ""
+    ) -> dict[str, str]:
+        params = {
+            "startDateTime": isoformat(start),
+            "endDateTime": isoformat(end),
+            "$select": SELECT,
+            "$top": "200",
+        }
+        path = "/me/calendarView"
+        events: list[dict[str, Any]] = []
+        seen_pages: set[str] = set()
+        while path:
+            if path in seen_pages:
+                raise ProposalRejected("Could not verify calendar conflicts.")
+            seen_pages.add(path)
+            page = self._client.get(
+                path,
+                params=params if path == "/me/calendarView" else None,
+                extra_headers=PREFER,
+            )
+            if (
+                not isinstance(page, dict)
+                or "value" not in page
+                or not isinstance(page["value"], list)
+            ):
+                raise ProposalRejected("Could not verify calendar conflicts.")
+            if any(not isinstance(event, dict) for event in page["value"]):
+                raise ProposalRejected("Could not verify calendar conflicts.")
+            events.extend(page["value"])
+            if len(events) > 200:
+                raise ProposalRejected("Too many calendar events to verify conflicts safely.")
+            next_link = page.get("@odata.nextLink")
+            if next_link is not None and not isinstance(next_link, str):
+                raise ProposalRejected("Could not verify calendar conflicts.")
+            if len(events) == 200 and next_link:
+                raise ProposalRejected("Too many calendar events to verify conflicts safely.")
+            path = next_link or ""
+        conflicts: dict[str, str] = {}
+        for event in events[:200]:
+            if event.get("isCancelled") is True:
+                continue
+            event_id = event.get("id")
+            if not isinstance(event_id, str) or not event_id:
+                raise ProposalRejected("Could not verify calendar conflicts.")
+            if event_id == excluding:
+                continue
+            response_status = event.get("responseStatus") or {}
+            if not isinstance(response_status, dict):
+                raise ProposalRejected("Could not verify calendar conflicts.")
+            response_value = response_status.get("response") or ""
+            show_as_value = event.get("showAs") or ""
+            if not isinstance(response_value, str) or not isinstance(show_as_value, str):
+                raise ProposalRejected("Could not verify calendar conflicts.")
+            response = response_value.lower()
+            show_as = show_as_value.lower()
+            if response == "declined" or show_as in {"free", "workingelsewhere"}:
+                continue
+            # An unanswered all-day FYI is often shown as tentative by Outlook.
+            if (
+                event.get("isAllDay") is True and event.get("isOrganizer") is False
+                and show_as == "tentative" and response in {"notresponded", "none"}
+            ):
+                continue
+            starts_at = self._slot(event.get("start"), field="start")
+            ends_at = self._slot(event.get("end"), field="end")
+            if starts_at is None or ends_at is None:
+                raise ProposalRejected("Could not verify calendar conflicts.")
+            if starts_at < end and start < ends_at:
+                conflicts[event_id] = str(event.get("subject") or "(unnamed meeting)")
+        return conflicts
+
+    def _check_schedule(self, args: Args, *, applying: bool = False) -> Args:
+        if not isinstance(args, CreateArgs | UpdateArgs) or not args.starts_at or not args.ends_at:
+            return args
+        conflicts = self._live_conflicts(
+            args.starts_at, args.ends_at,
+            excluding=args.event_id if isinstance(args, UpdateArgs) else "",
+        )
+        if isinstance(args, CreateArgs) and not args.attendees:
+            if not applying:
+                # Only live results can authorize an overlap, never model-supplied arguments.
+                return replace(args, overlaps=tuple(conflicts.items()))
+            approved = dict(args.overlaps)
+            conflicts = {k: v for k, v in conflicts.items() if approved.get(k) != v}
+        if conflicts:
+            names = ", ".join(list(conflicts.values())[:3])
+            raise ProposalRejected(f"That time conflicts with {names}.")
+        return args
 
     # -- proposing --------------------------------------------------------
 
@@ -259,14 +475,8 @@ class CalendarGate:
         batch_id: str,
         action_index: int = 0,
     ) -> Proposal:
-        """Validate, preview, store. Never touches the calendar.
-
-        Guarded because the agent's tool calls run concurrently: a turn that
-        proposes two changes at once would otherwise put two statements on one
-        connection, which SQLite reports as a parameter problem.
-        """
-        with guard(self._conn):
-            return self._propose(action, payload, thread_id, batch_id, action_index)
+        """Validate, preview, store. Never touches the calendar."""
+        return self._propose(action, payload, thread_id, batch_id, action_index)
 
     def _propose(
         self,
@@ -277,25 +487,24 @@ class CalendarGate:
         action_index: int,
     ) -> Proposal:
         args = build(action, payload)
-
-        current: dict[str, Any] = {}
-        if isinstance(args, UpdateArgs | CancelArgs):
-            current = self._require_organizer(args.event_id, live=False)
-            if current["is_cancelled"]:
-                raise ProposalRejected("That meeting is already cancelled.")
-
+        args, current = self._prepare_existing(args)
+        args = self._check_schedule(args)
         preview = build_preview(
             args, tz=self._settings.timezone, me=self.me, current=current
         )
-        proposal = self.proposals.insert(
-            thread_id=thread_id,
-            batch_id=batch_id,
-            action_index=action_index,
-            tool_name=tool_name_for(action),
-            args=args.as_dict(),
-            args_hash=args_fingerprint(args),
-            preview=preview.as_dict(),
-        )
+        # Tool calls can propose concurrently, but Graph conflict reads must
+        # never occupy the shared SQLite lock. Only the short insert/read pair
+        # needs serialising.
+        with guard(self._conn):
+            proposal = self.proposals.insert(
+                thread_id=thread_id,
+                batch_id=batch_id,
+                action_index=action_index,
+                tool_name=tool_name_for(action),
+                args=args.as_dict(),
+                args_hash=args_fingerprint(args),
+                preview=preview.as_dict(),
+            )
         emit(
             "calendar.proposed",
             proposal_id=proposal.proposal_id,
@@ -320,27 +529,25 @@ class CalendarGate:
         action = action_from_tool(proposal.tool_name)
 
         if edits is None:
-            if not self.proposals.decide(proposal_id, APPROVED):
+            with guard(self._conn):
+                decided = self.proposals.decide(proposal_id, APPROVED)
+            if not decided:
                 raise ApprovalRequired(f"{proposal_id} has already been decided.")
         else:
             args = build(action, edits)
-            if isinstance(args, UpdateArgs | CancelArgs):
-                self._require_organizer(args.event_id, live=False)
-            current = (
-                self.known_event(args.event_id)
-                if isinstance(args, UpdateArgs | CancelArgs)
-                else {}
-            )
+            args, current = self._prepare_existing(args)
+            args = self._check_schedule(args)
             preview = build_preview(
                 args, tz=self._settings.timezone, me=self.me, current=current
             )
-            decided = self.proposals.decide(
-                proposal_id,
-                EDITED,
-                args=args.as_dict(),
-                args_hash=args_fingerprint(args),
-                preview=preview.as_dict(),
-            )
+            with guard(self._conn):
+                decided = self.proposals.decide(
+                    proposal_id,
+                    EDITED,
+                    args=args.as_dict(),
+                    args_hash=args_fingerprint(args),
+                    preview=preview.as_dict(),
+                )
             if not decided:
                 raise ApprovalRequired(f"{proposal_id} has already been decided.")
 
@@ -348,10 +555,16 @@ class CalendarGate:
         return self._load(proposal_id)
 
     def reject(self, proposal_id: str) -> Proposal:
-        if not self.proposals.decide(proposal_id, REJECTED):
+        with guard(self._conn):
+            decided = self.proposals.decide(proposal_id, REJECTED)
+        if not decided:
             raise ApprovalRequired(f"{proposal_id} has already been decided.")
         emit("calendar.rejected", proposal_id=proposal_id)
         return self._load(proposal_id)
+
+    def _invalidate(self, proposal_id: str, reason: str) -> bool:
+        with guard(self._conn):
+            return self.proposals.invalidate(proposal_id, reason)
 
     # -- applying ---------------------------------------------------------
 
@@ -364,7 +577,8 @@ class CalendarGate:
                 f"{proposal_id} is {proposal.status}; only an approved proposal can be applied."
             )
         if self._is_stale(proposal):
-            self.proposals.expire_older_than(self._settings.approval_ttl_hours)
+            with guard(self._conn):
+                self.proposals.expire_older_than(self._settings.approval_ttl_hours)
             raise ApprovalRequired(
                 f"That approval is older than {self._settings.approval_ttl_hours} hours "
                 "and has expired. Propose the change again."
@@ -381,27 +595,86 @@ class CalendarGate:
                 "The arguments changed after approval; this proposal is no longer valid."
             )
 
-        if isinstance(args, UpdateArgs | CancelArgs):
-            self._require_organizer(args.event_id, live=True)
+        if isinstance(args, UpdateArgs | CancelArgs | ResponseArgs):
+            live = self._live_event(args.event_id)
+            self._require_existing(args, live)
+            # Older rows predate event snapshots.  They still have a valid
+            # argument hash, but that only proves their *requested* change,
+            # not that the meeting the person saw is still the same one.
+            # Retire rather than applying an approval whose safety predicate
+            # was unavailable when it was made.
+            if args.expected is None:
+                reason = (
+                    "This older approval did not capture the meeting state. "
+                    "Propose it again."
+                )
+                self._invalidate(proposal_id, reason)
+                raise ApprovalRequired(reason)
+            if self._snapshot(live) != args.expected:
+                reason = "The meeting changed after approval. Propose the change again."
+                self._invalidate(
+                    proposal_id,
+                    reason,
+                )
+                raise ApprovalRequired(reason)
+        try:
+            self._check_schedule(args, applying=True)
+        except ProposalRejected as exc:
+            self._invalidate(proposal_id, str(exc))
+            raise ApprovalRequired(str(exc)) from exc
 
-        if not self.proposals.claim(proposal_id):
+        with guard(self._conn):
+            claimed = self.proposals.claim(proposal_id)
+        if not claimed:
             raise ApprovalRequired(f"{proposal_id} is already being applied.")
 
         try:
             result = _WRITERS[action](self._client, args)  # type: ignore[operator]
         except Exception as exc:
-            self.proposals.finish(
-                proposal_id, status=FAILED, result={"error": str(exc)[:500]}
-            )
+            with guard(self._conn):
+                self.proposals.finish(
+                    proposal_id, status=FAILED, result={"error": str(exc)[:500]}
+                )
             emit("calendar.failed", proposal_id=proposal_id, error=type(exc).__name__)
             raise
 
         event_id = str(result.get("id") or getattr(args, "event_id", "") or "")
-        self.proposals.finish(
-            proposal_id, status=APPLIED, graph_event_id=event_id or None, result=result
-        )
+        with guard(self._conn):
+            self.proposals.finish(
+                proposal_id, status=APPLIED, graph_event_id=event_id or None, result=result
+            )
+        # Outlook already committed the write. A local cache failure must never
+        # invite another POST. The next sync can repair the agenda.
+        try:
+            self._refresh_agenda(proposal_id, args, result)
+        except Exception as exc:
+            emit("calendar.refresh_failed", proposal_id=proposal_id, error=type(exc).__name__)
         emit("calendar.applied", proposal_id=proposal_id, action=action.value)
         return self._load(proposal_id)
+
+    def _refresh_agenda(self, proposal_id: str, args: Args, result: dict[str, Any]) -> None:
+        repo = ItemsRepo(self._conn)
+        if isinstance(args, CancelArgs) or (
+            isinstance(args, ResponseArgs) and args.response == "decline"
+        ):
+            with guard(self._conn):
+                repo.mark_calendar_deleted([args.event_id])
+            return
+
+        event_id = (
+            args.event_id
+            if isinstance(args, UpdateArgs | ResponseArgs)
+            else str(result["id"])
+        )
+        if not result.get("start") or not result.get("end"):
+            result = read_event(self._client, event_id, select=SELECT, headers=PREFER)
+        ctx = FetchContext(window=compute_window(self._settings.timezone), me=self.me)
+        connector = OutlookCalendarConnector(client=self._client)
+        item = connector.event_item(event_id, result, ctx)
+        with guard(self._conn), repo.atomic():
+            existing = repo.cluster_keys_for([item.item_key])
+            keys = cluster_items([item], existing=existing).by_item
+            repo.upsert_many([item], cluster_keys=keys, run_id=f"calendar:{proposal_id}")
 
     def apply_batch(self, batch_id: str) -> list[Proposal]:
         """Apply every approved proposal in a batch, independently.
@@ -411,13 +684,15 @@ class CalendarGate:
         back -- there is no transaction that spans somebody else's calendar.
         """
         done: list[Proposal] = []
-        for proposal in self.proposals.batch(batch_id):
+        with guard(self._conn):
+            batch = self.proposals.batch(batch_id)
+        for proposal in batch:
             if not proposal.is_appliable:
                 continue
             try:
                 done.append(self.apply(proposal.proposal_id))
             except Exception:  # recorded on the row by apply()
-                refreshed = self.proposals.get(proposal.proposal_id)
+                refreshed = self._load_or_none(proposal.proposal_id)
                 if refreshed is not None:
                     done.append(refreshed)
         return done
@@ -425,7 +700,8 @@ class CalendarGate:
     # -- housekeeping -----------------------------------------------------
 
     def expire_stale(self) -> int:
-        return self.proposals.expire_older_than(self._settings.approval_ttl_hours)
+        with guard(self._conn):
+            return self.proposals.expire_older_than(self._settings.approval_ttl_hours)
 
     def _is_stale(self, proposal: Proposal) -> bool:
         clock = proposal.decided_at or proposal.created_at
@@ -433,10 +709,14 @@ class CalendarGate:
         return age.total_seconds() > self._settings.approval_ttl_hours * 3600
 
     def _load(self, proposal_id: str) -> Proposal:
-        proposal = self.proposals.get(proposal_id)
+        proposal = self._load_or_none(proposal_id)
         if proposal is None:
             raise ApprovalRequired(f"No such proposal: {proposal_id}")
         return proposal
+
+    def _load_or_none(self, proposal_id: str) -> Proposal | None:
+        with guard(self._conn):
+            return self.proposals.get(proposal_id)
 
 
 def expires_at(proposal: Proposal, ttl_hours: int) -> datetime:

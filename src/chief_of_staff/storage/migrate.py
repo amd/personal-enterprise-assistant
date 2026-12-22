@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..time_utils import isoformat, utc_now
-from .db import transaction
+from .db import guard, transaction
 
 MIGRATIONS_DIR = Path(__file__).parent / "migrations"
 _NAME_RE = re.compile(r"^(\d+)_(.+)\.sql$")
@@ -178,9 +178,43 @@ def migrate(conn: sqlite3.Connection, directory: Path = MIGRATIONS_DIR) -> list[
         with transaction(conn):
             for statement in split_statements(migration.sql):
                 conn.execute(statement)
+            if migration.name == "project_handles":
+                _fill_project_handles(conn)
+            if migration.name == "random_task_handles":
+                from .tasks_repo import TasksRepo
+
+                TasksRepo(conn).backfill_random_handles()
             conn.execute(
                 "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?,?,?)",
                 (migration.version, migration.name, isoformat(utc_now())),
             )
         done.append(migration)
+    if 30 in applied_versions(conn):
+        repair_missing_handles(conn)
     return done
+
+
+def _fill_project_handles(conn: sqlite3.Connection) -> None:
+    from .projects_repo import new_project_handle
+
+    for row in conn.execute("SELECT project_key FROM projects WHERE handle IS NULL").fetchall():
+        conn.execute(
+            "UPDATE projects SET handle = ? WHERE project_key = ?",
+            (new_project_handle(conn), row["project_key"]),
+        )
+
+
+def repair_missing_handles(conn: sqlite3.Connection) -> None:
+    """Older clients can still insert rows without IDs after migration 030."""
+    from .tasks_repo import TasksRepo
+
+    with guard(conn):
+        # Match the two handle indexes and avoid taking a write lock on healthy stores.
+        if not conn.execute(
+            "SELECT 1 FROM tasks WHERE lower(handle) IS NULL "
+            "UNION ALL SELECT 1 FROM projects WHERE handle IS NULL LIMIT 1"
+        ).fetchone():
+            return
+        with transaction(conn):
+            TasksRepo(conn).backfill_random_handles()
+            _fill_project_handles(conn)

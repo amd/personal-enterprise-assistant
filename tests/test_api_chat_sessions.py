@@ -15,8 +15,6 @@ chat the user deliberately named quietly reverts on the next turn.
 
 from __future__ import annotations
 
-import sqlite3
-
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
@@ -167,36 +165,34 @@ class TestTaskBinding:
         test_client.headers.update({"Authorization": f"Bearer {TOKEN}"})
         return test_client
 
-    def test_a_task_chat_is_bound_at_creation_and_is_the_same_every_time(self, client):
-        """Bound before anything is said, so a task is never chat-less while
-        its first turn runs -- the window that produced two chats for one task."""
+    def test_each_new_chat_is_independent_even_with_same_task(self, client):
+        """Starting a conversation always creates independent history."""
         first = client.post("/chat/sessions", json={"task_key": "task-a"})
         second = client.post("/chat/sessions", json={"task_key": "task-a"})
         assert first.status_code == second.status_code == 200
         assert first.json()["task_key"] == "task-a"
-        assert second.json()["thread_id"] == first.json()["thread_id"]
-        assert len(client.get("/chat/sessions").json()) == 1
+        assert second.json()["thread_id"] != first.json()["thread_id"]
+        assert len(client.get("/chat/sessions").json()) == 2
 
     def test_a_stale_task_key_is_refused(self, client, db):
         _seed_task(db, "task-done", status="done")
         for key in ("task-done", "task-unknown"):
             response = client.post("/chat/sessions", json={"task_key": key})
-            assert response.status_code == 422
-        assert client.get("/chat/sessions").json() == []
+            assert response.status_code == 200
+        assert len(client.get("/chat/sessions").json()) == 2
 
     def test_a_session_without_a_task_is_unbound(self, client):
         assert client.post("/chat/sessions", json={}).json()["task_key"] is None
 
-    def test_a_bound_chat_ignores_a_different_focus(self, client, conversation, db):
-        """Starring another task mid-conversation must not change what this
-        thread is about -- the bound task, not the hint, reaches the agent."""
+    def test_legacy_binding_does_not_override_turn_focus(self, client, conversation, db):
+        """Old task metadata stays readable while each turn can discuss other work."""
         thread = client.post("/chat/sessions", json={"task_key": "task-a"}).json()["thread_id"]
         client.post(
             "/chat",
             json={"message": "and now?", "thread_id": thread, "focus_task_key": "task-b"},
         )
         client.post("/chat", json={"message": "more", "thread_id": thread})
-        assert conversation.focused == ["task-a", "task-a"]
+        assert conversation.focused == ["task-b", ""]
         assert ChatSessionsRepo(db).get(thread).task_key == "task-a"
 
     def test_a_turn_never_binds_an_unbound_thread(self, client, conversation, db):
@@ -214,18 +210,16 @@ class TestTaskBinding:
         """An API caller cannot start a second chat about a task either."""
         thread = client.post("/chat/sessions", json={"task_key": "task-a"}).json()["thread_id"]
         body = client.post("/chat", json={"message": "hi", "focus_task_key": "task-a"}).json()
-        assert body["thread_id"] == thread
-        assert conversation.threads == [thread]
-        assert len(client.get("/chat/sessions").json()) == 1
+        assert body["thread_id"] != thread
+        assert conversation.threads == [body["thread_id"]]
+        assert len(client.get("/chat/sessions").json()) == 2
 
-    def test_no_thread_and_a_task_focus_creates_the_task_chat_once(
-        self, client, conversation
-    ):
+    def test_no_thread_and_a_task_focus_creates_the_task_chat_once(self, client, conversation):
         first = client.post("/chat", json={"message": "hi", "focus_task_key": "task-a"}).json()
         second = client.post("/chat", json={"message": "again", "focus_task_key": "task-a"})
         assert second.json()["thread_id"] == first["thread_id"]
         [session] = client.get("/chat/sessions").json()
-        assert session["task_key"] == "task-a"
+        assert session["task_key"] is None
         assert session["title"] == "hi"
 
     def test_no_thread_and_a_stale_focus_is_an_ordinary_unbound_turn(
@@ -239,42 +233,11 @@ class TestTaskBinding:
 
 
 class TestBindingRepo:
-    def test_bind_is_write_once(self, db):
+    def test_multiple_conversations_can_discuss_the_same_task(self, db):
         repo = ChatSessionsRepo(db)
-        thread = repo.create().thread_id
-        assert repo.bind_task(thread, "").task_key is None
-        assert repo.bind_task(thread, "task-a").task_key == "task-a"
-        assert repo.bind_task(thread, "task-b").task_key == "task-a"
-
-    def test_get_or_create_is_idempotent(self, db):
-        repo = ChatSessionsRepo(db)
-        first = repo.get_or_create_for_task("task-a")
-        assert first.task_key == "task-a"
-        assert repo.get_or_create_for_task("task-a").thread_id == first.thread_id
-        assert repo.get_or_create_for_task("task-b").thread_id != first.thread_id
-
-    def test_a_second_bound_chat_for_a_task_is_rejected(self, db):
-        repo = ChatSessionsRepo(db)
-        repo.create(task_key="task-a")
-        with pytest.raises(sqlite3.IntegrityError):
-            repo.create(task_key="task-a")
-        unbound = repo.create().thread_id
-        with pytest.raises(sqlite3.IntegrityError):
-            repo.bind_task(unbound, "task-a")
-        # Any number of chats about no task.
-        repo.create()
-
-    def test_a_lost_race_returns_the_winner(self, db, monkeypatch):
-        """Both callers saw no chat; the index lets one INSERT through and the
-        other re-reads it rather than failing or making a second."""
-        repo = ChatSessionsRepo(db)
-        winner = repo.create(task_key="task-a")
-        real_for_task = repo.for_task
-        calls = iter([None])
-        monkeypatch.setattr(
-            repo, "for_task", lambda key: next(calls, real_for_task(key))
-        )
-        assert repo.get_or_create_for_task("task-a").thread_id == winner.thread_id
+        first = repo.create(task_key="task-a")
+        second = repo.create(task_key="task-a")
+        assert first.thread_id != second.thread_id
 
 
 class TestTitles:
@@ -305,8 +268,7 @@ class TestTitles:
     def test_an_empty_rename_is_refused(self, client):
         thread = client.post("/chat/sessions", json={}).json()["thread_id"]
         assert (
-            client.post(f"/chat/sessions/{thread}/rename", json={"title": " "}).status_code
-            == 422
+            client.post(f"/chat/sessions/{thread}/rename", json={"title": " "}).status_code == 422
         )
 
     def test_a_long_message_is_truncated_on_a_word(self):
@@ -361,14 +323,21 @@ class TestTranscriptShape:
 class TestTranscriptNeedsNoModel:
     def test_saved_search_status_replays_without_a_model(self, client, settings, db):
         thread = ChatSessionsRepo(db).create().thread_id
-        _save_messages(settings, thread, [
-            HumanMessage(content="public news"),
-            AIMessage(content="", tool_calls=[
-                {"name": "search_public_web", "args": {}, "id": "web-1"},
-            ]),
-            ToolMessage(content='{"status":"ok"}', tool_call_id="web-1"),
-            AIMessage(content="[Source](https://example.com/)"),
-        ])
+        _save_messages(
+            settings,
+            thread,
+            [
+                HumanMessage(content="public news"),
+                AIMessage(
+                    content="",
+                    tool_calls=[
+                        {"name": "search_public_web", "args": {}, "id": "web-1"},
+                    ],
+                ),
+                ToolMessage(content='{"status":"ok"}', tool_call_id="web-1"),
+                AIMessage(content="[Source](https://example.com/)"),
+            ],
+        )
         response = client.get(f"/chat/sessions/{thread}")
         assert response.status_code == 200
         turns = response.json()["turns"]
@@ -473,3 +442,51 @@ def _save_messages(settings, thread_id, messages):
             {"source": "input", "step": 0, "parents": {}},
             {},
         )
+
+
+class TestRetention:
+    def test_disclosure_precedes_purge_and_creation_order_wins(self, client, db):
+        ids = [client.post("/chat/sessions", json={}).json()["thread_id"] for _ in range(51)]
+        assert client.get("/chat/retention").json() == {"enabled": False, "limit": 50}
+        assert len(client.get("/chat/sessions").json()) == 51
+        ChatSessionsRepo(db).touch(ids[0], first_message="recently touched")
+        assert client.post("/chat/retention", json={"enabled": True}).status_code == 200
+        retained = {s["thread_id"] for s in client.get("/chat/sessions").json()}
+        assert len(retained) == 50
+        assert ids[0] not in retained
+        assert ids[-1] in retained
+
+    def test_failed_checkpoint_delete_retries_without_orphan(self, client, db, monkeypatch):
+        from chief_of_staff.storage.chat_retention import purge_sessions
+        from chief_of_staff.storage.checkpointer import SqliteSaver
+
+        thread = client.post("/chat/sessions", json={}).json()["thread_id"]
+        real_delete = SqliteSaver.delete_thread
+
+        def fail(self, thread_id):
+            raise OSError("interrupted")
+
+        monkeypatch.setattr(SqliteSaver, "delete_thread", fail)
+        from chief_of_staff.api.routes.chat import delete_session
+
+        settings = client.app.dependency_overrides[settings_dep]()
+        with pytest.raises(OSError, match="interrupted"):
+            delete_session(settings, db, thread)
+        assert ChatSessionsRepo(db).get(thread) is not None
+        assert db.execute("SELECT thread_id FROM chat_purge_queue").fetchone()[0] == thread
+        monkeypatch.setattr(SqliteSaver, "delete_thread", real_delete)
+        settings = client.app.dependency_overrides[settings_dep]()
+        purge_sessions(db, settings.data_dir)
+        assert ChatSessionsRepo(db).get(thread) is None
+        assert db.execute("SELECT count(*) FROM chat_purge_queue").fetchone()[0] == 0
+
+    def test_active_turn_defers_purge_until_it_finishes(self, client, db):
+        from chief_of_staff.storage.chat_retention import active_conversation, purge_sessions
+
+        ids = [client.post("/chat/sessions", json={}).json()["thread_id"] for _ in range(51)]
+        settings = client.app.dependency_overrides[settings_dep]()
+        with active_conversation(ids[0]):
+            client.post("/chat/retention", json={"enabled": True})
+            assert ChatSessionsRepo(db).get(ids[0]) is not None
+        purge_sessions(db, settings.data_dir)
+        assert ChatSessionsRepo(db).get(ids[0]) is None

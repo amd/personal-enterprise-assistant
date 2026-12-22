@@ -230,17 +230,25 @@ class TestMovingATask:
         assert row["project_locked"] is True
         assert task(db, "t1")["project_locked"] == 1
 
-    @pytest.mark.parametrize("value", [None, "unfiled", "Unfiled", "other", "nope", 3])
+    @pytest.mark.parametrize("value", ["unfiled", "Unfiled", "other", "nope", 3])
     def test_edit_to_anything_but_a_project_is_422(self, client, db, value):
         add_task(db, "t1", project_key="administrative")
         r = client.post("/tasks/t1/edit", json={"field": "project_key", "value": value})
         assert r.status_code == 422, r.text
-        if value is not None:
-            # A null value never reaches the store: FastAPI's own validation
-            # refuses it as a missing required field, with its list-shaped detail.
-            assert isinstance(r.json()["detail"], str)
+        assert isinstance(r.json()["detail"], str)
         row = task(db, "t1")
         assert (row["project_key"], row["project_locked"]) == ("administrative", 0)
+
+    def test_edit_to_unfiled_is_an_explicit_locked_move(self, client, db):
+        add_task(db, "t1", project_key="administrative")
+        r = client.post("/tasks/t1/edit", json={"field": "project_key", "value": None})
+        assert r.status_code == 200, r.text
+        assert (r.json()["task"]["project_key"], r.json()["task"]["project_locked"]) == (
+            None,
+            True,
+        )
+        row = task(db, "t1")
+        assert (row["project_key"], row["project_locked"]) == (None, 1)
 
     def test_edit_unknown_task_is_404(self, client):
         r = client.post(

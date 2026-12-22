@@ -18,6 +18,7 @@ from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
 from chief_of_staff.storage.projects_repo import (
     ADMINISTRATIVE,
+    ProjectCodeError,
     ProjectNameError,
     ProjectNotFound,
     ProjectOrderError,
@@ -136,6 +137,38 @@ class TestNameRules:
         key = projects.create("Lemonade").project_key
         assert projects.update(key, "Lemonade Server").project_key == key
 
+    def test_project_handles_are_unique_and_stable(self, tmp_path, monkeypatch):
+        choices = iter("D4G8H5J6H5J6M8K7T1237K2M")
+        monkeypatch.setattr("secrets.choice", lambda _: next(choices))
+        db = connect(tmp_path / "handles.db")
+        migrate(db)
+        projects = ProjectsRepo(db)
+        assert projects.get(ADMINISTRATIVE).handle == "D4G8"
+        first = projects.create("Planning", code="M8K7")
+        second = projects.create("Publishing")
+        assert second.handle == "7K2M"
+        assert projects.update(second.project_key, "Published").handle == second.handle
+        with pytest.raises(ProjectCodeError):
+            projects.update(first.project_key, first.name, code="7k2m")
+
+    def test_project_code_survives_a_rename_and_can_be_configured(self, projects):
+        project = projects.create("Dashboard", code="D")
+        assert project.code == "D"
+
+        renamed = projects.update(project.project_key, "Release dashboard", code=None)
+        assert renamed.code == "D"
+
+        changed = projects.update(project.project_key, "Release dashboard", code="R")
+        assert changed.code == "R"
+
+    def test_deleted_project_code_can_be_reused_without_reusing_project_identity(self, projects):
+        first = projects.create("Dashboard", code="D")
+        projects.delete(first.project_key)
+
+        replacement = projects.create("Dashboard", code="D")
+        assert replacement.project_key != first.project_key
+        assert replacement.code == "D"
+
     def test_colliding_slugs_get_a_suffix(self, projects):
         assert projects.create("Lemonade!").project_key == "lemonade"
         assert projects.create("Lemonade?").project_key == "lemonade-2"
@@ -162,11 +195,98 @@ class TestTaskProject:
         row = tasks.get(key)
         assert (row["project_key"], row["project_locked"]) == (lemonade, 1)
 
-    @pytest.mark.parametrize("value", [None, "", "unfiled", "other", "nope"])
+    @pytest.mark.parametrize("value", ["", "unfiled", "other", "nope"])
     def test_editing_to_a_non_project_is_refused(self, tasks, value):
         key = _task(tasks)
         with pytest.raises(ValueError):
             tasks.edit(key, "project_key", value)
+
+    def test_explicit_move_to_unfiled_locks_the_assignment(self, tasks, projects):
+        key = _task(tasks)
+        tasks.assign_project(key, ADMINISTRATIVE, "basis")
+
+        assert tasks.edit(key, "project_key", None)
+        row = tasks.get(key)
+        assert (row["project_key"], row["project_locked"]) == (None, 1)
+        assert not tasks.assign_project(key, ADMINISTRATIVE, "new-basis")
+
+
+class TestTaskHandles:
+    def test_upgrade_randomizes_only_sequential_ids_and_preserves_chat_refs(
+        self, tmp_path, monkeypatch
+    ):
+        import json
+        from shutil import copyfile
+
+        from chief_of_staff.agent.tools.read import get_task
+        from chief_of_staff.storage.migrate import MIGRATIONS_DIR
+
+        db = connect(tmp_path / "upgrade.db")
+        for path in MIGRATIONS_DIR.glob("*.sql"):
+            if int(path.name[:3]) < 30:
+                copyfile(path, tmp_path / path.name)
+        migrate(db, tmp_path)
+        tasks = TasksRepo(db)
+        for key, handle in [("first", "T001"), ("second", "B957"), ("third", None)]:
+            db.execute(
+                """INSERT INTO tasks (task_key, cluster_key, intent, title, handle,
+                                      created_run, created_at, last_agent_run, last_refreshed_at,
+                                      last_evidence_at)
+                   VALUES (?, ?, 'do', 'Example', ?, 'r', 'now', 'r', 'now', 'now')""",
+                (task_key(key, Intent.DO), key, handle),
+            )
+            if handle:
+                db.execute(
+                    "INSERT INTO task_handle_registry VALUES (?, ?)",
+                    (handle, task_key(key, Intent.DO)),
+                )
+        candidates = iter(["T001", "B957", "R841", "G357"])
+        monkeypatch.setattr(
+            TasksRepo, "_handle_candidate", staticmethod(lambda _: next(candidates))
+        )
+        key = task_key("first", Intent.DO)
+        migrate(db)
+        assert tasks.get(key)["handle"] == "R841"
+        assert tasks.get_by_handle("t001")["task_key"] == key
+        assert tasks.get_by_handle("B957")["task_key"] == task_key("second", Intent.DO)
+        assert tasks.get_by_handle("G357")["task_key"] == task_key("third", Intent.DO)
+        assert json.loads(get_task(db, "T001"))["handle"] == "R841"
+        db.execute("DELETE FROM tasks WHERE task_key = ?", (key,))
+        tasks.upsert_many([Candidate("first", Intent.DO, "First")], run_id="again")
+        assert tasks.get(key)["handle"] == "R841"
+
+    def test_new_tasks_get_a_stable_case_insensitive_handle(self, tasks):
+        key = _task(tasks)
+        row = tasks.get(key)
+        assert row is not None
+        assert row["handle"]
+        assert tasks.get_by_handle(str(row["handle"]).lower())["task_key"] == key
+
+        _task(tasks)
+        assert tasks.get(key)["handle"] == row["handle"]
+
+    def test_a_returning_task_keeps_its_original_handle(self, tasks):
+        key = _task(tasks)
+        handle = tasks.get(key)["handle"]
+        tasks.conn.execute("DELETE FROM tasks WHERE task_key = ?", (key,))
+
+        _task(tasks)
+        assert tasks.get(key)["handle"] == handle
+
+    def test_collision_growth_keeps_the_letter_and_number_shape(self, tasks, monkeypatch):
+        for attempt in range(32):
+            tasks.conn.execute(
+                "INSERT INTO task_handle_registry (handle, task_key) VALUES (?, ?)",
+                (f"A{attempt:03d}", f"retired-{attempt}"),
+            )
+
+        monkeypatch.setattr(
+            TasksRepo,
+            "_handle_candidate",
+            staticmethod(lambda attempt: f"A{attempt:03d}" if attempt < 32 else "B0000"),
+        )
+        key = _task(tasks)
+        assert tasks.get(key)["handle"] == "B0000"
 
     def test_a_lock_wins_over_the_model(self, tasks, projects):
         key = _task(tasks)

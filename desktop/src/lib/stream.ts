@@ -29,7 +29,6 @@ import type {
   ChatMessage,
   ChatProposal,
   ChatSession,
-  TaskRow,
 } from "./types";
 import type { TaskSnapshot } from "./upNext";
 
@@ -114,17 +113,6 @@ export type StreamEntry =
       task: TaskSnapshot;
     }
   | {
-      /** Everything known about the task this chat is about: what it is,
-       * its project, why it ranks where it does, its evidence. The chat's
-       * first block, so it is on screen the moment the task is opened from
-       * the nav. State, not an event: see `buildStream`. */
-      kind: "task-details";
-      id: string;
-      at: null;
-      atMs: null;
-      task: TaskRow;
-    }
-  | {
       /** The next meeting on the clock (#113). State, not an event. */
       kind: "next-event";
       id: string;
@@ -141,7 +129,6 @@ export type ChatStreamEntry = Extract<StreamEntry, { kind: "chat" }>;
 export type ActivityStreamEntry = Extract<StreamEntry, { kind: "activity" }>;
 export type PendingStreamEntry = Extract<StreamEntry, { kind: "pending" }>;
 export type TaskSelectedStreamEntry = Extract<StreamEntry, { kind: "task-selected" }>;
-export type TaskDetailsStreamEntry = Extract<StreamEntry, { kind: "task-details" }>;
 export type NextEventStreamEntry = Extract<StreamEntry, { kind: "next-event" }>;
 
 /**
@@ -151,8 +138,7 @@ export type NextEventStreamEntry = Extract<StreamEntry, { kind: "next-event" }>;
  * The next event is where the day stands, so it sits at the live end of the
  * stream, directly above the composer. Pending approvals stay last: they are
  * the one tail block that asks the user to act, and the composer is where
- * they would act on a follow-up. (The task's own details are state too, but
- * they lead the stream instead -- they are what the conversation is about.)
+ * they would act on a follow-up.
  *
  * Ordered in one table rather than by scattered `Infinity` checks, so adding
  * a state kind is choosing its place here.
@@ -176,11 +162,8 @@ export const RENDERED_RUN_CAP = 10;
 
 // Equal moments put the activity first: a sync that finished at the same
 // second as a question was already running when it was asked.
-// Tail kinds rank after everything timed, in `TAIL_KINDS` order. The task's
-// details lead everything, including an unstamped first exchange that also
-// sorts to the front.
+// Tail kinds rank after everything timed, in `TAIL_KINDS` order.
 function rankOf(entry: StreamEntry): number {
-  if (entry.kind === "task-details") return -1;
   if (isTailEntry(entry)) return 2 + TAIL_KINDS.indexOf(entry.kind);
   return entry.kind === "activity" ? 0 : 1;
 }
@@ -202,15 +185,9 @@ function rankOf(entry: StreamEntry): number {
 export function buildStream(entries: StreamEntry[]): StreamEntry[] {
   let carried = Number.NEGATIVE_INFINITY;
   const keyed = entries.map((entry, index) => {
-    // Tail kinds are not events with a time -- a proposal records the thread
-    // it came from and not the message, and "the current task" is a state --
-    // so they sort last rather than being given a guessed position. See
-    // `TAIL_KINDS` and `pendingFrom`.
+    // Pending approvals and the next event stay at the live end.
     if (isTailEntry(entry)) {
       return { entry, index, key: Number.POSITIVE_INFINITY };
-    }
-    if (entry.kind === "task-details") {
-      return { entry, index, key: Number.NEGATIVE_INFINITY };
     }
     if (entry.atMs !== null && entry.atMs !== undefined) carried = entry.atMs;
     return { entry, index, key: entry.atMs ?? carried };
@@ -387,13 +364,6 @@ export function taskSelectionsFrom(
     });
   }
   return limit > 0 ? entries.slice(-limit) : [];
-}
-
-export function taskDetailsFrom(task: TaskRow | null): TaskDetailsStreamEntry | null {
-  if (!task) return null;
-  // Keyed on the task, so opening another one swaps the block rather than
-  // morphing one in place under a reader's eye.
-  return { kind: "task-details", id: `task-details:${task.task_key}`, at: null, atMs: null, task };
 }
 
 export function nextEventFrom(

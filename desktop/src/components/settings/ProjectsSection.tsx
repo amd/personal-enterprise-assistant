@@ -12,6 +12,7 @@ import {
 } from "../../hooks/useProjects";
 import { ApiError } from "../../lib/api";
 import { ADMINISTRATIVE_KEY, type ProjectRow } from "../../lib/projects";
+import { ProjectBadge } from "../ui/ProjectBadge";
 import { ErrorBanner } from "../ui/ErrorBanner";
 import { SkeletonLines } from "../ui/Skeleton";
 
@@ -131,6 +132,7 @@ function AdministrativeItem({ project }: { project: ProjectRow }) {
       <div className="flex items-center gap-2">
         <Lock size={12} className="text-zinc-400 dark:text-ink-secondary shrink-0" aria-hidden="true" />
         <span className="font-medium">{project.name}</span>
+        <ProjectBadge handle={project.handle} />
         <OpenCount count={project.open_task_count} />
       </div>
       <p className="mt-1 text-xs text-zinc-600 dark:text-ink-secondary whitespace-pre-wrap">
@@ -189,6 +191,7 @@ function ProjectItem({
           {rank}
         </span>
         <span className="font-medium truncate">{project.name}</span>
+        <ProjectBadge handle={project.handle} />
         <OpenCount count={project.open_task_count} />
         <button
           type="button"
@@ -291,7 +294,13 @@ function ProjectForm({
   function save(): void {
     const options = { onSuccess: onDone };
     if (mode === "create") create.mutate({ name, instructions }, options);
-    else if (project) update.mutate({ projectKey: project.project_key, name, instructions }, options);
+    else if (project) {
+      update.mutate({
+        projectKey: project.project_key,
+        name,
+        instructions,
+      }, options);
+    }
   }
 
   return (

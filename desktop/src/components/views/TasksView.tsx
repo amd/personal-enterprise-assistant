@@ -1,18 +1,20 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from "react";
-import { ArrowSquareOut, CaretRight, Check, Files, Info, Tag } from "@phosphor-icons/react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { ArrowSquareOut, CaretRight, Check, Files, Info, NotePencil, Plus, Tag, Trash } from "@phosphor-icons/react";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { useSetTaskStatus, useTaskDetail } from "../../hooks/useApi";
+import { useSetTaskStatus, useTaskDetail, useTaskNoteChange } from "../../hooks/useApi";
 import { useCollapsedSet } from "../../hooks/useCollapsedSet";
 import { useWideNav } from "../../hooks/useMediaQuery";
 import {
   UNFILED_GROUP_KEY,
   useProjects,
   useSelectedGroup,
+  useLetModelDecideProject,
   useSetTaskProject,
 } from "../../hooks/useProjects";
+import { ProjectBadge } from "../ui/ProjectBadge";
 import { ErrorBanner } from "../ui/ErrorBanner";
 import { HoverCard } from "../ui/HoverCard";
 import { Highlight } from "../ui/Highlight";
@@ -27,18 +29,16 @@ import {
   type ProjectGroup,
   type ProjectTaskRow,
 } from "../../lib/projects";
-import { firstSeenLabel, formatFull, relativeToNow } from "../../lib/time";
-import type { ChainMember, Evidence, TaskContext, TaskReview, TaskRow } from "../../lib/types";
+import { connectorKey, connectorName } from "../../lib/sourceName";
+import { firstSeenLabel, formatFull, parseIso, relativeToNow } from "../../lib/time";
+import type { ChainMember, Evidence, TaskContext, TaskDetail, TaskReview, TaskRow } from "../../lib/types";
 
 // Grouping is presentational only -- one query, sorted client-side into
 // bands, not a second source of truth about what "needs a decision" means.
 const DECIDE_LIKE = new Set(["decide", "reply"]);
 
 interface NavProps {
-  /** The task whose chat is open. Its row is drawn selected. */
   activeTaskKey?: string | null;
-  /** Open this task's chat. A row is a link to a conversation, not a
-   * disclosure: it never expands, and its detail is shown in the chat. */
   onOpen?: (key: string, task?: TaskRow) => void;
 }
 
@@ -51,26 +51,27 @@ function groupId(group: ProjectGroup): string {
  * one-line explanation, which the row does not. */
 function searchText(task: TaskRow): string {
   const c = task.context;
-  return [task.title, c?.title, c?.snippet, c?.author, task.detail].filter(Boolean).join(" ");
+  return [task.handle, task.title, c?.title, c?.snippet, c?.author, task.detail]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** Which collapsible sections of the nav are closed: tree projects by
  * project id, intent bands by `<project id>:<band>`. */
 const COLLAPSED_SECTIONS_KEY = "cos.taskNav.collapsed";
 
-type Band = "reviewed" | "decide" | "rest";
+type Band = "decide" | "review" | "rest" | "waiting";
 
-// Reviewed pull requests lead: the diff has been read and there is an opinion
-// waiting. Without their own band they sort on priority like everything else
-// and land far down a long list.
 const BANDS: { id: Band; title: string }[] = [
-  { id: "reviewed", title: "Code reviewed and waiting on you" },
-  { id: "decide", title: "Needs a decision or a reply" },
-  { id: "rest", title: "Review and follow up" },
+  { id: "decide", title: "Decision or reply" },
+  { id: "review", title: "Review" },
+  { id: "rest", title: "Do and follow up" },
+  { id: "waiting", title: "Waiting or blocked" },
 ];
 
 function bandOf(task: TaskRow): Band {
-  if (task.has_review) return "reviewed";
+  if ((task.rank_penalty ?? 0) > 0) return "waiting";
+  if (task.intent === "review") return "review";
   return DECIDE_LIKE.has(task.intent) ? "decide" : "rest";
 }
 
@@ -85,12 +86,10 @@ type Sections = ReturnType<typeof useCollapsedSet>;
  * - **narrow** (down to the 1024px window floor): a tree, each project a
  *   collapsible heading over its own bands.
  *
- * With every task in one group there is nothing to choose between, so no
- * project is drawn at all. With a `query`, projects step aside and every open
+ * A single project still shows its ID. With a `query`, projects step aside and every open
  * task is searched at once, best match first.
  *
- * Clicking a row opens that task's chat; the detail is the chat's first block
- * (`stream/UpNextCards.TaskDetailsCard`). */
+ * The active row expands in place. */
 export function TaskGroups({
   tasks,
   activeTaskKey,
@@ -116,8 +115,8 @@ export function TaskGroups({
     const id = groupId(activeGroup);
     if (groups.length > 1 && id !== stored) setStored(id);
     sections.expand([id, `${id}:${bandOf(activeTask)}`]);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on a change of task.
-  }, [activeTaskKey]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- follow selection and moves, not manual navigation.
+  }, [activeTaskKey, activeGroup?.projectKey]);
 
   if (query.trim()) {
     const hits = fuzzyFilter(
@@ -139,7 +138,7 @@ export function TaskGroups({
 
   const nav = { activeTaskKey, onOpen };
 
-  if (groups.length <= 1) {
+  if (groups.length <= 1 && !groups[0]?.projectKey) {
     return (
       <IntentBands
         tasks={tasks}
@@ -150,7 +149,7 @@ export function TaskGroups({
     );
   }
 
-  if (!wide) {
+  if (!wide || groups.length === 1) {
     return (
       <div className="space-y-3">
         {groups.map((group) => (
@@ -213,7 +212,7 @@ export function TaskGroups({
                   : "text-zinc-600 dark:text-ink-secondary hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
               }`}
             >
-              <span className="flex-1 truncate">{group.title}</span>
+              <ProjectLabel group={group} />
               <span className="shrink-0 text-xs font-normal tabular-nums text-zinc-500 dark:text-ink-secondary">
                 {group.tasks.length}
               </span>
@@ -227,6 +226,15 @@ export function TaskGroups({
         <IntentBands tasks={selected.tasks} scope={groupId(selected)} sections={sections} {...nav} />
       </div>
     </div>
+  );
+}
+
+function ProjectLabel({ group }: { group: ProjectGroup }) {
+  return (
+    <span className="min-w-0 flex-1">
+      <span className="block truncate">{group.title}</span>
+      {group.handle && <ProjectBadge handle={group.handle} />}
+    </span>
   );
 }
 
@@ -254,7 +262,7 @@ function ProjectBranch({
           aria-hidden
           className={`shrink-0 text-zinc-500 dark:text-ink-secondary transition-transform ${open ? "rotate-90" : ""}`}
         />
-        <span className="flex-1 truncate">{group.title}</span>
+        <ProjectLabel group={group} />
         <span className="shrink-0 text-xs font-normal tabular-nums text-zinc-500 dark:text-ink-secondary">
           {group.tasks.length}
         </span>
@@ -278,7 +286,12 @@ function IntentBands({
   const sorted = [...tasks].sort((a, b) => b.priority - a.priority);
   return (
     <div className="space-y-3">
-      {BANDS.map(({ id, title }) => {
+      {[...BANDS].sort((a, b) => {
+        if (a.id === "waiting") return 1;
+        if (b.id === "waiting") return -1;
+        const score = (id: Band) => sorted.find((task) => bandOf(task) === id)?.priority ?? -1;
+        return score(b.id) - score(a.id);
+      }).map(({ id, title }) => {
         const rows = sorted.filter((t) => bandOf(t) === id);
         if (rows.length === 0) return null;
         const key = `${scope}:${id}`;
@@ -353,7 +366,10 @@ function TaskGroup({
  * source. The source date is an approximation of when the request began, so it
  * remains distinct from a due date or newer activity in the thread. */
 function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean } & Pick<NavProps, "onOpen">) {
-  const ref = useRef<HTMLButtonElement>(null);
+  const detailsId = useId();
+  // Reserve one gutter for the chevron across the header and expanded content.
+  const inset = "pl-[1.625rem] pr-2";
+  const ref = useRef<HTMLLIElement>(null);
   // Bring the row into view when it *becomes* active -- not on every mount.
   // Searching, clearing the search or switching project tabs remounts rows,
   // and scrolling on mount yanked the results down to the active task on the
@@ -366,155 +382,278 @@ function TaskNavRow({ task, active, onOpen }: { task: TaskRow; active: boolean }
   }, [active]);
 
   return (
-    <li>
+    <li ref={ref} className={active ? "rounded-md bg-zinc-200/70 dark:bg-surface-hover dark:ring-1 dark:ring-inset dark:ring-control" : undefined}>
       <button
-        ref={ref}
+        aria-expanded={active}
+        aria-controls={active ? detailsId : undefined}
         type="button"
         onClick={() => onOpen?.(task.task_key, task)}
         aria-current={active ? "page" : undefined}
-        className={`w-full text-left rounded-md px-2 py-1.5 transition-colors ${
-          active
-            ? "bg-zinc-200 dark:bg-surface-hover dark:ring-1 dark:ring-inset dark:ring-control"
-            : "hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
+        className={`${inset} relative w-full text-left rounded-md py-1.5 transition-colors ${
+          active ? "pb-2.5" : "hover:bg-zinc-200/60 dark:hover:bg-surface-hover"
         }`}
       >
-        <span className="flex items-center gap-1.5 min-w-0">
-          <span className={`truncate text-sm ${active ? "font-medium" : ""}`}>
+        <span className={`flex min-w-0 items-start gap-1.5 ${active ? "mb-1.5" : ""}`}>
+          <CaretRight size={12} aria-hidden className={`absolute left-2 top-2.5 transition-transform ${active ? "rotate-90" : ""}`} />
+          {task.handle && (
+            <span className="mt-0.5 shrink-0 rounded bg-zinc-200 px-1 font-mono text-xs text-zinc-700 dark:bg-surface-raised dark:text-ink-secondary">
+              {task.handle}
+            </span>
+          )}
+          <span className={`min-w-0 text-sm ${active ? "font-semibold break-words" : "truncate"}`}>
             <Highlight text={task.title} />
           </span>
           {task.has_review ? (
             <span
-              className="shrink-0 text-xs px-1.5 rounded bg-accent/15 dark:bg-surface-recessed text-accent-ink"
-              title="The diff has been read -- the review is in the task's chat"
+              className="mt-0.5 shrink-0 text-xs px-1.5 rounded bg-accent/15 dark:bg-surface-recessed text-accent-ink"
+              title="Expand the task to read its review"
             >
               Reviewed
             </span>
           ) : null}
         </span>
-        {task.context && (task.context.title || task.context.snippet) && (
+        {task.context && (task.context.title || task.context.snippet) && (!active || task.context.snippet !== task.detail) && (
           <span className="flex mt-0.5">
             <ContextDetail context={task.context} />
           </span>
         )}
         <span className="block mt-0.5 text-xs text-zinc-500 dark:text-ink-secondary">
-          {task.first_seen_at ? (
+          {task.first_seen_at && Number.isFinite(parseIso(task.first_seen_at).getTime()) ? (
             <time
               dateTime={task.first_seen_at}
               title="Based on the earliest linked source."
             >
               {firstSeenLabel(task.first_seen_at)}
+              {active && ` · ${formatFull(task.first_seen_at)}`}
             </time>
           ) : (
             <span title="No linked source has a usable date.">Age unknown</span>
           )}
         </span>
       </button>
+      {active && (
+        <section id={detailsId} aria-label="Active task" className={`${inset} pb-2`}>
+          <TaskDetails task={task} />
+        </section>
+      )}
     </li>
   );
 }
 
-/** Everything known about a task, as the body of its chat's first block:
- * what it is, which project it is in (and the control to move it), why it
- * ranks where it does, the code review if there is one, the items it came
- * from, and the action to mark it done.
- *
- * This is what a row used to unfold into in the task list. In the chat it is
- * on screen the moment the task is opened, beside the conversation about it,
- * rather than one more click away inside a list. */
-export function TaskDetails({ task, children }: { task: TaskRow; children?: ReactNode }) {
+export function TaskDetails({ task }: { task: TaskRow }) {
   const detail = useTaskDetail(task.task_key);
   const setTaskStatus = useSetTaskStatus();
-
   return (
-    <div className="@container">
-      <div className="grid grid-cols-1 @[32rem]:grid-cols-[minmax(0,1fr)_9rem] text-xs break-words">
-        <div className="min-w-0 space-y-4 px-4 py-4 @[38rem]:px-5">
-          {children}
-          {task.detail && (
-            <p className="text-sm text-zinc-700 dark:text-ink-primary leading-relaxed">
-              <Highlight text={task.detail} />
-            </p>
+    <div className="border-t border-zinc-900/15 break-words text-xs dark:border-control">
+      <div className="space-y-1.5 border-b border-inherit py-3 empty:hidden">
+        {task.detail && (
+          <p className="text-sm text-zinc-700 dark:text-ink-primary leading-snug">
+            <Highlight text={task.detail} />
+          </p>
+        )}
+        {detail.isLoading && <p className="text-zinc-500 dark:text-ink-secondary">Loading context...</p>}
+        {detail.error && <ErrorBanner error={detail.error} />}
+        {detail.data?.review && (
+          <div className="overflow-x-auto"><CodeReview review={detail.data.review} /></div>
+        )}
+      </div>
+      <aside
+        aria-label="Task information"
+        className="space-y-1.5 pt-2"
+      >
+        {task.status === "open" && <ProjectPicker task={task} />}
+        <div aria-label="Task actions" role="group" className="flex items-center gap-2">
+          <PriorityExplanation task={task} signals={detail.data?.signals ?? {}} chain={detail.data?.chain ?? null} />
+          {task.intent && (
+            <HoverCard
+              key={task.task_key + "-tags"}
+              title="Tags"
+              width={220}
+              trigger={(props) => (
+                <button {...props} type="button" aria-label="Tags" className={TASK_ICON_BUTTON}>
+                  <Tag aria-hidden="true" size={16} />
+                </button>
+              )}
+            >
+              <table aria-label="Tags" className="w-full text-left text-xs">
+                <thead><tr className="text-zinc-600 dark:text-ink-secondary">
+                  <th scope="col" className="px-3 py-1.5 font-medium">Tag</th>
+                  <th scope="col" className="px-3 py-1.5 font-medium">Value</th>
+                </tr></thead>
+                <tbody><tr className="border-t border-zinc-200 dark:border-separator">
+                  <th scope="row" className="px-3 py-1.5 font-medium">Intent</th>
+                  <td className="px-3 py-1.5">{humanizeIntent(task.intent)}</td>
+                </tr></tbody>
+              </table>
+            </HoverCard>
           )}
-          {detail.isLoading && <p className="text-zinc-500 dark:text-ink-secondary">Loading context...</p>}
-          {detail.error && <ErrorBanner error={detail.error} />}
-          {detail.data?.review && (
-            <div className="overflow-x-auto"><CodeReview review={detail.data.review} /></div>
+          <EvidenceList key={`sources-${task.task_key}`} evidence={detail.data?.evidence} failed={detail.isError} />
+          <TaskNotes key={task.task_key} taskKey={task.task_key} detail={detail.data} />
+          {task.status === "open" && (
+            <button
+              type="button"
+              aria-label="Done"
+              title="Done"
+              disabled={setTaskStatus.isPending}
+              onClick={() => setTaskStatus.mutate({ key: task.task_key, status: "done" })}
+              className={`${TASK_ICON_BUTTON} ml-auto text-task-done disabled:opacity-50`}
+            >
+              <Check aria-hidden="true" size={20} weight="bold" />
+            </button>
           )}
-
         </div>
-        <aside
-          aria-label="Task information"
-          className="min-w-0 flex flex-col gap-3 border-t @[32rem]:border-t-0 @[32rem]:border-l border-zinc-200 dark:border-separator bg-zinc-100 dark:bg-surface-recessed p-3"
-        >
-          {task.status === "open" && <ProjectPicker task={task} />}
-          <div aria-label="Task actions" role="group" className="grid max-w-32 grid-cols-[1.75rem_1.75rem_1.75rem_minmax(2.25rem,1fr)] items-center">
-            <PriorityExplanation
-              key={task.task_key}
-              priority={task.priority}
-              signals={detail.data?.signals ?? {}}
-              chain={detail.data?.chain ?? null}
-              rationale={task.rank_rationale}
-            />
-            {task.intent && (
-              <HoverCard
-                key={task.task_key + "-tags"}
-                title="Tags"
-                width={220}
-                trigger={(props) => (
-                  <button {...props} type="button" aria-label="Tags" className={TASK_ICON_BUTTON}>
-                    <Tag aria-hidden="true" size={16} />
-                  </button>
-                )}
-              >
-                <table aria-label="Tags" className="w-full text-left text-xs">
-                  <thead><tr className="text-zinc-600 dark:text-ink-secondary">
-                    <th scope="col" className="px-3 py-1.5 font-medium">Tag</th>
-                    <th scope="col" className="px-3 py-1.5 font-medium">Value</th>
-                  </tr></thead>
-                  <tbody><tr className="border-t border-zinc-200 dark:border-separator">
-                    <th scope="row" className="px-3 py-1.5 font-medium">Intent</th>
-                    <td className="px-3 py-1.5">{humanizeIntent(task.intent)}</td>
-                  </tr></tbody>
-                </table>
-              </HoverCard>
-            )}
-            <EvidenceList key={`sources-${task.task_key}`} evidence={detail.data?.evidence} failed={detail.isError} />
-            {task.status === "open" && (
-              <button
-                type="button"
-                aria-label="Done"
-                title="Done"
-                disabled={setTaskStatus.isPending}
-                onClick={() => setTaskStatus.mutate({ key: task.task_key, status: "done" })}
-                className={`${TASK_ICON_BUTTON} col-start-4 justify-self-end text-task-done disabled:opacity-50`}
-              >
-                <Check aria-hidden="true" size={20} weight="bold" />
-              </button>
-            )}
-          </div>
-        </aside>
+      </aside>
+    </div>
+  );
+}
+
+type Note = NonNullable<TaskDetail["notes"]>[number];
+
+function NoteSource({ reference, evidence }: { reference: string; evidence: Evidence[] }) {
+  const key = reference.replace(/^user \(based on (.*)\)$/, "$1");
+  const item = evidence.find(entry => entry.item_key === key);
+  const source = item?.source || key.split(":", 1)[0];
+  const name = connectorName(source);
+  const label = connectorKey(source) === "outlook_mail" ? "Outlook"
+    : source === "chat" ? "Chat"
+    : source === "task" ? "Task"
+    : source === "user" ? "You"
+    : name === source ? "Saved item" : name;
+  return (
+    <span>
+      {key !== reference ? " · Edited by you · " : " · "}
+      {item?.url ? (
+        <button type="button" onClick={() => void openUrl(item.url)} className="text-accent-ink hover:underline">
+          {label} <ArrowSquareOut aria-hidden="true" size={11} className="inline" />
+        </button>
+      ) : label}
+    </span>
+  );
+}
+
+function TaskNotes({ taskKey, detail }: { taskKey: string; detail?: TaskDetail }) {
+  const notes = detail?.notes ?? [];
+  const ready = !!detail;
+  const [draft, setDraft] = useState<{
+    note?: Note;
+    content: string;
+    deleting?: boolean;
+  } | null>(null);
+  const save = useTaskNoteChange(taskKey);
+  function cancel() {
+    setDraft(null);
+    save.reset();
+  }
+  function submit() {
+    if (!draft || save.isPending) return;
+    const content = draft.content.trim();
+    const note = draft.note;
+    const done = { onSuccess: cancel };
+    if (!note) {
+      save.mutate({ action: "create", content }, done);
+    } else if (draft.deleting) {
+      save.mutate({ action: "delete", id: note.id, updated_at: note.updated_at }, done);
+    } else {
+      save.mutate({ action: "edit", update: { id: note.id, updated_at: note.updated_at, content } }, done);
+    }
+  }
+  const unchanged = !draft?.content.trim() || draft.content.trim() === draft.note?.content;
+  const editor = draft && (
+    <div className="space-y-2 text-sm">
+      {draft.deleting ? (
+        <p className="font-medium">
+          {draft.note?.scope === "project" ? "Delete this shared note from all tasks in this project?"
+            : draft.note?.scope === "personal" ? "Delete this personal note from all tasks?"
+            : "Delete this note from this task?"}
+        </p>
+      ) : (
+        <textarea autoFocus aria-label="Note text" rows={4} maxLength={1200}
+          placeholder="Add a comment to this task"
+          className="w-full rounded-md border border-zinc-300 bg-transparent p-2 dark:border-control"
+          readOnly={save.isPending} value={draft.content}
+          onChange={event => setDraft({ ...draft, content: event.target.value })} />
+      )}
+      {save.error && <ErrorBanner error={save.error} />}
+      <div className="flex justify-end gap-4">
+        <button type="button" autoFocus={draft.deleting} disabled={save.isPending} onClick={cancel}>Cancel</button>
+        {/* Disabling the focused button while saving dismisses the popover. */}
+        <button type="button" className="font-semibold disabled:opacity-50"
+          disabled={!draft.deleting && !save.isPending && unchanged}
+          aria-disabled={save.isPending || undefined} onClick={submit}>
+          {draft.deleting ? (save.isPending ? "Deleting…" : "Delete") : (save.isPending ? "Saving…" : "Save")}
+        </button>
       </div>
     </div>
+  );
+  return (
+    <HoverCard
+      title="Notes"
+      width={440}
+      stickyOnClick
+      trigger={(props) => (
+        <button {...props} type="button" disabled={!ready} className={`${TASK_ICON_BUTTON} gap-1 px-1.5 disabled:opacity-50`}>
+          <NotePencil aria-hidden="true" size={16} />
+          {ready ? `Notes (${notes.length})` : "Notes"}
+        </button>
+      )}
+    >
+      <div className="border-b border-zinc-200 px-3 py-2 dark:border-separator">
+        {draft && !draft.note ? editor : (
+          <div className="flex items-center justify-between gap-2 text-sm">
+            {notes.length === 0 && <span>No saved notes yet.</span>}
+            <button type="button" disabled={!!draft} onClick={() => setDraft({ content: "" })}
+              className="ml-auto inline-flex items-center gap-1 text-accent-ink hover:underline disabled:opacity-50">
+              <Plus size={15} aria-hidden="true" /> Add comment
+            </button>
+          </div>
+        )}
+      </div>
+      <ul className="divide-y divide-zinc-200 px-3 dark:divide-separator">
+        {notes.map(note => (
+          <li key={note.id} className="space-y-1.5 py-2.5 text-sm">
+            <p className="break-words text-xs text-zinc-600 dark:text-ink-secondary">
+              <strong className="capitalize">{note.scope} · {note.topic.replaceAll("_", " ")}</strong>
+              {" · "}<time dateTime={note.source_at}>{formatFull(note.source_at)}</time>
+              {note.source_ref && <NoteSource reference={note.source_ref} evidence={detail?.evidence ?? []} />}
+            </p>
+            {draft?.note?.id === note.id && !draft.deleting ? editor : (
+              <div className="flex items-start gap-1">
+                <button type="button" className="flex min-w-0 flex-1 items-start justify-between gap-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-left hover:underline"
+                  disabled={!!draft} onClick={() => setDraft({ note, content: note.content })}>
+                  {note.content}
+                  <NotePencil size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+                </button>
+                <button type="button" className={TASK_ICON_BUTTON} disabled={!!draft}
+                  aria-label={`Delete ${note.scope} note`} title="Delete note"
+                  onClick={() => setDraft({ note, content: note.content, deleting: true })}>
+                  <Trash size={16} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+            {draft?.note?.id === note.id && draft.deleting && editor}
+          </li>
+        ))}
+      </ul>
+    </HoverCard>
   );
 }
 
 /** Sentinel option value for "hand it back to the model". Never a real
  * `project_key`: those are slugs, which cannot contain a colon. */
 const MODEL_DECIDES = ":model";
+const UNFILED = ":unfiled";
 const TASK_ICON_BUTTON =
-  "inline-flex size-7 items-center justify-center rounded hover:bg-zinc-200 dark:hover:bg-surface-hover";
+  "inline-flex h-7 min-w-7 items-center justify-center rounded hover:bg-zinc-300/70 dark:hover:bg-surface-raised";
 
 /** Everything both move controls share: the choices, and what choosing does.
  *
- * The choices are the user's projects (in their priority order) and
- * Administrative -- never Unfiled, which is the absence of a project rather
- * than one, and which the edit route refuses. Choosing locks the task there,
- * so later syncs leave it alone. "Let the model decide" unlocks it, and the
- * next sync re-assigns it. */
+ * Unfiled is a distinct explicit move that locks the absence of a project.
+ * "Let the model decide" releases the lock, so the next sync may classify it. */
 function useProjectChoice(task: TaskRow) {
   const row = task as ProjectTaskRow;
   const projects = useProjects();
   const setProject = useSetTaskProject();
+  const letModelDecide = useLetModelDecideProject();
   const current = row.project_key ?? null;
   const locked = Boolean(row.project_locked);
 
@@ -527,9 +666,14 @@ function useProjectChoice(task: TaskRow) {
       ? [{ value: admin.project_key, label: admin.name, dividedAbove: user.length > 0 }]
       : []),
     {
+      value: UNFILED,
+      label: UNFILED_LABEL,
+      dividedAbove: list.length > 0,
+    },
+    {
       value: MODEL_DECIDES,
       label: "Let the model decide",
-      dividedAbove: list.length > 0,
+      dividedAbove: false,
     },
   ];
   const currentName =
@@ -540,9 +684,12 @@ function useProjectChoice(task: TaskRow) {
   function choose(next: string): void {
     if (next === MODEL_DECIDES) {
       if (!locked) return;
-      setProject.mutate(
-        { taskKey: task.task_key, projectKey: null }
-      );
+      letModelDecide.mutate(task.task_key);
+      return;
+    }
+    if (next === UNFILED) {
+      if (current === null && locked) return;
+      setProject.mutate({ taskKey: task.task_key, projectKey: null });
       return;
     }
     if (next === current && locked) return;
@@ -557,8 +704,8 @@ function useProjectChoice(task: TaskRow) {
     currentName,
     locked,
     choose,
-    busy: setProject.isPending || projects.isLoading,
-    error: setProject.error,
+    busy: setProject.isPending || letModelDecide.isPending || projects.isLoading,
+    error: setProject.error ?? letModelDecide.error,
   };
 }
 
@@ -568,14 +715,16 @@ function ProjectPicker({ task }: { task: TaskRow }) {
   const choice = useProjectChoice(task);
   const state =
     choice.current === null
-      ? "Unfiled. The model can choose a project on the next sync."
+      ? choice.locked
+        ? "Unfiled by you. Future syncs leave it here."
+        : "Unfiled. The model can choose a project on the next sync."
       : choice.locked
         ? "Set by you. Future syncs leave it here."
         : "Assigned automatically. The model can update this on the next sync.";
 
   return (
     <div onClick={(e) => e.stopPropagation()}>
-      <div className="flex flex-col items-start gap-1.5">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-2">
         <div className="flex items-center gap-1">
           <span className="font-semibold">Project</span>
           <HoverCard
@@ -704,17 +853,17 @@ export function ContextDetail({ context }: { context: TaskContext }) {
 /** Why this number, in the app's own terms. The signals are computed in the
  * connectors from source data -- never asked of a model -- so naming them is
  * an explanation rather than a story about one. */
-function PriorityExplanation({
-  priority,
-  signals,
-  chain,
-  rationale,
-}: {
-  priority: number;
+function PriorityExplanation({ task, signals, chain }: {
+  task: TaskRow;
   signals: Record<string, unknown>;
   chain: ChainMember | null;
-  rationale: string;
 }) {
+  const { priority } = task;
+  const penalty = task.rank_penalty ?? 0;
+  const beforeAI = task.rank_baseline == null ? null : Math.max(1, task.rank_baseline - penalty);
+  const adjustment = beforeAI == null || (!task.rank_rationale && task.agent_priority === beforeAI)
+    ? null : task.agent_priority - beforeAI;
+
   const reasons = describeSignals(signals, chain);
   return (
     <HoverCard
@@ -727,11 +876,21 @@ function PriorityExplanation({
       )}
     >
       <div className="space-y-1 px-3 py-2 text-xs leading-relaxed">
-        <p className="font-semibold">{priority} of 99</p>
+        <section aria-label="Priority breakdown" className="space-y-1">
+          <h3 className="font-semibold">Priority {task.priority} of 99</h3>
+          {task.rank_baseline != null && (
+            <p className="text-zinc-600 dark:text-ink-secondary">
+              Baseline {task.rank_baseline}
+              {penalty > 0 ? ` − ${penalty} ${penalty === 25 ? "blocked" : "waiting"}` : ""}
+              {adjustment != null ? ` · AI adjustment ${adjustment >= 0 ? "+" : ""}${adjustment}` : ""}
+            </p>
+          )}
+          {task.priority_locked ? <p>Priority set by you.</p> : null}
+          {task.rank_rationale && <p className="text-sm leading-relaxed">{task.rank_rationale}</p>}
+        </section>
         {reasons.length > 0 && <ul className="list-disc pl-4">
           {reasons.map((reason) => <li key={reason}>{reason}</li>)}
         </ul>}
-        {rationale && <p>{rationale}</p>}
       </div>
     </HoverCard>
   );

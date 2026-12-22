@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { memo } from "react";
-import { ApprovalCard } from "../ApprovalCard";
+import { ChatApprovalCard } from "../ApprovalCard";
 import type { ChatProposal } from "../../lib/types";
 
 /**
@@ -23,14 +23,10 @@ export const PendingProposals = memo(function PendingProposals({
   return (
     <div className="space-y-2">
       <p className="text-xs text-zinc-400 dark:text-ink-secondary pl-1">
-        Still awaiting you
+        Calendar proposals
       </p>
       {proposals.map((proposal) => (
-        <ApprovalCard
-          key={proposal.proposal_id}
-          preview={proposal.preview}
-          compact
-        />
+        <ChatApprovalCard key={proposal.proposal_id} proposal={proposal} />
       ))}
     </div>
   );

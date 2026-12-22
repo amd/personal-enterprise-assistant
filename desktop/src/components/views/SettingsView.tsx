@@ -14,6 +14,7 @@ import {
   useAddScope,
   useRemoveScope,
   useScopes,
+  useServiceStatus,
   useSetVoiceConfig,
   useToggleScope,
   useVoiceAsrModels,
@@ -96,11 +97,15 @@ export function SettingsView({ onClose }: { onClose?: () => void }) {
  * not create another polling loop or lose an in-progress download.
  */
 export function AboutSection() {
+  const account = useServiceStatus().data?.running_as;
   return (
     <div>
       <SectionHeading title="About" />
       <p className="text-xs text-zinc-500 dark:text-ink-secondary">
         {APP_NAME} <span className="text-sm">{pkg.version}</span>
+      </p>
+      <p className="mt-1 text-sm">
+        {account ? <>{APP_NAME} is running for {account}</> : "Account unavailable"}
       </p>
       <UpdateControls />
       <SupportLogs />

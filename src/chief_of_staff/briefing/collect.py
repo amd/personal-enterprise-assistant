@@ -30,6 +30,7 @@ from ..connectors.account_collection import AccountConnector, for_collection
 from ..connectors.base import Connector, FetchContext, FetchResult, Item, Outcome
 from ..connectors.outlook_calendar import OutlookCalendarConnector
 from ..connectors.registry import build_configured, safe_fetch
+from ..connectors.text import contribution
 from ..dedupe.identity import cluster_items
 from ..errors import AuthError, CosError, UpstreamError
 from ..events import emit
@@ -39,7 +40,10 @@ from ..models.router import ModelRouter, extract_json
 from ..progress_feed import friendly_error, short_model, source_label
 from ..signals.org_chain import as_distance_map, as_id_map, lookup_chain
 from ..storage.items_repo import ItemsRepo, WriteResult
+from ..storage.migrate import repair_missing_handles
+from ..storage.notes_repo import PROJECT, TASK, NotesRepo
 from ..storage.org_chain_repo import OrgChainRepo
+from ..storage.projects_repo import ADMINISTRATIVE
 from ..storage.reviews_repo import ReviewsRepo
 from ..storage.runs_repo import TRIGGER_MANUAL, RunsRepo, run_outcome
 from ..storage.scopes_repo import ScopesRepo
@@ -57,12 +61,14 @@ from ..storage.stage_log import (
     log_line,
 )
 from ..storage.stages_repo import StagesRepo
-from ..storage.tasks_repo import TasksRepo, TaskWrite
-from ..time_utils import Window, extend_back_to, first_run_window
+from ..storage.tasks_repo import TasksRepo, TaskWrite, task_key
+from ..time_utils import Window, extend_back_to, first_run_window, parse_iso
 from .compose import SYSTEM as SUMMARY_SYSTEM
 from .compose import BriefingInput, build_compose_prompt, compose_deterministic
 from .extract import (
+    TITLE_CHARS,
     Candidate,
+    Intent,
     build_classify_prompt,
     build_prompt,
     is_actionable,
@@ -70,8 +76,9 @@ from .extract import (
     is_task_candidate,
     parse_candidates,
 )
+from .ownership import MESSAGES, acknowledgement, excludes_work, promised_action, recent_first
+from .rank import MAX_RANK_ROWS, apply_model_ranking, baseline_score, prepare_ranking
 from .rank import SYSTEM as RANK_SYSTEM
-from .rank import apply_model_ranking, baseline_score, build_rank_prompt
 from .review import ReviewOutcome, review_pull_requests
 
 NO_SOURCES_MESSAGE = (
@@ -541,12 +548,116 @@ class ExtractOutcome:
     unparseable: int = 0
 
 
+def _occurrence_clusters(clusters: dict[str, list[Item]], repo: TasksRepo) -> dict[str, list[Item]]:
+    from .occurrences import (
+        cluster_for_timesheet_week,
+        timesheet_week,
+        timesheet_week_from_text,
+        timesheet_week_groups,
+    )
+
+    result: dict[str, list[Item]] = {}
+    for cluster, items in clusters.items():
+        current_week = timesheet_week(items)
+        groups = timesheet_week_groups(items)
+        if current_week is None and groups is None:
+            result[cluster] = items
+            continue
+        prior = repo.conn.execute(
+            "SELECT DISTINCT i.title, i.body FROM items i JOIN task_evidence e "
+            "ON e.item_key=i.item_key JOIN tasks t ON t.task_key=e.task_key "
+            "WHERE t.cluster_key=?",
+            (cluster,),
+        ).fetchall()
+        weeks = {
+            week
+            for row in prior
+            if (week := timesheet_week_from_text(row["title"], row["body"])) is not None
+        }
+        legacy = min(weeks) if weeks else (min(groups) if groups else None)
+        if groups:
+            for week, subset in groups.items():
+                result[cluster_for_timesheet_week(cluster, week, legacy)] = list(subset)
+        else:
+            result[cluster_for_timesheet_week(cluster, current_week, legacy)] = items
+    return result
+
+
+def _notes_context(notes_repo: NotesRepo | None, cluster_key: str) -> str:
+    if notes_repo is None:
+        return ""
+    return "\n".join(
+        f"- {note.topic} at {note.source_at}: {note.content}"
+        for note in notes_repo.context_for_cluster(cluster_key)
+    )
+
+
+def _save_extracted_notes(
+    notes_repo: NotesRepo, tasks_repo: TasksRepo, candidates: list[Candidate]
+) -> None:
+    """Persist concise source-backed facts after task placement finishes."""
+    for candidate in candidates:
+        key = task_key(candidate.cluster_key, candidate.intent)
+        task = tasks_repo.get(key)
+        if task is None:
+            continue
+        evidence = {
+            str(row["item_key"]): str(row["updated_at"] or row["created_at"] or "")
+            for row in tasks_repo.conn.execute(
+                "SELECT i.item_key, i.updated_at, i.created_at FROM items i "
+                "JOIN task_evidence e ON e.item_key=i.item_key WHERE e.task_key=?",
+                (key,),
+            )
+        }
+        latest = None
+        latest_at = None
+        for stamp in evidence.values():
+            if not stamp:
+                continue
+            try:
+                occurred_at = parse_iso(stamp)
+            except (TypeError, ValueError):
+                continue
+            if latest_at is None or occurred_at > latest_at:
+                latest_at, latest = occurred_at, stamp
+        task_drafts = [draft for draft in candidate.notes if draft.scope == TASK]
+        if latest and not task_drafts and candidate.why and not notes_repo.for_scope(TASK, key):
+            notes_repo.upsert(
+                TASK,
+                key,
+                "context",
+                candidate.why,
+                source_ref=f"task:{key}",
+                source_at=latest,
+            )
+        for draft in candidate.notes:
+            source_at = evidence.get(draft.item_key)
+            if not source_at:
+                continue
+            scope_key = key
+            if draft.scope == PROJECT:
+                project_key = task["project_key"]
+                if project_key in (None, ADMINISTRATIVE):
+                    continue
+                scope_key = str(project_key)
+            notes_repo.upsert(
+                draft.scope,
+                scope_key,
+                draft.topic,
+                draft.content,
+                source_ref=draft.item_key,
+                source_at=source_at,
+            )
+
+
 def extract_tasks(
     clusters: dict[str, list[Item]],
     router: ModelRouter,
     *,
     me: str = "",
     stages: StageLog | None = None,
+    notes_repo: NotesRepo | None = None,
+    items_repo: ItemsRepo | None = None,
 ) -> ExtractOutcome:
     """Turn clusters into candidate tasks.
 
@@ -590,12 +701,31 @@ def extract_tasks(
                 impersonal += 1
             continue
 
+        messages = []
+        promise = ""
+        if all(item.source in MESSAGES for item in items):
+            items = recent_first(items)
+            lead = items[0]
+            history = []
+            if items_repo and lead.thread_key and lead.source in {"outlook_mail", "teams"}:
+                history = items_repo.recent_messages(cluster_key, lead)
+            current = [(i.signals.i_authored, i.body) for i in items[:8]]
+            if all(acknowledgement(contribution(body)) for _, body in current):
+                gated += 1
+                continue
+            messages = [(mine, contribution(body)) for mine, body in history or current]
+            if lead.signals.i_authored:
+                promise = promised_action(contribution(lead.body))
+            if excludes_work(messages):
+                gated += 1
+                continue
+
         try:
             with stages.span(CLASSIFY, items_in=1) as classify:
                 verdict = router.complete(
                     Tag.CLASSIFY, build_classify_prompt(items), max_tokens=512
                 )
-                if not is_actionable(verdict.text):
+                if not is_actionable(verdict.text) and not promise:
                     gated += 1
                     continue
                 classify.items_out += 1
@@ -609,7 +739,15 @@ def extract_tasks(
 
         try:
             with stages.span(EXTRACT, items_in=1) as extract:
-                reply = router.complete(Tag.EXTRACT, build_prompt(cluster_key, items, me=me))
+                reply = router.complete(
+                    Tag.EXTRACT,
+                    build_prompt(
+                        cluster_key,
+                        items,
+                        me=me,
+                        existing_notes=_notes_context(notes_repo, cluster_key),
+                    ),
+                )
                 payload = extract_json(reply.text)
                 extract.items_out += 1
         except (CosError, ValueError) as exc:
@@ -618,7 +756,14 @@ def extract_tasks(
             emit("extract.failed", cluster=cluster_key, error=str(exc)[:200])
             continue
 
-        candidates.extend(parse_candidates(payload, cluster_key, tuple(i.item_key for i in items)))
+        item_keys = tuple(i.item_key for i in items)
+        parsed = parse_candidates(payload, cluster_key, item_keys)
+        if promise and not parsed:
+            parsed = [Candidate(cluster_key, Intent.DO, promise[:TITLE_CHARS], item_keys=item_keys)]
+        for candidate in parsed:
+            if messages and excludes_work(messages, candidate.title, candidate.intent):
+                continue
+            candidates.append(candidate)
 
     return ExtractOutcome(
         candidates=candidates,
@@ -668,17 +813,18 @@ def rank_and_compose(
     # task whose signals just improved but whose stored priority is still low
     # can never be selected into this batch to have that improvement applied --
     # see `open_tasks`'s docstring for the trap this was.
-    rows = tasks_repo.open_tasks(limit=None)
+    rows = []
+    baseline = {}
+    for task, signals, penalty in tasks_repo.ranking_inputs():
+        score = baseline_score(task, signals)
+        rows.append({**dict(task), "rank_baseline": score, "rank_penalty": penalty})
+        baseline[task["task_key"]] = max(1, score - penalty)
     if not rows:
         empty = BriefingInput([], failed_sources, window_hours=window.lookback_hours)
         stages.skipped(RANK, reason="no open tasks")
         stages.skipped(NARRATE, reason="no open tasks")
         return 0, compose_deterministic(empty) if narrate else "", False
 
-    baseline = {
-        row["task_key"]: baseline_score(row, tasks_repo.signals_for(row["task_key"]))
-        for row in rows
-    }
     # Passing None yields the baseline untouched, which is exactly the shape
     # the model pass would return if it fails.
     scored = apply_model_ranking(baseline, None)
@@ -688,7 +834,9 @@ def rank_and_compose(
     else:
         prompt_rows = [
             {**dict(row), "priority": baseline[row["task_key"]]}
-            for row in sorted(rows, key=lambda r: baseline[r["task_key"]], reverse=True)[:20]
+            for row in sorted(
+                rows, key=lambda r: (r["rank_penalty"] > 0, -baseline[r["task_key"]])
+            )[:MAX_RANK_ROWS]
         ]
         try:
             with stages.span(RANK, items_in=len(rows)) as rank:
@@ -715,37 +863,29 @@ def rank_and_compose(
                 # than a rule about system messages, but it is why the gap
                 # was found at all, and it is what makes an on-prem GLM
                 # assignment safe for this tag.
-                reply = router.complete(
-                    Tag.RANK, build_rank_prompt(prompt_rows), system=RANK_SYSTEM
-                )
-                scored = apply_model_ranking(baseline, extract_json(reply.text))
+                prompt, shown = prepare_ranking(prompt_rows, NotesRepo(tasks_repo.conn))
+                reply = router.complete(Tag.RANK, prompt, system=RANK_SYSTEM)
+                scored.update(apply_model_ranking(shown, extract_json(reply.text)))
                 rank.items_out = len(scored)
-                # The model only ever sees the top 20; the rest keep their
-                # baseline. Worth recording, or `items_in: 100` reads as a
-                # hundred things the model looked at.
-                rank.detail["model_rows"] = len(prompt_rows)
+                rank.detail["model_rows"] = len(shown)
         except (CosError, ValueError) as exc:
             # Swallowed: the baseline ranking stands. A failed rank costs the
             # refinement, never the briefing.
             stages.degrade(RANK, error=str(exc))
             emit("rank.failed", error=str(exc)[:200])
 
-    applied = tasks_repo.apply_ranking(
-        ((r.task_key, r.priority, r.rationale) for r in scored.values()), run_id=run_id
-    )
-
-    ordered = sorted(
-        (
-            {
-                **dict(row),
-                "priority": scored[row["task_key"]].priority,
-                "rank_rationale": scored[row["task_key"]].rationale,
-            }
-            for row in rows
-        ),
-        key=lambda t: t["priority"],
-        reverse=True,
-    )
+    updates = []
+    for row in rows:
+        result = scored[row["task_key"]]
+        updates.append((
+            result.task_key, result.priority, result.rationale,
+            row["rank_baseline"], row["rank_penalty"],
+        ))
+        row["rank_rationale"] = result.rationale
+        if not row["priority_locked"]:
+            row["priority"] = result.priority
+    applied = tasks_repo.apply_ranking(updates, run_id=run_id)
+    ordered = sorted(rows, key=lambda t: (t["rank_penalty"] > 0, -t["priority"]))
     data = BriefingInput(
         tasks=ordered, failed_sources=failed_sources, window_hours=window.lookback_hours
     )
@@ -808,6 +948,9 @@ def collect(
     started = time.monotonic()
     stages = StageLog(run_id=run_id)
     emit("collect.start", run_id=run_id, window_hours=window.lookback_hours)
+
+    if tasks_repo is not None:
+        repair_missing_handles(tasks_repo.conn)
 
     # Callers that need to decide whether model work is useful select once and
     # pass the exact list through. An empty list is meaningful: rebuilding it
@@ -934,8 +1077,11 @@ def collect(
                 ctx = FetchContext(window, identity.me, identity.chain, identity.chain_ids)
                 with sync_retry_scope(entry.name):
                     deleted, refreshed, errors = _reconcile_calendar(
-                        results, items_repo, inner,
-                        bound.scoped_context(ctx) if bound else ctx, bound,
+                        results,
+                        items_repo,
+                        inner,
+                        bound.scoped_context(ctx) if bound else ctx,
+                        bound,
                     )
                 calendar_deleted_ids.extend(deleted)
                 items.extend(refreshed)
@@ -982,9 +1128,19 @@ def collect(
     # verifiable on its own, with no model and no network.
     extraction = ExtractOutcome()
     tasks = TaskWrite()
-    if router is not None and tasks_repo is not None and items:
-        grouped = _group_by_cluster(items, items_repo)
-        extraction = extract_tasks(grouped, router, me=identity.me, stages=stages)
+    grouped = {}
+    if tasks_repo is not None and items:
+        grouped = _occurrence_clusters(_group_by_cluster(items, items_repo), tasks_repo)
+        tasks_repo.link_thread_updates(grouped, run_id)
+    if router is not None and tasks_repo is not None and grouped:
+        extraction = extract_tasks(
+            grouped,
+            router,
+            me=identity.me,
+            stages=stages,
+            notes_repo=NotesRepo(tasks_repo.conn),
+            items_repo=items_repo,
+        )
         tasks = tasks_repo.upsert_many(extraction.candidates, run_id=run_id)
         classify_span = next((s for s in stages.spans if s.name == CLASSIFY), None)
         if classify_span is not None:
@@ -1012,6 +1168,7 @@ def collect(
 
     if router is not None and tasks_repo is not None:
         associate_tasks(tasks_repo, router, run_id=run_id, stages=stages)
+        _save_extracted_notes(NotesRepo(tasks_repo.conn), tasks_repo, extraction.candidates)
     else:
         stages.skipped(ASSOCIATE, reason="no router" if router is None else "no task store")
 

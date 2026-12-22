@@ -32,8 +32,10 @@ def result(content: str = '{"status":"ok"}', *, name: str | None = "search_publi
     ('{"status":"incomplete"}', "unavailable"),
     ('[]', "unavailable"), ('not json', "unavailable"), ('{}', "unavailable"),
 ])
-def test_current_turn_status_comes_from_actual_tool_result(content, expected):
-    messages = [HumanMessage(content="latest public news"), call(), result(content),
+@pytest.mark.parametrize("name", ["web", "search_public_web"])
+def test_current_turn_status_comes_from_actual_tool_result(content, expected, name):
+    messages = [HumanMessage(content="latest public news"), call(name=name),
+                result(content, name=name),
                 AIMessage(content="The answer.")]
     assert transcript.web_search_status(messages) == expected
     assert transcript.to_turns(messages)[-1].web_search_status == expected

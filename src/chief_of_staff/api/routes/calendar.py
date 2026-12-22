@@ -63,8 +63,11 @@ def list_events(conn: Db, settings: Config, days: int = DEFAULT_DAYS) -> list[di
 
     rows = conn.execute(
         """
-        SELECT external_id, title, occurs_at, ends_at, signals_json, raw_json
-          FROM items
+        SELECT external_id, title, occurs_at, ends_at, signals_json, raw_json,
+               printf('ME%03d', e.number) AS handle, p.name AS project_name,
+               p.handle AS project_id
+          FROM items JOIN calendar_events e USING(external_id)
+          LEFT JOIN projects p ON p.project_key=e.project_key
          WHERE source = ?
            AND occurs_at IS NOT NULL
            AND occurs_at >= ?
@@ -83,6 +86,9 @@ def list_events(conn: Db, settings: Config, days: int = DEFAULT_DAYS) -> list[di
         events.append(
             {
                 "event_id": row["external_id"],
+                "handle": row["handle"],
+                "project_name": row["project_name"],
+                "project_id": row["project_id"],
                 "subject": row["title"],
                 "starts_at": row["occurs_at"],
                 "ends_at": row["ends_at"],

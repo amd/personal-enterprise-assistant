@@ -171,8 +171,14 @@ class TestFocusBlock:
         fields.update(kwargs)
         return prompt(FocusTask(**fields))
 
-    def test_it_names_the_key(self):
-        assert f"key={KEY}" in line_starting(self._built(), "Selected task:")
+    def test_it_names_the_published_id(self):
+        assert f"id={KEY}" in line_starting(self._built(), "Selected task:")
+
+    def test_a_handle_replaces_the_internal_key_in_the_prompt(self):
+        built = prompt(FocusTask(key=KEY, handle="D078", title="Reply to Dana"))
+        selected = line_starting(built, "Selected task:")
+        assert "id=D078" in selected
+        assert KEY not in selected
 
     def test_it_renders_the_title_json_quoted(self):
         built = self._built()
@@ -295,7 +301,7 @@ class TestFocusIntent:
         model is never shown a word that is not one of the six."""
         line = self._selected(intent)
         assert "intent=" not in line
-        assert line == f"Selected task: key={KEY} | due=none"
+        assert line == f"Selected task: id={KEY} | due=none"
 
 
 class TestFocusDue:

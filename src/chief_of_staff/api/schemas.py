@@ -365,6 +365,8 @@ class ChainMember(BaseModel):
 
 class TaskRow(BaseModel):
     task_key: str
+    #: Short permanent handle for talking about this task. It has no project meaning.
+    handle: str | None = None
     cluster_key: str
     intent: str
     title: str
@@ -372,6 +374,8 @@ class TaskRow(BaseModel):
     priority: int
     due_at: str | None
     rank_rationale: str
+    rank_baseline: int | None = None
+    rank_penalty: int = 0
     agent_priority: int
     status: TaskStatus
     completed_at: str | None
@@ -465,6 +469,29 @@ class TaskReview(BaseModel):
     updated_at: str
 
 
+class TaskNote(BaseModel):
+    id: int
+    scope: Literal["personal", "project", "task"]
+    topic: str
+    content: str
+    source_ref: str
+    source_at: str
+    updated_at: str
+
+
+class TaskNoteCreate(BaseModel):
+    content: str
+
+
+class TaskNoteUpdate(BaseModel):
+    """A user correction to one note returned by ``GET /tasks/{task_key}``."""
+
+    id: int
+    content: str
+    #: Optimistic concurrency token from the displayed note.
+    updated_at: str
+
+
 class TaskDetail(BaseModel):
     task: TaskRow
     evidence: list[Evidence]
@@ -476,6 +503,8 @@ class TaskDetail(BaseModel):
     #: `null` for every task that is not a GitHub pull request review, and for
     #: one that is but has not been through a review pass yet.
     review: TaskReview | None = None
+    #: Current personal, project and task notes relevant to this task.
+    notes: list[TaskNote] = Field(default_factory=list)
 
 
 class Briefing(BaseModel):
@@ -525,6 +554,9 @@ class Proposal(BaseModel):
 
 
 class CalendarEvent(BaseModel):
+    handle: str
+    project_name: str | None = None
+    project_id: str | None = None
     event_id: str
     subject: str
     starts_at: str
@@ -669,6 +701,9 @@ class ScopeToggled(BaseModel):
 class ProjectRow(BaseModel):
     project_key: str
     name: str
+    #: Configurable project label, independent of task handles and stable on rename.
+    code: str
+    handle: str
     instructions: str
     #: True for Administrative, which cannot be renamed, re-instructed or deleted.
     is_default: bool
@@ -694,11 +729,14 @@ class ProjectsResponse(BaseModel):
 class ProjectCreate(BaseModel):
     name: str
     instructions: str = ""
+    code: str | None = None
 
 
 class ProjectUpdate(BaseModel):
     name: str
     instructions: str = ""
+    #: Omit to preserve the existing code when the project is renamed.
+    code: str | None = None
 
 
 class ProjectDeleteResponse(BaseModel):
@@ -852,6 +890,7 @@ class IndexState(BaseModel):
 
 
 class ServiceStatus(BaseModel):
+    running_as: str | None = None
     version: str
     timezone: str
     briefing_hour: int
@@ -1395,3 +1434,8 @@ class VoiceTranscript(BaseModel):
 # sending all 27 columns of the `tasks` table. It also means a handler that
 # quietly stops producing a declared field raises here, in our tests, rather
 # than arriving as `undefined` in the UI.
+
+
+class ChatRetention(BaseModel):
+    enabled: bool
+    limit: int

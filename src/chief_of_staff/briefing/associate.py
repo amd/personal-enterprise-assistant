@@ -36,6 +36,7 @@ from ..config import Tag
 from ..errors import CosError
 from ..events import emit
 from ..models.router import ModelRouter, extract_json
+from ..storage.calendar_events import assign_meeting, due_meetings
 from ..storage.projects_repo import Project, ProjectsRepo, project_basis
 from ..storage.stage_log import ASSOCIATE, StageLog
 from ..storage.tasks_repo import TasksRepo
@@ -52,7 +53,7 @@ DETAIL_TITLE_CHARS = 80
 # Always send a system message. Users can assign this job to an on-prem
 # deployment that requires one.
 SYSTEM = (
-    "You file a busy engineer's tasks into the projects they have defined. "
+    "You file a busy engineer's tasks and meetings into the projects they have defined. "
     "Each project has a key, a title and instructions saying which tasks belong "
     "in it. A project without instructions is matched on its title alone. "
     "For each task, list every project key it fits, or the literal none when no "
@@ -148,6 +149,7 @@ def associate_tasks(
     keys = [p.project_key for p in projects]
     digest = projects_repo.digest()
     due = tasks_repo.due_for_association(digest)
+    due.extend(due_meetings(tasks_repo.conn, digest))
     outcome = AssociateOutcome(due=len(due))
 
     with stages.span(ASSOCIATE, items_in=len(due)) as span:
@@ -161,7 +163,10 @@ def associate_tasks(
                     "row": row,
                     "title": _clip(row["title"], TITLE_CHARS),
                     "detail": _clip(row["detail"], DETAIL_CHARS),
-                    "evidence": _evidence_lines(tasks_repo, row["task_key"]),
+                    "evidence": (
+                        ["Calendar meeting"] if "external_id" in row.keys()
+                        else _evidence_lines(tasks_repo, row["task_key"])
+                    ),
                 }
                 for n, row in enumerate(batch, start=1)
             ]
@@ -185,7 +190,8 @@ def associate_tasks(
 
             for task in numbered:
                 row = task["row"]
-                key = row["task_key"]
+                meeting = "external_id" in row.keys()
+                key = row["external_id" if meeting else "task_key"]
                 if str(task["index"]) not in payload:
                     # Not answered is not "none": left unstamped for the next sync.
                     outcome.unanswered += 1
@@ -198,7 +204,10 @@ def associate_tasks(
                     continue
                 basis = project_basis(row["evidence_hash"], digest)
                 try:
-                    written = tasks_repo.assign_project(key, chosen, basis, run_id=run_id)
+                    written = (
+                        assign_meeting(tasks_repo.conn, key, chosen, basis) if meeting
+                        else tasks_repo.assign_project(key, chosen, basis, run_id=run_id)
+                    )
                 except sqlite3.Error as exc:
                     outcome.unanswered += 1
                     stages.degrade(ASSOCIATE, error=str(exc))
@@ -212,7 +221,7 @@ def associate_tasks(
                     outcome.assigned += 1
                 outcome.choices.append(
                     {
-                        "task_key": key,
+                        "meeting" if meeting else "task_key": row["handle"] if meeting else key,
                         "title": _clip(row["title"], DETAIL_TITLE_CHARS),
                         "project_key": chosen,
                         "written": written,

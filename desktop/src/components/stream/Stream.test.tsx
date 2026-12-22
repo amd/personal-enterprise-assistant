@@ -10,25 +10,14 @@
 
 import { describe, it, expect, vi, afterEach } from "vitest";
 
-// The task-details card loads the task's evidence and the projects list;
-// neither is what this file checks, so both hang rather than reach the network.
-vi.mock("../../lib/api", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../lib/api")>();
-  return { ...actual, api: { ...actual.api, task: vi.fn(() => new Promise(() => {})) } };
-});
-vi.mock("../../lib/projects", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../../lib/projects")>();
-  return { ...actual, listProjects: vi.fn(() => new Promise(() => {})) };
-});
-import { act, render, screen } from "@testing-library/react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { renderWithClient } from "../../test/renderWithClient";
+import { render, screen } from "@testing-library/react";
 import {
   buildStream,
   exchangesFrom,
   activitiesFrom,
   liveActivityFrom,
   pendingFrom,
-  taskDetailsFrom,
   nextEventFrom,
   taskSelectionsFrom,
 } from "../../lib/stream";
@@ -39,9 +28,7 @@ import type {
   ChatMessage,
   ChatProposal,
   StageRow,
-  TaskRow,
 } from "../../lib/types";
-import { renderWithClient } from "../../test/renderWithClient";
 import type { TaskSnapshot } from "../../lib/upNext";
 
 const SNAPSHOT: TaskSnapshot = {
@@ -51,18 +38,6 @@ const SNAPSHOT: TaskSnapshot = {
   author: "Dana",
   source: "outlook_mail",
 };
-
-const TASK_ROW = {
-  task_key: "k1",
-  title: SNAPSHOT.title,
-  intent: "reply",
-  priority: 90,
-  status: "open",
-  detail: "Dana asked for the deck by Friday.",
-  rank_rationale: "",
-  has_review: 0,
-  context: { author: "Dana", source: "outlook_mail", title: "", snippet: "", url: "" },
-} as unknown as TaskRow;
 
 const EVENT = {
   event_id: "evt-1",
@@ -78,56 +53,6 @@ const EVENT = {
   conflicts_with: [],
 } as unknown as CalendarEvent;
 
-describe("active task transitions", () => {
-  it("shows the first task immediately, then replaces just the card for 250ms after the latest switch", () => {
-    vi.useFakeTimers();
-    try {
-      const view = renderWithClient(<Stream entries={[]} activeTaskKey={null} />);
-      function select(key: string) {
-        const task = { ...TASK_ROW, task_key: key, title: key };
-        view.rerender(
-          <QueryClientProvider client={view.client}>
-            <Stream activeTaskKey={key} entries={buildStream([taskDetailsFrom(task)!, nextEventFrom(EVENT)!])} />
-          </QueryClientProvider>,
-        );
-      }
-      select("First");
-      expect(screen.getByRole("region", { name: "Active task" }).textContent).toContain("First");
-      select("Second");
-      expect(screen.queryByRole("region", { name: "Active task" })).toBeNull();
-      expect(screen.getByRole("status").textContent).toBe("Changing active task");
-      expect(screen.getByRole("region", { name: "Next event" })).toBeTruthy();
-      act(() => vi.advanceTimersByTime(180));
-      select("Third");
-      act(() => vi.advanceTimersByTime(249));
-      expect(screen.queryByRole("region", { name: "Active task" })).toBeNull();
-      act(() => vi.advanceTimersByTime(1));
-      expect(screen.queryByRole("status")).toBeNull();
-      expect(screen.getByRole("region", { name: "Active task" }).textContent).toContain("Third");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it("holds the task's place before the empty state when the last task completes", () => {
-    vi.useFakeTimers();
-    try {
-      const view = renderWithClient(<Stream activeTaskKey={TASK_ROW.task_key} entries={[taskDetailsFrom(TASK_ROW)!]} />);
-      view.rerender(
-        <QueryClientProvider client={view.client}>
-          <Stream activeTaskKey={null} entries={[]} />
-        </QueryClientProvider>,
-      );
-      expect(screen.getByRole("status")).toBeTruthy();
-      expect(screen.queryByText("Nothing here yet")).toBeNull();
-      act(() => vi.advanceTimersByTime(250));
-      expect(screen.getByText("Nothing here yet")).toBeTruthy();
-      expect(screen.queryByRole("status")).toBeNull();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-});
 
 function stage(
   overrides: Partial<StageRow> & Pick<StageRow, "stage" | "seq">,
@@ -205,14 +130,13 @@ describe("Stream", () => {
     expect(screen.queryByText(/Ranked/)).toBeNull();
   });
 
-  it("says so when there are no syncs", () => {
+  it("invites a conversation without directing users to the task list", () => {
     render(<Stream entries={[]} />);
 
-    // The copy is new: a pane holding both chat and syncs cannot honestly say
-    // "No syncs yet" when it is really empty of both kinds.
     const text = document.body.textContent ?? "";
     expect(text).toMatch(/(chat|conversation)/i);
-    expect(text).toMatch(/sync/i);
+    expect(text).not.toMatch(/select a task/i);
+    expect(text).not.toMatch(/sync/i);
     expect(screen.queryByText(/No syncs yet/)).toBeNull();
   });
 
@@ -251,7 +175,7 @@ describe("Stream", () => {
     if (!pendingEntry) throw new Error("expected a pending entry");
 
     const ordered = buildStream([...chatEntries, ...activityEntries, pendingEntry]);
-    render(<Stream entries={ordered} />);
+    renderWithClient(<Stream entries={ordered} />);
 
     const chatNode = document.querySelector('[data-stream-entry="chat"]');
     const activityNode = document.querySelector('[data-stream-entry="activity"]');
@@ -345,7 +269,7 @@ describe("Stream", () => {
     const pendingEntry = pendingFrom([proposal("p1")]);
     if (!pendingEntry) throw new Error("expected a pending entry");
 
-    render(<Stream entries={buildStream([pendingEntry])} />);
+    renderWithClient(<Stream entries={buildStream([pendingEntry])} />);
 
     const pendingWrapper = document.querySelector('[data-stream-entry="pending"]');
     expect(pendingWrapper).not.toBeNull();
@@ -368,7 +292,6 @@ describe("Stream", () => {
         ...activitiesFrom([activity("run-1", "2026-10-07T08:05:00Z", [rankStage])]),
         pendingFrom([proposal("p1")])!,
         ...taskSelectionsFrom([{ id: "s1", at: "2026-10-07T08:10:00Z", task: SNAPSHOT }]),
-        taskDetailsFrom(TASK_ROW)!,
         nextEventFrom(EVENT)!,
         {
           kind: "index",
@@ -421,25 +344,13 @@ describe("Stream", () => {
     expect(headline!.className).not.toMatch(/\bfont-(mono|serif|sans)\b/);
   });
 
-  it("the task's details card names the task while its sources load; the next-event card counts down; neither has an icon or time", () => {
+  it("the next-event card counts down without an icon or time", () => {
     vi.useFakeTimers({ now: new Date("2026-10-07T21:48:00Z"), toFake: ["Date"] });
     try {
-      // A client because the details card loads the task's evidence; the
-      // query never resolves here, which is all this case needs.
-      renderWithClient(
-        <Stream entries={buildStream([taskDetailsFrom(TASK_ROW)!, nextEventFrom(EVENT)!])} />,
-      );
+      render(<Stream entries={[nextEventFrom(EVENT)!]} />);
     } finally {
       vi.useRealTimers();
     }
-
-    const task = screen.getByRole("region", { name: "Active task" });
-    expect(task.textContent).toContain(SNAPSHOT.title);
-    expect(task.textContent).toContain("Loading context");
-    // Source metadata appears in the Sources popover once evidence loads.
-    expect(task.textContent).not.toContain("outlook mail");
-    // The extractor's one-line explanation shows before the detail query.
-    expect(task.textContent).toContain("Dana asked for the deck by Friday.");
 
     const event = screen.getByRole("region", { name: "Next event" });
     expect(event.textContent).toContain("Standup");
@@ -448,11 +359,9 @@ describe("Stream", () => {
     expect(countdown.textContent).toBe("12m");
     expect(countdown.className).toMatch(/\btext-accent-ink\b/);
 
-    for (const kind of ["task-details", "next-event"]) {
-      const wrapper = document.querySelector(`[data-stream-entry="${kind}"]`)!;
-      expect(wrapper.querySelector("[data-stream-icon]")).toBeNull();
-      expect(wrapper.querySelector("[data-stream-time]")).toBeNull();
-    }
+    const wrapper = event.closest("[data-stream-entry]")!;
+    expect(wrapper.querySelector("[data-stream-icon]")).toBeNull();
+    expect(wrapper.querySelector("[data-stream-time]")).toBeNull();
   });
 
   it("the typing dots follow the message being answered, not the state blocks under it", () => {

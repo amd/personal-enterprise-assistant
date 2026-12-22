@@ -11,6 +11,7 @@ running, and nothing about the user.
 
 from __future__ import annotations
 
+import getpass
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
@@ -110,8 +111,13 @@ def shutdown_backend(request: Request, background: BackgroundTasks) -> Response:
 @router.get("/status", response_model=ServiceStatus)
 def service_status(conn: Db, settings: Config, request: Request) -> dict[str, Any]:
     scheduler = getattr(request.app.state, "scheduler", None)
+    try:
+        running_as = getpass.getuser().strip() or None
+    except (OSError, KeyError, ImportError):
+        running_as = None
     return {
         "version": __version__,
+        "running_as": running_as,
         "timezone": settings.timezone,
         "briefing_hour": settings.briefing_hour,
         "scheduler_running": bool(scheduler and scheduler.running),

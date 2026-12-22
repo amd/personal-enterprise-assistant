@@ -107,8 +107,8 @@ class EvidenceModel(BaseChatModel):
                 content="",
                 tool_calls=[
                     {
-                        "name": "search_items",
-                        "args": {"query": TOPIC},
+                        "name": "activity",
+                        "args": {"action": "search", "query": TOPIC},
                         "id": f"search-{last.id}",
                     }
                 ],

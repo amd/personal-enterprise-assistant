@@ -166,6 +166,9 @@ class TestSignals:
         assert item.signals.i_authored
         assert not item.signals.awaiting_me
 
+    def test_explicit_attendee_role_overrides_matching_address(self):
+        assert not item_of(event(organizer=ME, is_organizer=False)).signals.i_authored
+
     def test_organizer_detected_by_address_when_flag_absent(self):
         payload = event(organizer=ME, response="organizer")
         payload.pop("isOrganizer")

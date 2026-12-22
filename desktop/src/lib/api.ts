@@ -8,6 +8,7 @@ import type {
   Briefing,
   CalendarEvent,
   ChatReply,
+  ChatRetention,
   ChatSession,
   ChatSessionDetail,
   Manual,
@@ -20,6 +21,7 @@ import type {
   SourceState,
   SupportLogExport,
   TaskDetail,
+  TaskNoteUpdate,
   TaskRow,
   UsageExport,
   UsageReport,
@@ -394,6 +396,20 @@ export const api = {
       }`,
     ),
   task: (key: string) => request<TaskDetail>(`/tasks/${key}`),
+  createTaskNote: (key: string, content: string) =>
+    request<NonNullable<TaskDetail["notes"]>[number]>(`/tasks/${key}/notes`, {
+      method: "POST",
+      body: JSON.stringify({ content }),
+    }),
+  deleteTaskNote: (key: string, id: number, updatedAt: string) =>
+    request<void>(`/tasks/${key}/notes/${id}?updated_at=${encodeURIComponent(updatedAt)}`, {
+      method: "DELETE",
+    }),
+  updateTaskNote: (key: string, update: TaskNoteUpdate) =>
+    request<NonNullable<TaskDetail["notes"]>[number]>(`/tasks/${key}/notes`, {
+      method: "PUT",
+      body: JSON.stringify(update),
+    }),
   setTaskStatus: (key: string, status: string) =>
     request<{ task: TaskRow }>(`/tasks/${key}/status`, {
       method: "POST",
@@ -438,11 +454,16 @@ export const api = {
     }, undefined, false),
 
   chatSessions: () => request<ChatSession[]>("/chat/sessions"),
+  chatRetention: () => request<ChatRetention>("/chat/retention"),
+  setChatRetention: (enabled: boolean) =>
+    request<ChatRetention>("/chat/retention", {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    }),
   chatSession: (threadId: string) =>
     request<ChatSessionDetail>(`/chat/sessions/${threadId}`),
-  // With a `taskKey`, get-or-create: the server holds at most one chat per
-  // task and returns the existing one if there is one, so the session for a
-  // draft about a task is bound to it the moment the first prompt is sent.
+  // New conversations are unbound. `taskKey` remains for reopening legacy
+  // task-scoped history during migration.
   createChatSession: (title = "", opts?: { taskKey?: string | null }) =>
     request<ChatSession>("/chat/sessions", {
       method: "POST",

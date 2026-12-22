@@ -26,10 +26,12 @@ the wire rather than inferred from a return value.
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from datetime import timedelta
 
 import pytest
 
+from chief_of_staff.calendar import gate as gate_module
 from chief_of_staff.calendar.args import MAX_ATTENDEES, Action, build
 from chief_of_staff.calendar.gate import CalendarGate, args_fingerprint
 from chief_of_staff.calendar.preview import build_preview
@@ -65,16 +67,58 @@ SOON = utc_now() + timedelta(days=1)
 class FakeGraph:
     """Records every request. Writes are what the tests assert on."""
 
-    def __init__(self, *, organizes: dict[str, bool] | None = None, fail: Exception | None = None):
+    def __init__(
+        self,
+        *,
+        organizes: dict[str, bool] | None = None,
+        fail: Exception | None = None,
+        calendar: list[dict[str, object]] | None = None,
+    ):
         self.calls: list[tuple[str, str, object]] = []
         self._organizes = organizes if organizes is not None else {MINE: True, THEIRS: False}
         self._fail = fail
+        self.calendar = calendar if calendar is not None else []
+        self.events = {
+            event_id: self._event(event_id, organizes_it)
+            for event_id, organizes_it in self._organizes.items()
+        }
+
+    @staticmethod
+    def _slot(value):
+        return {"dateTime": isoformat(value)[:-1], "timeZone": "UTC"}
+
+    def _event(self, event_id, organizes_it):
+        titles = {
+            MINE: "Design review",
+            THEIRS: "Someone else's meeting",
+            CANCELLED: "Cancelled already",
+        }
+        organizer = ME if organizes_it else "organizer@example.com"
+        return {
+            "id": event_id,
+            "subject": titles.get(event_id, "Calendar event"),
+            "start": self._slot(SOON),
+            "end": self._slot(SOON + timedelta(hours=1)),
+            "organizer": {"emailAddress": {"address": organizer}},
+            "attendees": [
+                {"emailAddress": {"address": "colleague@example.com"}},
+                {"emailAddress": {"address": "partner@vendor.com"}},
+            ],
+            "isOrganizer": organizes_it,
+            "isCancelled": event_id == CANCELLED,
+            "responseStatus": {"response": "organizer" if organizes_it else "notResponded"},
+            "type": "singleInstance",
+            "lastModifiedDateTime": "2026-12-01T12:00:00Z",
+            "showAs": "busy",
+        }
 
     def request(self, method, path, *, params=None, json_body=None, extra_headers=None):
         self.calls.append((method, path, json_body))
         if method == "GET":
-            event_id = next((e for e in self._organizes if e in path), "")
-            return {"id": event_id, "isOrganizer": self._organizes.get(event_id, False)}
+            if path == "/me/calendarView":
+                return {"value": self.calendar}
+            event_id = next((e for e in self.events if e in path), "")
+            return dict(self.events.get(event_id, {"id": event_id}))
         if self._fail is not None:
             raise self._fail
         return {"id": "AAMkCreated0001"}
@@ -91,14 +135,25 @@ class FakeGraph:
         return [call for call in self.calls if call[0] != "GET"]
 
 
-def _item(conn, event_id, *, mine=True, cancelled=False, title="Design review"):
+def _item(
+    conn,
+    event_id,
+    *,
+    mine=True,
+    cancelled=False,
+    title="Design review",
+    series_type="singleInstance",
+    attendees=None,
+):
+    if attendees is None:
+        attendees = ["colleague@example.com", "partner@vendor.com"]
     conn.execute(
         """
         INSERT INTO items (
             item_key, source, kind, external_id, cluster_key, title,
-            content_hash, first_seen_run, last_seen_run, last_seen_at,
+            content_hash, first_seen_run, last_seen_run, last_seen_at, author,
             occurs_at, ends_at, signals_json, raw_json
-        ) VALUES (?, 'outlook_calendar', 'event', ?, ?, ?, 'h', 'r0', 'r0', ?, ?, ?, ?, ?)
+        ) VALUES (?, 'outlook_calendar', 'event', ?, ?, ?, 'h', 'r0', 'r0', ?, ?, ?, ?, ?, ?)
         """,
         (
             f"outlook_calendar:event:{event_id}",
@@ -106,14 +161,19 @@ def _item(conn, event_id, *, mine=True, cancelled=False, title="Design review"):
             f"calendar:{event_id}",
             title,
             isoformat(utc_now()),
+            ME if mine else "organizer@example.com",
             isoformat(SOON),
             isoformat(SOON + timedelta(hours=1)),
             json.dumps({"i_authored": mine}),
             json.dumps(
                 {
-                    "attendees": ["colleague@example.com", "partner@vendor.com"],
+                    "attendees": attendees,
                     "is_cancelled": cancelled,
                     "location": "Ashland",
+                    "series_type": series_type,
+                    "last_modified": "2026-12-01T12:00:00Z",
+                    "response": "organizer" if mine else "notResponded",
+                    "show_as": "busy",
                 }
             ),
         ),
@@ -153,6 +213,29 @@ def propose_create(gate, **over):
     return gate.propose(
         Action.CREATE, create_payload(**over), thread_id=THREAD, batch_id=BATCH
     )
+
+
+def test_applied_create_is_visible_before_sync(gate, graph, db, monkeypatch):
+    from chief_of_staff.api.routes.calendar import list_events
+
+    request = graph.request
+
+    def respond(method, path, **kwargs):
+        result = request(method, path, **kwargs)
+        if method != "POST":
+            return result
+        return {**kwargs["json_body"], **result, "isOrganizer": True}
+
+    monkeypatch.setattr(graph, "request", respond)
+    proposal = propose_create(gate, attendees=[])
+    gate.approve(proposal.proposal_id)
+    applied = gate.apply(proposal.proposal_id)
+    agenda = list_events(db, Settings(), days=3)
+    events = [e for e in agenda if e["event_id"] == applied.graph_event_id]
+    assert len(events) == 1
+    assert events[0]["subject"] == create_payload()["subject"]
+    assert events[0]["you_organize_it"]
+    assert len(graph.writes) == 1
 
 
 class TestNothingReachesGraphWithoutApproval:
@@ -321,13 +404,340 @@ class TestContainment:
         assert path.endswith("/cancel")
         assert MINE in path
         assert body == {"Comment": "Covered in email instead"}
+        with pytest.raises(UnknownEvent):
+            gate.known_event(MINE)
+
+
+class TestInvitationResponses:
+    @pytest.mark.parametrize(
+        ("action", "endpoint"),
+        [
+            (Action.ACCEPT, "/accept"),
+            (Action.TENTATIVE, "/tentativelyAccept"),
+            (Action.DECLINE, "/decline"),
+        ],
+    )
+    def test_an_invitation_response_notifies_its_organizer(self, gate, graph, action, endpoint):
+        proposal = gate.propose(
+            action,
+            {"event_id": THEIRS, "comment": "I will respond shortly."},
+            thread_id=THREAD,
+            batch_id=BATCH,
+        )
+        assert proposal.preview["notifies"] == ["organizer@example.com"]
+        assert "response will be sent" in proposal.preview["warnings"][0]
+
+        gate.approve(proposal.proposal_id)
+        applied = gate.apply(proposal.proposal_id)
+
+        assert applied.status == APPLIED
+        assert graph.writes[0] == (
+            "POST",
+            f"/me/events/{THEIRS}{endpoint}",
+            {"comment": "I will respond shortly.", "sendResponse": True},
+        )
+
+    def test_an_organizer_cannot_rsvp_to_their_own_meeting(self, gate, graph):
+        with pytest.raises(ProposalRejected, match="cannot be RSVP'd"):
+            gate.propose(
+                Action.ACCEPT,
+                {"event_id": MINE},
+                thread_id=THREAD,
+                batch_id=BATCH,
+            )
+        assert graph.writes == []
+
+    def test_an_empty_decline_response_removes_the_cached_invitation(
+        self, gate, graph, monkeypatch
+    ):
+        request = graph.request
+
+        def no_body(method, path, **kwargs):
+            result = request(method, path, **kwargs)
+            return {} if method == "POST" and path.endswith("/decline") else result
+
+        monkeypatch.setattr(graph, "request", no_body)
+        proposal = gate.propose(
+            Action.DECLINE,
+            {"event_id": THEIRS},
+            thread_id=THREAD,
+            batch_id=BATCH,
+        )
+        gate.approve(proposal.proposal_id)
+        applied = gate.apply(proposal.proposal_id)
+
+        assert applied.graph_event_id == THEIRS
+        with pytest.raises(UnknownEvent):
+            gate.known_event(THEIRS)
+        assert graph.writes[0][2] == {"comment": "", "sendResponse": True}
+
+    def test_an_rsvp_preview_shows_the_entire_outgoing_message(self, gate):
+        message = "x" * 300
+        proposal = gate.propose(
+            Action.ACCEPT,
+            {"event_id": THEIRS, "comment": message},
+            thread_id=THREAD,
+            batch_id=BATCH,
+        )
+
+        assert ["Message", message] in proposal.preview["lines"]
+
+
+class TestCurrentMeetingState:
+    def test_a_series_master_is_refused_but_an_occurrence_is_allowed(self, db, gate):
+        master = "AAMkSeriesMaster01"
+        occurrence = "AAMkOccurrence001"
+        _item(db, master, series_type="seriesMaster")
+        _item(db, occurrence, series_type="occurrence")
+
+        with pytest.raises(ProposalRejected, match="one occurrence"):
+            gate.propose(
+                Action.CANCEL, {"event_id": master}, thread_id=THREAD, batch_id=BATCH
+            )
+
+        proposal = gate.propose(
+            Action.CANCEL, {"event_id": occurrence}, thread_id=THREAD, batch_id=BATCH
+        )
+        assert proposal.status == PENDING
+
+    def test_a_changed_meeting_invalidates_the_approval(self, gate, graph):
+        proposal = gate.propose(
+            Action.CANCEL, {"event_id": MINE}, thread_id=THREAD, batch_id=BATCH
+        )
+        gate.approve(proposal.proposal_id)
+        graph.events[MINE]["lastModifiedDateTime"] = "2026-12-02T12:00:00Z"
+
+        with pytest.raises(ApprovalRequired, match="changed after approval"):
+            gate.apply(proposal.proposal_id)
+
+        assert gate.proposals.get(proposal.proposal_id).status == "expired"
+        assert graph.writes == []
+
+    def test_a_legacy_approval_without_a_snapshot_is_retired(self, db, gate, graph):
+        proposal = gate.propose(
+            Action.CANCEL, {"event_id": MINE}, thread_id=THREAD, batch_id=BATCH
+        )
+        gate.approve(proposal.proposal_id)
+        legacy = {"event_id": MINE, "comment": ""}
+        db.execute(
+            "UPDATE calendar_proposals SET args_json = ?, args_hash = ? WHERE proposal_id = ?",
+            (
+                json.dumps(legacy),
+                args_fingerprint(build(Action.CANCEL, legacy)),
+                proposal.proposal_id,
+            ),
+        )
+
+        with pytest.raises(ApprovalRequired, match="did not capture"):
+            gate.apply(proposal.proposal_id)
+
+        assert gate.proposals.get(proposal.proposal_id).status == "expired"
+        assert graph.writes == []
+
+    def test_a_snapshot_round_trips_existing_spacing_and_large_guest_lists(self, db, gate, graph):
+        event_id = "AAMkLargeGuestList1"
+        subject = "Planning  review"
+        attendees = [f"guest{i}@example.com" for i in range(21)]
+        _item(db, event_id, title=subject, attendees=attendees)
+        graph.events[event_id] = graph._event(event_id, True)
+        graph.events[event_id]["subject"] = subject
+        graph.events[event_id]["attendees"] = [
+            {"emailAddress": {"address": attendee}} for attendee in attendees
+        ]
+        proposal = gate.propose(
+            Action.CANCEL, {"event_id": event_id}, thread_id=THREAD, batch_id=BATCH
+        )
+        gate.approve(proposal.proposal_id)
+
+        assert gate.apply(proposal.proposal_id).status == APPLIED
+        assert graph.writes[0][1].endswith("/cancel")
+
+
+class TestSchedulingConflicts:
+    @staticmethod
+    def _busy_event(graph, *, event_id="AAMkBusyMeeting01", show_as="busy"):
+        event = graph._event(event_id, True)
+        event["subject"] = "Already booked"
+        event["start"] = graph._slot(SOON)
+        event["end"] = graph._slot(SOON + timedelta(hours=1))
+        event["showAs"] = show_as
+        return event
+
+    def test_unanswered_tentative_all_day_notice_does_not_block(self, gate, graph):
+        notice = self._busy_event(graph, show_as="tentative")
+        notice.update(isAllDay=True, isOrganizer=False,
+                      responseStatus={"response": "notResponded"})
+        graph.calendar.append(notice)
+        assert propose_create(gate).status == "pending"
+        notice["responseStatus"] = {"response": "tentativelyAccepted"}
+        with pytest.raises(ProposalRejected, match="Already booked"):
+            propose_create(gate)
+
+    def test_personal_block_warns_before_approval_and_can_overlap(self, gate, graph):
+        graph.calendar.append(self._busy_event(graph))
+        proposal = propose_create(gate, attendees=[])
+        assert any("Already booked" in warning for warning in proposal.preview["warnings"])
+        assert not proposal.preview["notifies"]
+        assert not graph.writes
+        gate.approve(proposal.proposal_id)
+        gate.apply(proposal.proposal_id)
+        assert len(graph.writes) == 1
+        assert "attendees" not in graph.writes[0][2]
+
+    def test_new_overlap_needs_new_approval_even_for_personal_block(self, gate, graph):
+        graph.calendar.append(self._busy_event(graph))
+        proposal = propose_create(gate, attendees=[])
+        gate.approve(proposal.proposal_id)
+        graph.calendar.append(self._busy_event(graph, event_id="AAMkOtherMeeting"))
+        with pytest.raises(ApprovalRequired, match="conflicts"):
+            gate.apply(proposal.proposal_id)
+        assert not graph.writes
+
+    def test_a_create_refuses_a_live_conflict(self, gate, graph):
+        graph.calendar.append(self._busy_event(graph))
+
+        with pytest.raises(ProposalRejected, match="Already booked"):
+            propose_create(gate)
+
+        assert gate.proposals.pending() == []
+        assert graph.writes == []
+
+    def test_a_conflict_read_does_not_hold_the_database_guard(self, gate, graph, monkeypatch):
+        original_guard = gate_module.guard
+        held = {"count": 0}
+
+        @contextmanager
+        def tracked_guard(conn):
+            with original_guard(conn):
+                held["count"] += 1
+                try:
+                    yield
+                finally:
+                    held["count"] -= 1
+
+        original_get = graph.get
+
+        def checked_get(*args, **kwargs):
+            assert held["count"] == 0
+            return original_get(*args, **kwargs)
+
+        monkeypatch.setattr(gate_module, "guard", tracked_guard)
+        monkeypatch.setattr(graph, "get", checked_get)
+
+        assert propose_create(gate).status == PENDING
+
+    def test_out_of_office_blocks_a_new_meeting(self, gate, graph):
+        graph.calendar.append(self._busy_event(graph, show_as="oof"))
+
+        with pytest.raises(ProposalRejected, match="Already booked"):
+            propose_create(gate)
+
+        assert graph.writes == []
+
+    @pytest.mark.parametrize("show_as", ["free", "workingElsewhere"])
+    def test_noncommitting_free_time_does_not_block_scheduling(self, gate, graph, show_as):
+        graph.calendar.append(self._busy_event(graph, show_as=show_as))
+
+        proposal = propose_create(gate)
+
+        assert proposal.status == PENDING
+
+    def test_a_move_refuses_a_live_conflict_and_excludes_itself(self, gate, graph):
+        graph.calendar.extend(
+            [
+                self._busy_event(graph, event_id=MINE),
+                self._busy_event(graph, event_id="AAMkBusyMeeting02"),
+            ]
+        )
+        target_start = SOON + timedelta(hours=2)
+        target_end = target_start + timedelta(minutes=30)
+        graph.calendar[1]["start"] = graph._slot(target_start)
+        graph.calendar[1]["end"] = graph._slot(target_end)
+
+        with pytest.raises(ProposalRejected, match="Already booked"):
+            gate.propose(
+                Action.UPDATE,
+                {
+                    "event_id": MINE,
+                    "starts_at": isoformat(target_start),
+                    "ends_at": isoformat(target_end),
+                },
+                thread_id=THREAD,
+                batch_id=BATCH,
+            )
+
+    def test_a_new_conflict_after_approval_retires_a_move(self, gate, graph):
+        target_start = SOON + timedelta(hours=2)
+        target_end = target_start + timedelta(minutes=30)
+        proposal = gate.propose(
+            Action.UPDATE,
+            {
+                "event_id": MINE,
+                "starts_at": isoformat(target_start),
+                "ends_at": isoformat(target_end),
+            },
+            thread_id=THREAD,
+            batch_id=BATCH,
+        )
+        gate.approve(proposal.proposal_id)
+        conflict = self._busy_event(graph)
+        conflict["start"] = graph._slot(target_start)
+        conflict["end"] = graph._slot(target_end)
+        graph.calendar.append(conflict)
+
+        with pytest.raises(ApprovalRequired, match="conflicts with Already booked"):
+            gate.apply(proposal.proposal_id)
+
+        assert gate.proposals.get(proposal.proposal_id).status == "expired"
+        assert graph.writes == []
+
+    def test_a_new_conflict_after_approval_retires_a_create(self, gate, graph):
+        proposal = propose_create(gate)
+        gate.approve(proposal.proposal_id)
+        graph.calendar.append(self._busy_event(graph))
+
+        with pytest.raises(ApprovalRequired, match="conflicts with Already booked"):
+            gate.apply(proposal.proposal_id)
+
+        assert gate.proposals.get(proposal.proposal_id).status == "expired"
+        assert graph.writes == []
+
+    def test_an_incomplete_conflict_page_fails_closed(self, gate, graph, monkeypatch):
+        monkeypatch.setattr(graph, "get", lambda *args, **kwargs: {})
+
+        with pytest.raises(ProposalRejected, match="Could not verify"):
+            propose_create(gate)
+
+        assert graph.writes == []
+
+    @pytest.mark.parametrize("missing", ["id", "start", "end"])
+    def test_an_unverifiable_busy_event_fails_closed(self, gate, graph, missing):
+        event = self._busy_event(graph)
+        event.pop(missing)
+        graph.calendar.append(event)
+
+        with pytest.raises(ProposalRejected, match="Could not verify"):
+            propose_create(gate)
+
+        assert graph.writes == []
+
+    def test_a_truncated_conflict_page_fails_closed(self, gate, graph):
+        graph.calendar.extend(
+            self._busy_event(graph, event_id=f"AAMkBusy{i:04}") for i in range(201)
+        )
+
+        with pytest.raises(ProposalRejected, match="Too many calendar events"):
+            propose_create(gate)
+
+        assert graph.writes == []
 
 
 class TestAtMostOnce:
     def test_applying_twice_writes_once(self, gate, graph):
         proposal = propose_create(gate)
         gate.approve(proposal.proposal_id)
-        gate.apply(proposal.proposal_id)
+        # The fake returns only an ID and no usable follow-up event.
+        assert gate.apply(proposal.proposal_id).status == APPLIED
         with pytest.raises(ApprovalRequired):
             gate.apply(proposal.proposal_id)
         assert len(graph.writes) == 1

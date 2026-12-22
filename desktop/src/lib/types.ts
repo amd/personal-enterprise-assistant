@@ -35,6 +35,7 @@ export type ProjectsResponse = S["ProjectsResponse"];
 export type ProjectDeleteResponse = S["ProjectDeleteResponse"];
 export type Evidence = S["Evidence"];
 export type TaskReview = S["TaskReview"];
+export type TaskNoteUpdate = S["TaskNoteUpdate"];
 export type TaskDetail = S["TaskDetail"];
 export type Briefing = S["Briefing"];
 
@@ -53,6 +54,7 @@ export type ChatReply = S["ChatReply"];
 export type ChatSession = S["ChatSession"];
 export type ChatTurn = S["ChatTurn"];
 export type ChatSessionDetail = S["ChatSessionDetail"];
+export type ChatRetention = S["ChatRetention"];
 
 // Scopes, models, system
 export type ScopeRow = S["ScopeRow"];
