@@ -60,6 +60,9 @@ class Action(StrEnum):
     CREATE = "create"
     UPDATE = "update"
     CANCEL = "cancel"
+    ACCEPT = "accept"
+    TENTATIVE = "tentative"
+    DECLINE = "decline"
 
 
 # Argument names that would let one proposal reach more than one event. The
@@ -235,6 +238,7 @@ class UpdateArgs:
     ends_at: datetime | None = None
     location: str | None = None
     body: str | None = None
+    expected: EventSnapshot | None = None
 
     @property
     def changes(self) -> tuple[str, ...]:
@@ -252,6 +256,8 @@ class UpdateArgs:
         for name in ("starts_at", "ends_at"):
             if (moment := getattr(self, name)) is not None:
                 payload[name] = isoformat(moment)
+        if self.expected is not None:
+            payload["expected"] = self.expected.as_dict()
         return payload
 
 
@@ -259,12 +265,103 @@ class UpdateArgs:
 class CancelArgs:
     event_id: str
     comment: str = ""
+    expected: EventSnapshot | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"event_id": self.event_id, "comment": self.comment}
+        payload: dict[str, Any] = {"event_id": self.event_id, "comment": self.comment}
+        if self.expected is not None:
+            payload["expected"] = self.expected.as_dict()
+        return payload
 
 
-Args = CreateArgs | UpdateArgs | CancelArgs
+@dataclass(frozen=True, slots=True)
+class EventSnapshot:
+    """The event state a person saw when approving an existing-event change."""
+
+    subject: str
+    starts_at: datetime | None
+    ends_at: datetime | None
+    attendees: tuple[str, ...]
+    organizer: str
+    role: str
+    series_type: str
+    last_modified: str
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "subject": self.subject,
+            "starts_at": isoformat(self.starts_at) if self.starts_at else "",
+            "ends_at": isoformat(self.ends_at) if self.ends_at else "",
+            "attendees": list(self.attendees),
+            "organizer": self.organizer,
+            "role": self.role,
+            "series_type": self.series_type,
+            "last_modified": self.last_modified,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class ResponseArgs:
+    """One invitation response, with Graph required to notify its organizer."""
+
+    event_id: str
+    response: str
+    comment: str = ""
+    expected: EventSnapshot | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "event_id": self.event_id,
+            "response": self.response,
+            "comment": self.comment,
+        }
+        if self.expected is not None:
+            payload["expected"] = self.expected.as_dict()
+        return payload
+
+
+Args = CreateArgs | UpdateArgs | CancelArgs | ResponseArgs
+
+
+def _snapshot(value: object) -> EventSnapshot | None:
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise ProposalRejected("expected event state is invalid")
+    try:
+        starts_at = value.get("starts_at") or None
+        ends_at = value.get("ends_at") or None
+        role = _snapshot_text(value.get("role"), limit=20)
+        if role not in {"organizer", "attendee"}:
+            raise ValueError
+        return EventSnapshot(
+            # This describes an existing meeting, not a new invitation. It
+            # must round-trip byte-for-byte because it is part of the approval
+            # fingerprint. In particular, an old invite may legitimately have
+            # more than MAX_ATTENDEES or a subject with deliberate spacing.
+            subject=_snapshot_text(value.get("subject"), limit=MAX_SUBJECT),
+            starts_at=_moment(starts_at, field="expected starts_at") if starts_at else None,
+            ends_at=_moment(ends_at, field="expected ends_at") if ends_at else None,
+            attendees=_snapshot_attendees(value.get("attendees")),
+            organizer=_snapshot_text(value.get("organizer"), limit=320),
+            role=role,
+            series_type=_snapshot_text(value.get("series_type"), limit=40),
+            last_modified=_snapshot_text(value.get("last_modified"), limit=80),
+        )
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ProposalRejected("expected event state is invalid") from exc
+
+
+def _snapshot_text(value: object, *, limit: int) -> str:
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError
+    return value
+
+
+def _snapshot_attendees(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list | tuple) or any(not isinstance(item, str) for item in value):
+        raise ValueError
+    return tuple(value)
 
 
 def _build_create(payload: dict[str, Any]) -> CreateArgs:
@@ -315,6 +412,7 @@ def _build_update(payload: dict[str, Any]) -> UpdateArgs:
             else None
         ),
         body=block_text(body, limit=MAX_BODY, field="body") if body is not None else None,
+        expected=_snapshot(payload.get("expected")),
     )
     if not args.changes:
         raise ProposalRejected("an update must change something")
@@ -325,6 +423,16 @@ def _build_cancel(payload: dict[str, Any]) -> CancelArgs:
     return CancelArgs(
         event_id=_event_id(payload.get("event_id")),
         comment=one_line(payload.get("comment"), limit=MAX_COMMENT, field="comment"),
+        expected=_snapshot(payload.get("expected")),
+    )
+
+
+def _build_response(payload: dict[str, Any], response: str) -> ResponseArgs:
+    return ResponseArgs(
+        event_id=_event_id(payload.get("event_id")),
+        response=response,
+        comment=one_line(payload.get("comment"), limit=MAX_COMMENT, field="comment"),
+        expected=_snapshot(payload.get("expected")),
     )
 
 
@@ -332,6 +440,9 @@ _BUILDERS: dict[Action, Callable[[dict[str, Any]], Args]] = {
     Action.CREATE: _build_create,
     Action.UPDATE: _build_update,
     Action.CANCEL: _build_cancel,
+    Action.ACCEPT: lambda payload: _build_response(payload, "accept"),
+    Action.TENTATIVE: lambda payload: _build_response(payload, "tentative"),
+    Action.DECLINE: lambda payload: _build_response(payload, "decline"),
 }
 
 
@@ -361,7 +472,7 @@ def canonical_json(payload: dict[str, Any]) -> str:
 
 def _assert_no_predicate_fields() -> None:
     """Fail at import if an argument type grows a way to name a set of events."""
-    for kind in (CreateArgs, UpdateArgs, CancelArgs):
+    for kind in (CreateArgs, UpdateArgs, CancelArgs, ResponseArgs):
         offending = {f.name for f in fields(kind)} & FORBIDDEN_FIELDS
         if offending:
             raise AssertionError(

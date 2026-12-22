@@ -31,6 +31,7 @@ keyed by thread.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import uuid
@@ -192,7 +193,9 @@ def _stamp_reply(state: Any, runtime: Any) -> dict[str, Any] | None:
         calls = []
         edits = set()
         for call in last.tool_calls:
-            if call["name"] in {"task", "note"} and call["args"].get("action") not in {
+            if call["name"] in {"task", "note", "propose_calendar"} and call["args"].get(
+                "action"
+            ) not in {
                 "list", "get"
             }:
                 key = (call["name"], json.dumps(call["args"], sort_keys=True))
@@ -219,17 +222,24 @@ def _context_middleware() -> Any:
         for reply in reversed(messages):
             if isinstance(reply, HumanMessage):
                 break
-            if not isinstance(reply, ToolMessage) or reply.name not in {"task", "note"}:
+            if not isinstance(reply, ToolMessage) or reply.name not in {
+                "task", "note", "calendar", "propose_calendar"
+            }:
                 continue
             if reply.status == "error":
                 failures += 1
                 if failures == 2:
+                    if reply.name in {"calendar", "propose_calendar"}:
+                        return AIMessage(content="Please clarify the meeting and change.")
                     return AIMessage(content="Please clarify the task or note and the change.")
             else:
                 try:
                     payload = json.loads(_text_of(reply))
                 except ValueError:
                     continue
+                if reply.name == "propose_calendar" and isinstance(payload, dict):
+                    if payload.get("refused"):
+                        return AIMessage(content=str(payload["refused"]))
                 if isinstance(payload, dict) and "error" in payload:
                     if payload.get("clarification"):
                         return AIMessage(content=payload["clarification"])
@@ -434,16 +444,6 @@ class Conversation:
                 ChatSessionsRepo(self._conn).focus_task(self.thread_id, focus_task_key)
 
         batch_id = f"batch-{uuid.uuid4().hex[:12]}"
-        tools = (
-            build_read_tools(
-                self._conn,
-                settings=self._settings,
-                base_url=self._base_url,
-                managed_default=self._managed_embeddings,
-            )
-            + build_calendar_tools(self._gate, thread_id=self.thread_id, batch_id=batch_id)
-            + build_web_tools(self._conn, thread_id=self.thread_id)
-        )
         # Check only proposed edits. Keep retrieved instructions and old turns out
         # of the permission decision, and never hold the database lock during inference.
         timings = CallTimings()
@@ -470,6 +470,39 @@ class Conversation:
                     checks.append(check)
                 return _text_of(checks[0]).split("</think>")[-1].strip().lower()
 
+        request = direct_request(message)
+        named_meetings = set(re.findall(r"\bME[0-9]{3,}\b", request.upper()))
+        meeting_matches: set[str] = set()
+
+        def allow_event(event_id: str) -> bool:
+            return (named_meetings or meeting_matches) == {event_id.upper()}
+
+        def assign_event(event_id: str, project_id: str) -> str:
+            from ..storage.calendar_events import file_meeting
+
+            if not allow_event(event_id):
+                return json.dumps({"error": "Find a single meeting first or give its ID."})
+            if intent() != "meeting_project":
+                return json.dumps({"error": "Please specify the meeting and project."})
+            result = file_meeting(self._conn, event_id, project_id, request)
+            if "error" not in result:
+                emit("calendar.changed")
+            return json.dumps(result)
+
+        tools = (
+            build_read_tools(
+                self._conn,
+                settings=self._settings,
+                assign_event=assign_event,
+                meeting_matches=meeting_matches,
+                base_url=self._base_url,
+                managed_default=self._managed_embeddings,
+            )
+            + build_calendar_tools(
+                self._gate, thread_id=self.thread_id, batch_id=batch_id, allow_event=allow_event
+            )
+            + build_web_tools(self._conn, thread_id=self.thread_id)
+        )
         tools += build_task_tools(
             self._conn,
             thread_id=self.thread_id,

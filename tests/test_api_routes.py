@@ -52,7 +52,15 @@ class FakeGraph:
     def request(self, method, path, *, params=None, json_body=None, extra_headers=None):
         self.calls.append((method, path, json_body))
         if method == "GET":
-            return {"id": MINE, "isOrganizer": True}
+            if path == "/me/calendarView":
+                return {"value": []}
+            return {
+                "id": MINE, "isOrganizer": True, "subject": "Design review",
+                "organizer": {"emailAddress": {"address": ME}},
+                "start": {"dateTime": isoformat(SOON), "timeZone": "UTC"},
+                "end": {"dateTime": isoformat(SOON + timedelta(hours=1)), "timeZone": "UTC"},
+                "attendees": [{"emailAddress": {"address": "colleague@example.com"}}],
+            }
         if self._fail:
             raise self._fail
         return {"id": "AAMkCreated0001"}
@@ -1068,6 +1076,7 @@ class TestCalendarOverHttp:
         rows = client.get("/calendar/events", headers=AUTH).json()
         ids = {r["event_id"] for r in rows}
         assert MINE in ids and THEIRS in ids
+        assert len({r["handle"] for r in rows if r["handle"].startswith("ME")}) == len(rows)
 
     def test_an_event_in_progress_right_now_is_still_listed(self, client, db):
         """A meeting that started ten minutes ago and runs for another twenty

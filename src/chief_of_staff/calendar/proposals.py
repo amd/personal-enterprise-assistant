@@ -221,6 +221,20 @@ class ProposalsRepo:
             (status, graph_event_id, json.dumps(result or {}, default=str), proposal_id),
         )
 
+    def invalidate(self, proposal_id: str, reason: str) -> bool:
+        """Retire an approved proposal whose meeting changed before its write."""
+        cursor = self._conn.execute(
+            """
+            UPDATE calendar_proposals
+               SET status = ?, result_json = ?
+             WHERE proposal_id = ?
+               AND status IN (?, ?)
+               AND applied_at IS NULL
+            """,
+            (EXPIRED, json.dumps({"error": reason}), proposal_id, APPROVED, EDITED),
+        )
+        return cursor.rowcount == 1
+
     def expire_older_than(self, hours: int) -> int:
         """Retire approvals nobody acted on.
 

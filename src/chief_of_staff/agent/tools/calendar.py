@@ -3,7 +3,7 @@
 
 """The calendar tools the agent can see.
 
-All three actions propose changes. The functions that reach Graph live in
+Every action proposes a change. The functions that reach Graph live in
 ``calendar/gate.py``, are private, and are named in no other module -- which
 ``test_import_boundaries`` checks against the whole source tree. So the worst
 outcome of a successful prompt injection here is a row in
@@ -30,6 +30,8 @@ what is wrong without describing the rule closely enough to route around.
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
+from datetime import datetime
 from typing import Literal
 
 from langchain_core.tools import BaseTool, tool
@@ -38,6 +40,7 @@ from ...calendar.args import Action
 from ...calendar.gate import CalendarGate
 from ...errors import CosError
 from ...events import emit
+from ...storage.calendar_events import resolve_event_id
 
 
 def _refusal(exc: CosError) -> str:
@@ -47,7 +50,11 @@ def _refusal(exc: CosError) -> str:
 
 
 def build_calendar_tools(
-    gate: CalendarGate, *, thread_id: str, batch_id: str
+    gate: CalendarGate,
+    *,
+    thread_id: str,
+    batch_id: str,
+    allow_event: Callable[[str], bool] | None = None,
 ) -> list[BaseTool]:
     """The ``propose_*`` surface for one conversation turn.
 
@@ -57,7 +64,27 @@ def build_calendar_tools(
     """
     index = {"next": 0}
 
-    def _propose(action: Action, payload: dict[str, object]) -> str:
+    def _propose(action: Action, payload: dict[str, object], *, move: bool = False) -> str:
+        if action is not Action.CREATE:
+            reference = str(payload.get("event_id") or "")
+            if allow_event is not None and not allow_event(reference):
+                return json.dumps({"refused": "Please name one meeting from this conversation."})
+            try:
+                event_id = resolve_event_id(gate.connection, reference)
+                payload["event_id"] = event_id
+                if move:
+                    current = gate.known_event(event_id)
+                    if not current["starts_at"] or not current["ends_at"]:
+                        return json.dumps({"refused": "No meeting duration is available."})
+                    duration = current["ends_at"] - current["starts_at"]
+                    start = datetime.fromisoformat(str(payload["starts_at"]))
+                    payload["ends_at"] = start + duration
+            except CosError as exc:
+                return _refusal(exc)
+            except OverflowError:
+                return json.dumps({"refused": "Invalid meeting time."})
+            except ValueError as exc:
+                return json.dumps({"refused": str(exc)})
         try:
             proposal = gate.propose(
                 action,
@@ -83,7 +110,7 @@ def build_calendar_tools(
 
     @tool
     def propose_calendar(
-        action: Literal["create", "update", "cancel"],
+        action: Literal["create", "update", "move", "cancel", "accept", "tentative", "decline"],
         event_id: str = "",
         subject: str = "",
         starts_at: str = "",
@@ -95,14 +122,28 @@ def build_calendar_tools(
     ) -> str:
         """Propose only. Every proposal requires separate user approval.
         create requires subject and ISO starts_at/ends_at with offsets. Optional attendees
-        are email addresses. update and cancel require an event_id from calendar upcoming
-        for a meeting the user organizes. For time changes supply both times with offsets.
-        create/update accept location and agenda notes. cancel accepts a notification message.
+        are email addresses. update and cancel require an event_id for a meeting you organize.
+        move needs only event_id and new starts_at with offset. It preserves the duration.
+        accept, tentative and decline require an event_id for an invitation.
+        For a new duration use update with both times. create/update accept location and notes.
+        Cancel and invitation responses accept an optional notification message.
         """
+        if action == "move":
+            if not starts_at or subject or ends_at or attendees or location or notes or message:
+                return json.dumps({"refused": "Move needs only event_id and new starts_at."})
+            return _propose(
+                Action.UPDATE, {"event_id": event_id, "starts_at": starts_at}, move=True
+            )
         if action == "cancel":
             if subject or starts_at or ends_at or attendees or location or notes:
                 return json.dumps({"refused": "Cancel accepts only event_id and message."})
             return _propose(Action.CANCEL, {"event_id": event_id, "comment": message})
+        if action in {"accept", "tentative", "decline"}:
+            if subject or starts_at or ends_at or attendees or location or notes:
+                return json.dumps(
+                    {"refused": "An invitation response accepts only event_id and message."}
+                )
+            return _propose(Action(action), {"event_id": event_id, "comment": message})
         if message or (action == "create" and event_id) or (action == "update" and attendees):
             return json.dumps({"refused": "These fields do not match the proposed action."})
         payload: dict[str, object] = {

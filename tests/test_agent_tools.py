@@ -49,6 +49,8 @@ class FakeGraph:
 
     def request(self, method, path, *, params=None, json_body=None, extra_headers=None):
         self.calls.append((method, path, json_body))
+        if path == "/me/calendarView":
+            return {"value": []}
         return {"id": "AAMkCreated0001", "isOrganizer": MINE in path}
 
     def get(self, path, **kwargs):
@@ -129,9 +131,11 @@ class TestTheToolListIsTheSecurityPosture:
             "task": {"list", "get", "create", "edit", "complete", "move"},
             "note": {"get", "append", "replace", "delete"},
             "activity": {"search", "recent"},
-            "calendar": {"upcoming", "pending"},
+            "calendar": {"upcoming", "pending", "find", "assign_project"},
             "briefing": {"latest"},
-            "propose_calendar": {"create", "update", "cancel"},
+            "propose_calendar": {
+                "create", "update", "move", "cancel", "accept", "tentative", "decline"
+            },
             "web": {"search"},
         }
         assert set(tools) == set(actions)
@@ -447,3 +451,102 @@ class TestExpiry:
         text = describe(proposal, ttl_hours=24, tz="UTC")
         assert proposal.created_at not in text
         assert "Expires:" in text
+
+
+def test_meeting_references_and_details(db, tools):
+    calendar = tools["calendar"]
+    result = json.loads(calendar.invoke({"action": "find", "subject": "design"}))
+    assert len(result) == 1
+    meeting = result[0]
+    handle = meeting["handle"]
+    assert handle.startswith("ME") and meeting["attendees"] == ["colleague@example.com"]
+    assert meeting["details"].startswith("Agenda:")
+    assert json.loads(calendar.invoke({"action": "find", "event_id": handle.lower()})) == result
+    when = SOON.strftime("%Y-%m-%dT%H:%M")
+    assert len(json.loads(calendar.invoke({"action": "find", "starts_at": when}))) == 2
+    db.execute("UPDATE items SET title='Moved' WHERE external_id=?", (MINE,))
+    moved = json.loads(calendar.invoke({"action": "find", "event_id": handle}))
+    assert moved[0]["subject"] == "Moved"
+    db.execute("UPDATE items SET occurs_at=? WHERE external_id=?",
+               (isoformat(utc_now() - timedelta(minutes=5)), MINE))
+    ongoing = json.loads(calendar.invoke({"action": "find", "subject": "Moved"}))
+    assert ongoing[0]["handle"] == handle
+    db.execute("UPDATE items SET calendar_deleted=1 WHERE external_id=?", (MINE,))
+    assert json.loads(calendar.invoke({"action": "find", "event_id": handle})) == []
+
+
+def test_meeting_association_respects_manual_moves_and_unfiled(db, tools):
+    from chief_of_staff.briefing.associate import associate_tasks
+    from chief_of_staff.models.router import Completion
+    from chief_of_staff.storage.calendar_events import file_meeting
+    from chief_of_staff.storage.projects_repo import ProjectsRepo
+    from chief_of_staff.storage.tasks_repo import TasksRepo
+
+    projects = ProjectsRepo(db)
+    project = projects.create("Design")
+    alternate = projects.create("Other")
+
+    class Router:
+        def complete(self, tag, prompt, **kwargs):
+            return Completion(tag=tag, text=json.dumps({str(i): project.project_key
+                                                       for i in range(1, 4)}))
+
+    def lookup():
+        return json.loads(tools["calendar"].invoke({"action": "find", "subject": "Design"}))[0]
+
+    associate_tasks(TasksRepo(db), Router(), run_id="r1")
+    assert lookup()["project_id"] == project.handle
+    handle = lookup()["handle"]
+    for destination in (alternate.handle, "Unfiled"):
+        message = f"Assign {handle} to {destination}"
+        result = file_meeting(db, handle, destination, message)
+        assert result["assigned"] == handle
+        assert result["project_id"] == (alternate.handle if destination != "Unfiled" else "")
+        db.execute("UPDATE items SET content_hash = content_hash || '1'")
+        associate_tasks(TasksRepo(db), Router(), run_id="r2")
+        assert lookup()["project_id"] == (alternate.handle if destination != "Unfiled" else None)
+
+
+@pytest.mark.parametrize("ambiguous", [True, False])
+def test_chat_cannot_choose_an_arbitrary_occurrence(db, gate, tmp_path, ambiguous):
+    from langchain_core.messages import AIMessage
+    from tests.test_chat_stamp_write_path import ScriptedModel
+
+    from chief_of_staff.agent.conversation import Conversation
+    from chief_of_staff.storage.checkpointer import open_checkpointer
+
+    def call(name, **args):
+        return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": name}])
+
+    query = {"starts_at": isoformat(SOON)} if ambiguous else {"subject": "Design review"}
+    model = ScriptedModel(script=[
+        call("calendar", action="find", **query),
+        call("propose_calendar", action="cancel", event_id="ME001"),
+        AIMessage(content="Check the proposal."),
+    ])
+    with open_checkpointer(tmp_path / "meeting.db") as saver:
+        chat = Conversation(
+            db, model, gate=gate, settings=Settings(data_dir=tmp_path),
+            checkpointer=saver, thread_id="meeting",
+        )
+        request = (
+            f"Cancel the meeting at {isoformat(SOON)}" if ambiguous else "Cancel Design review"
+        )
+        reply = chat.ask(request)
+        assert len(reply.proposals) == (0 if ambiguous else 1)
+        if ambiguous:
+            assert "one meeting" in reply.text
+        else:
+            assert reply.proposals[0].preview["notifies"] == ["colleague@example.com"]
+
+
+def test_move_by_handle_preserves_duration_and_rejects_naive_time(tools, gate):
+    move = tools["propose_calendar"]
+    args = {"action": "move", "event_id": "ME001"}
+    assert "refused" in json.loads(move.invoke({**args, "starts_at": "2027-01-05T14:00"}))
+    start = SOON + timedelta(hours=4)
+    result = json.loads(move.invoke({**args, "starts_at": isoformat(start)}))
+    proposal = gate.proposals.get(result["proposal_id"])
+    assert proposal.args["event_id"] == MINE
+    assert proposal.args["ends_at"] == isoformat(start + timedelta(hours=1))
+    assert proposal.status == "pending"

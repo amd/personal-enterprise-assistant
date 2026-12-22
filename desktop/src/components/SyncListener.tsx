@@ -237,7 +237,7 @@ export function SyncListener({ children }: { children?: ReactNode }) {
     }
     if (event.type.startsWith("calendar.")) {
       void client.invalidateQueries({ queryKey: ["proposals"] });
-      if (event.type === "calendar.applied") {
+      if (event.type === "calendar.applied" || event.type === "calendar.changed") {
         void client.invalidateQueries({ queryKey: ["calendar"] });
       }
     }

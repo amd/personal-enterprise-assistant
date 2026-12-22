@@ -72,7 +72,10 @@ export function ApprovalsView({ compact = false }: { compact?: boolean } = {}) {
 // instruction to someone who has not decided yet, so as history it reads as
 // six identical rows that say nothing about six different meetings.
 const OUTCOMES: Record<string, Record<string, string>> = {
-  applied: { cancel: "Cancelled", update: "Rescheduled", create: "Created" },
+  applied: {
+    cancel: "Cancelled", update: "Rescheduled", create: "Created",
+    accept: "Accepted", decline: "Declined", tentative: "Tentatively accepted",
+  },
   approved: { cancel: "Cancelling", update: "Rescheduling", create: "Creating" },
   rejected: { cancel: "Declined a cancel", update: "Declined a change", create: "Declined" },
   failed: { cancel: "Cancel failed", update: "Change failed", create: "Create failed" },
@@ -80,6 +83,12 @@ const OUTCOMES: Record<string, Record<string, string>> = {
 };
 
 function outcomeLabel(proposal: Proposal): string {
+  if (["accept", "decline", "tentative"].includes(proposal.action)) {
+    if (proposal.status === "rejected") return "Response rejected";
+    if (proposal.status === "approved") return "Sending response";
+    if (proposal.status === "failed") return "Response failed";
+    if (proposal.status === "expired") return "Expired";
+  }
   const byAction = OUTCOMES[proposal.status];
   return byAction?.[proposal.action] ?? proposal.status;
 }

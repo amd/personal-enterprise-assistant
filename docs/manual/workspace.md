@@ -25,7 +25,15 @@ Ask a public research question in the same chat. When the app searches the web, 
 
 Click the microphone in the composer or press **Ctrl+Shift+Space** with the default shortcut. Speak, then click the microphone again to stop. Review the draft and send it when ready. The first use may download the speech model. The activity indicator shows its progress.
 
+## Find and organize meetings
+
+The agenda shows a short ID before each subject. Ask “Who is invited to ME123?”, “What is the design review about?” or “What starts tomorrow at 10 AM?” If several meetings match, use the ID of the occurrence you mean. Lookups use synced calendar data and your configured time zone.
+
+Sync suggests a project for upcoming meetings. Say “Assign ME123 to project 7WZ4” or “Move ME123 to Unfiled” to override it. Filing a meeting stays local and sends no invitation.
+
 ## Review a calendar change
+
+You can create meetings with attendees, move or cancel meetings you organize, and accept, tentatively accept or decline invitations. Give the meeting ID, subject or date and time. Check the recipient count and names before sending a cancellation. Availability checks cover your own calendar only.
 
 Ask chat to propose the change. Check the time, attendees and other details on the proposal card in chat or in **Approvals**. Select **Approve** to apply the change to Outlook or **Reject** to decline it. Typing “yes” in chat leaves the proposal pending. Use **Sync** to refresh changes you made directly in Outlook.
 

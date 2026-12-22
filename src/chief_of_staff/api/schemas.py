@@ -554,6 +554,9 @@ class Proposal(BaseModel):
 
 
 class CalendarEvent(BaseModel):
+    handle: str
+    project_name: str | None = None
+    project_id: str | None = None
     event_id: str
     subject: str
     starts_at: str

@@ -193,7 +193,7 @@ export default function App() {
   );
 
   function handleMoveEvent(event: CalendarEvent): void {
-    setPrefill(`Move "${event.subject}" to `);
+    setPrefill(`Move ${event.handle || JSON.stringify(event.subject)} to `);
     setPanel(null);
   }
 

@@ -494,6 +494,10 @@
             "title": "Event Id",
             "type": "string"
           },
+          "handle": {
+            "title": "Handle",
+            "type": "string"
+          },
           "in_briefing_window": {
             "title": "In Briefing Window",
             "type": "boolean"
@@ -510,6 +514,28 @@
             "title": "Location",
             "type": "string"
           },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          },
           "starts_at": {
             "title": "Starts At",
             "type": "string"
@@ -524,6 +550,7 @@
           }
         },
         "required": [
+          "handle",
           "event_id",
           "subject",
           "starts_at",

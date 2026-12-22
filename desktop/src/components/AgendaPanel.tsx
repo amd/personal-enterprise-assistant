@@ -166,9 +166,9 @@ export function AgendaPanel({ onMove, onProposed }: Props) {
               className={`text-[11px] px-2 py-1 rounded-md bg-accent-ink/10 text-accent-ink truncate max-w-full ${
                 event.is_cancelled ? "line-through opacity-50 dark:opacity-100" : ""
               }`}
-              title={event.subject}
+              title={meetingLabel(event)}
             >
-              {event.subject}
+              <MeetingSubject event={event} />
             </span>
           ))}
         </div>
@@ -418,7 +418,7 @@ function EventBlock({
   const timeRange = event.ends_at
     ? `${formatTime(event.starts_at)} - ${formatTime(event.ends_at)}`
     : formatTime(event.starts_at);
-  const title = isPast ? `${timeRange} · ${event.subject} (ended)` : `${timeRange} · ${event.subject}`;
+  const title = isPast ? `${timeRange} · ${meetingLabel(event)} (ended)` : `${timeRange} · ${meetingLabel(event)}`;
 
   return (
     <div
@@ -438,7 +438,7 @@ function EventBlock({
         <span
           className={`font-medium truncate ${event.is_cancelled ? "line-through text-zinc-500 dark:text-ink-secondary" : ""}`}
         >
-          {event.subject}
+          <MeetingSubject event={event} />
         </span>
         {event.you_organize_it && !event.is_cancelled && (
           <CrownSimple size={10} className="text-accent-ink shrink-0 mt-0.5" aria-label="You organize this" />
@@ -505,4 +505,12 @@ function EventBlock({
       )}
     </div>
   );
+}
+
+function MeetingSubject({ event }: { event: CalendarEvent }) {
+  return <>{event.handle && <span className="font-mono text-[10px]">{event.handle} </span>}{event.subject}</>;
+}
+
+function meetingLabel(event: CalendarEvent) {
+  return [event.handle, event.subject, event.project_name].filter(Boolean).join(" · ");
 }

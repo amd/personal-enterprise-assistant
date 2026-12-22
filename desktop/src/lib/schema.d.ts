@@ -1785,6 +1785,8 @@ export interface components {
             ends_at: string | null;
             /** Event Id */
             event_id: string;
+            /** Handle */
+            handle: string;
             /** In Briefing Window */
             in_briefing_window: boolean;
             /** Is All Day */
@@ -1793,6 +1795,10 @@ export interface components {
             is_cancelled: boolean;
             /** Location */
             location: string;
+            /** Project Id */
+            project_id?: string | null;
+            /** Project Name */
+            project_name?: string | null;
             /** Starts At */
             starts_at: string;
             /** Subject */

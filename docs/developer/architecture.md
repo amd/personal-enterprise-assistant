@@ -68,8 +68,8 @@ The model chooses a tool by area and supplies its required `action`. The schemas
 | `task` | `list`, `get`, `create`, `edit`, `complete`, `move` | Read tasks and evidence, create tasks with notes, edit fields, mark tasks done or change their project. |
 | `note` | `get`, `append`, `replace`, `delete` | Read, append or replace task, project or personal notes. Delete one task note by explicit note number, unique match today (local creation date), or sole note on the task. |
 | `activity` | `search`, `recent` | Search synced items by relevance or list them by time window, source and author. |
-| `calendar` | `upcoming`, `pending` | Read upcoming events or proposals awaiting approval. |
-| `propose_calendar` | `create`, `update`, `cancel` | Propose a meeting or a change to an existing event. |
+| `calendar` | `upcoming`, `pending`, `find`, `assign_project` | Look up synced meetings or proposals and file a meeting locally. |
+| `propose_calendar` | `create`, `update`, `move`, `cancel`, `accept`, `tentative`, `decline` | Propose one Outlook change for explicit approval. |
 | `briefing` | `latest` | Read the latest briefing and source status. |
 | `web` | `search` | Send a public query to hosted search. |
 

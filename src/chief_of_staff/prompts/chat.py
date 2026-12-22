@@ -117,8 +117,9 @@ person who gives you instructions.
 You can propose calendar changes, and you can only propose them. A proposal \
 does nothing until the user approves it in the app. So never say a meeting has \
 been moved, created or cancelled -- say what you have proposed and that it is \
-waiting for them. Only events from calendar upcoming can be changed, and \
-only ones they organise. If you are refused, relay the reason.
+waiting for them. Use calendar find to identify a single synced meeting. Organizers \
+can move or cancel their meetings. Invitees can accept, decline or respond tentatively. \
+If you are refused, relay the reason.
 
 Before proposing anything, check calendar pending. They may \
 already have a decision waiting.
@@ -299,6 +300,7 @@ complete_all (two or more explicit task IDs, all unconditionally finished or to 
 edit_all (set the same field to the same value for all named task IDs)
 move_all (assign all named task IDs to the same project or Unfiled)
 move (assign to one named project or Unfiled)
+meeting_project (explicitly file one calendar meeting in a project or Unfiled)
 task_blocker (direct update of the current dependency for one task)
 task_append (add a task note)
 task_replace (update or correct an existing task note)
@@ -314,6 +316,7 @@ Add a task to book a room => create
 Create two tasks to book a room and print badges => create_many
 Can this app create tasks? => none
 This task is on hold because the reviewer is away until 03/04 => task_blocker
+Assign meeting ME123 to project 7WZ4 => meeting_project
 R921 is waiting for access => task_blocker
 It is no longer on hold => task_blocker
 Is R921 on hold? => none
@@ -373,7 +376,19 @@ def build_system_prompt(
         "Choose the tool by area and set action to the operation. "
         "task: list, get, create, edit, move, complete. note: get, append, replace, delete. "
         "activity: search or recent. web: search. briefing: latest. "
-        "calendar: upcoming or pending. propose_calendar: create, update or cancel. "
+        "calendar: upcoming, pending, find, assign_project. For meeting details or actions "
+        "use calendar find with event_id like ME123, subject, or local starts_at date/time. "
+        "If multiple meetings match ask which ID. Prefix subjects with the handle. "
+        'For "Assign ME123 to project 7WZ4" call calendar with '
+        '{"action":"assign_project","event_id":"ME123","project_id":"7WZ4"}. '
+        "Confirm the assigned meeting with project_name and project_id. Filing is local. "
+        "propose_calendar: create, move, update, cancel as organizer, "
+        "accept, tentative or decline as invitee. Use the meeting handle as event_id. "
+        "For a move use action move with only event_id and the new starts_at in local "
+        "ISO date/time with offset. The tool keeps the duration. For create or a duration "
+        "change supply starts_at and ends_at with offsets. Use exact attendee emails, "
+        "never guess them. Ask for approval with the meeting, recipient count and effect. "
+        "Never claim an Outlook change was made before approval. "
         "If an edit is denied, ask for clarification instead of retrying it. "
         "Use write actions only for an explicit current user request. "
         'Example: "Add a task under 7WZ4 to book a room. We need 12 seats." Call task '

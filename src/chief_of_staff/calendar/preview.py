@@ -29,7 +29,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from .args import Args, CancelArgs, CreateArgs, UpdateArgs
+from .args import Args, CancelArgs, CreateArgs, ResponseArgs, UpdateArgs
 
 # Labels are fixed strings in this module so that a preview line can never be
 # named by its own content.
@@ -45,6 +45,9 @@ HEADLINES = {
     "create": "Create a meeting and invite the people below",
     "update": "Change an existing meeting",
     "cancel": "Cancel a meeting and notify everyone invited",
+    "accept": "Accept an invitation and notify its organizer",
+    "tentative": "Tentatively accept an invitation and notify its organizer",
+    "decline": "Decline an invitation and notify its organizer",
 }
 
 
@@ -182,7 +185,7 @@ def _cancel_preview(
     if (existing := current.get("starts_at")) is not None:
         lines.append((LABELS["starts_at"], local(existing, tz)))
     if args.comment:
-        lines.append(("Message", _elide(args.comment)))
+        lines.append(("Message", args.comment))
 
     attendees = tuple(current.get("attendees") or ())
     warnings = ["A cancellation cannot be undone; the meeting must be recreated."]
@@ -194,6 +197,24 @@ def _cancel_preview(
         lines=tuple(lines),
         notifies=attendees,
         warnings=tuple(warnings),
+    )
+
+
+def _response_preview(
+    args: ResponseArgs, *, tz: str, current: Mapping[str, Any]
+) -> Preview:
+    lines = [(LABELS["subject"], str(current.get("subject") or "(unknown event)"))]
+    if (existing := current.get("starts_at")) is not None:
+        lines.append((LABELS["starts_at"], local(existing, tz)))
+    if args.comment:
+        lines.append(("Message", args.comment))
+    organizer = str(current.get("organizer") or "")
+    return Preview(
+        action=args.response,
+        headline=HEADLINES[args.response],
+        lines=tuple(lines),
+        notifies=(organizer,) if organizer else (),
+        warnings=("Your response will be sent to the organizer.",),
     )
 
 
@@ -210,4 +231,6 @@ def build_preview(
         return _create_preview(args, tz=tz, me=me)
     if isinstance(args, UpdateArgs):
         return _update_preview(args, tz=tz, me=me, current=current or {})
-    return _cancel_preview(args, tz=tz, me=me, current=current or {})
+    if isinstance(args, CancelArgs):
+        return _cancel_preview(args, tz=tz, me=me, current=current or {})
+    return _response_preview(args, tz=tz, current=current or {})

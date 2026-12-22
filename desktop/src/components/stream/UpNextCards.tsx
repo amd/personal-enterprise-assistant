@@ -85,7 +85,7 @@ export const NextEventCard = memo(function NextEventCard({
           {countdown(minutesAway)}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block text-sm truncate">{event.subject}</span>
+          <span className="block text-sm truncate">{event.handle && `${event.handle} `}{event.subject}</span>
           <span className="block text-xs text-zinc-500 dark:text-ink-secondary">
             {formatTime(event.starts_at)}
             {event.location && <> · {event.location}</>}

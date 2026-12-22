@@ -199,6 +199,27 @@ def _migrate_below(db, tmp_path, version):
     return migrate(db, before)
 
 
+def test_calendar_handles_backfill_and_survive_refetch(tmp_path):
+    from chief_of_staff.storage.calendar_events import resolve_event_id
+
+    db = connect(tmp_path / "calendar.db")
+    _migrate_below(db, tmp_path, 31)
+    insert = """INSERT INTO items (item_key,source,kind,external_id,cluster_key,
+                title,body,author,content_hash,first_seen_run,last_seen_run,last_seen_at,
+                occurs_at,ends_at,signals_json,raw_json)
+                VALUES (?1,'outlook_calendar','event',?1,'series','Review','','','h',
+                        'r','r','2026-01-01','2026-01-02','2026-01-03','{}','{}')"""
+    db.execute(insert, ("first",))
+    migrate(db)
+    db.execute(insert, ("second",))
+    assert resolve_event_id(db, "me001") == "first"
+    assert resolve_event_id(db, "ME002") == "second"
+    db.execute("DELETE FROM items WHERE item_key='first'")
+    db.execute(insert, ("first",))
+    assert resolve_event_id(db, "ME001") == "first"
+    assert db.execute("SELECT count(*) FROM calendar_events").fetchone()[0] == 2
+
+
 def test_missing_handles_after_upgrade_and_legacy_refresh(tmp_path):
     import json
 

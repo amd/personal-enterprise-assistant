@@ -307,7 +307,7 @@ class OutlookCalendarConnector:
 
         # isOrganizer is authoritative when present; the address compare is a
         # fallback for delegated and room mailboxes where it is absent.
-        i_organized = bool(event.get("isOrganizer")) or organizer == me
+        i_organized = bool(event["isOrganizer"]) if "isOrganizer" in event else organizer == me
 
         body = clean_text((event.get("body") or {}).get("content")) or clean_text(
             event.get("bodyPreview")
