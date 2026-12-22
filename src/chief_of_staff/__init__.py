@@ -3,4 +3,4 @@
 
 """Chief of Staff -- a desktop agent that prepares your workday."""
 
-__version__ = "0.3.15"
+__version__ = "0.4.0"
