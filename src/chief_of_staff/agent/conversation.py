@@ -476,6 +476,7 @@ class Conversation:
             focus_task_key=focus_task_key,
             user_message=message,
             intent=intent,
+            timezone=self._settings.timezone,
         )
         agent = create_agent(
             model=self._model,

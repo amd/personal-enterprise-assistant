@@ -365,6 +365,69 @@ def test_direct_hold_update_is_only_a_task_blocker(tmp_path, named):
     assert not NotesRepo(conn).for_scope("task", other["task_key"])
 
 
+def test_chat_deletes_only_the_named_tasks_unique_note_created_today(tmp_path, monkeypatch):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    project = ProjectsRepo(conn).create("Planning")
+    repo = TasksRepo(conn)
+    task, _ = repo.create_manual("Check staging", project.project_key)
+    other, _ = repo.create_manual("Book a room", None)
+    key = task["task_key"]
+    notes = NotesRepo(conn)
+    shared = notes.upsert("project", project.project_key, "context", "Shared")
+    old = notes.add_comment(key, "Yesterday, edited today")
+    current = notes.upsert("task", key, "blocker", "Waiting for review")
+    conn.executemany(
+        "UPDATE saved_notes SET created_at=? WHERE id=?",
+        [("2027-01-02T04:59:00Z", old.id), ("2027-01-02T05:01:00Z", current.id)],
+    )
+    zone = "America/New_York"
+    monkeypatch.setattr(
+        "chief_of_staff.agent.tools.tasks.local_now",
+        lambda tz: datetime(2027, 1, 2, 10, tzinfo=ZoneInfo(tz)),
+    )
+    _, note = build_task_tools(
+        conn, thread_id="test", intent=lambda: "task_delete_today", timezone=zone,
+        user_message=f"Can you delete the note we created today for {task['handle']}?",
+        focus_task_key=other["task_key"],
+    )
+    for invalid in ({"task_ref": other["handle"]}, {"scope": "project"}, {"scope": "personal"}):
+        assert "error" in json.loads(note.invoke({"action": "delete", **invalid}))
+    result = json.loads(note.invoke({"action": "delete", "task_ref": task["handle"]}))
+    assert result["deleted"] == current.id
+    assert "error" in json.loads(note.invoke({"action": "delete"}))
+    assert [n.id for n in notes.for_scope("task", key)] == [old.id]
+    assert notes.for_scope("project", project.project_key) == [shared]
+
+
+def test_chat_delete_needs_one_unambiguous_authorized_note(tmp_path):
+    conn = connect(tmp_path / "cos.db")
+    migrate(conn)
+    task, _ = TasksRepo(conn).create_manual("Prepare summary", None)
+    key = task["task_key"]
+    notes = NotesRepo(conn)
+    first = notes.add_comment(key, "First")
+    second = notes.add_comment(key, "Second")
+
+    def delete(message, intent, **args):
+        _, tool = build_task_tools(
+            conn, thread_id="test", intent=lambda: intent, focus_task_key=key,
+            user_message=message,
+        )
+        return json.loads(tool.invoke({"action": "delete", **args}))
+
+    assert "error" in delete("What does the note say?", "none")
+    assert "error" in delete("Delete today's note on this task", "task_delete_today")
+    assert "error" in delete("Delete the note on this task", "task_delete", note_id=first.id)
+    assert len(notes.for_scope("task", key)) == 2
+    result = delete(f"Remove note #{second.id} from this task", "task_delete", note_id=second.id)
+    assert result["deleted"] == second.id
+    assert notes.for_scope("task", key) == [first]
+
+
 def test_conversational_completion_requires_the_focused_task(tmp_path):
     conn = connect(tmp_path / "cos.db")
     migrate(conn)

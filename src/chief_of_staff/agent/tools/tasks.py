@@ -21,7 +21,7 @@ from ...storage.db import guard, transaction
 from ...storage.notes_repo import NotesRepo
 from ...storage.projects_repo import ADMINISTRATIVE, UNFILED_NAME, Project, ProjectsRepo
 from ...storage.tasks_repo import DONE, TasksRepo
-from ...time_utils import isoformat
+from ...time_utils import isoformat, local_now, parse_iso
 from .read import get_task, list_tasks
 
 
@@ -50,6 +50,7 @@ def build_task_tools(
     intent: Callable[[], str],
     focus_task_key: str = "",
     user_message: str = "",
+    timezone: str = "UTC",
 ) -> list[BaseTool]:
     """Build operations for explicit requests in the current user message."""
 
@@ -260,9 +261,48 @@ def build_task_tools(
             emit("tasks.changed")
         return json.dumps(result)
 
+    def delete_task_note(reference: str, note_id: int | None, today_only: bool) -> str:
+        numbers = re.findall(r"\bnote\s*#(\d+)\b", direct_request(user_message), re.I)
+        if len(numbers) > 1:
+            return refused()
+        now = local_now(timezone)
+        with guard(conn), transaction(conn):
+            row = resolve(reference)
+            if row is None:
+                return missing()
+            notes = NotesRepo(conn)
+            matches = notes.for_scope("task", row["task_key"], limit=None)
+            if today_only:
+                matches = [
+                    n for n in matches
+                    if parse_iso(n.created_at).astimezone(now.tzinfo).date() == now.date()
+                ]
+            # Only a number supplied by the user can disambiguate multiple notes.
+            if numbers:
+                matches = [n for n in matches if str(n.id) == numbers[0]]
+            handle = row["handle"]
+            if not matches:
+                when = " created today" if today_only else ""
+                message = f"I found no matching note{when} on {handle}. Nothing was deleted."
+                return json.dumps({"error": "No matching note", "clarification": message})
+            if len(matches) > 1:
+                choices = "\n".join(f"- #{n.id} ({n.topic}) {n.content[:80]}" for n in matches[:5])
+                return json.dumps({
+                    "error": "Multiple matching notes",
+                    "clarification": f"Which note on {handle} should I delete? "
+                    f"Reply with Delete note #NUMBER from {handle}.\n{choices}",
+                })
+            target = matches[0]
+            if note_id is not None and target.id != note_id:
+                return refused()
+            notes.remove(target)
+        emit("tasks.changed")
+        return json.dumps({"deleted": target.id, "task": handle, "topic": target.topic})
+
     @tool
     def note(
-        action: Literal["get", "append", "replace"],
+        action: Literal["get", "append", "replace", "delete"],
+        note_id: int | None = None,
         scope: Literal["task", "project", "personal"] = "task",
         topic: str = "context",
         content: str = "",
@@ -270,6 +310,7 @@ def build_task_tools(
         project_ref: str = "",
     ) -> str:
         """get reads notes in one scope. append adds content. replace corrects a whole topic.
+        delete needs only task_ref. It handles today's date and ambiguity automatically.
         Use task_ref for a task ID or omit for the focused task. For project scope use
         project_ref or the task's parent. Personal memory needs an explicit user request.
         Topics are context, decision, deadline, action_items, blocker, commitment, preference.
@@ -277,6 +318,12 @@ def build_task_tools(
         """
         if action != "get":
             requested = intent() if user_message.strip() else "none"
+            if action == "delete":
+                if scope != "task" or project_ref or content:
+                    return refused()
+                if requested not in {"task_delete", "task_delete_today"}:
+                    return refused()
+                return delete_task_note(task_ref, note_id, requested == "task_delete_today")
             if requested == "task_blocker" and scope == "task" and topic == "blocker":
                 # A status update can add a fact, never erase previous blockers.
                 action = "append"
@@ -307,7 +354,10 @@ def build_task_tools(
             if action == "get":
                 return json.dumps(
                     [
-                        {"topic": n.topic, "content": n.content, "source_ref": n.source_ref}
+                        {
+                            "id": n.id, "created_at": n.created_at, "topic": n.topic,
+                            "content": n.content, "source_ref": n.source_ref,
+                        }
                         for n in notes.for_scope(scope, key)
                     ]
                 )

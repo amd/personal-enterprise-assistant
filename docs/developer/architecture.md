@@ -66,7 +66,7 @@ The model chooses a tool by area and supplies its required `action`. The schemas
 | Tool | Actions | Purpose |
 | --- | --- | --- |
 | `task` | `list`, `get`, `create`, `edit`, `complete`, `move` | Read tasks and evidence, create tasks with notes, edit fields, mark tasks done or change their project. |
-| `note` | `get`, `append`, `replace` | Read task, project or personal notes, add a fact or replace a whole topic. |
+| `note` | `get`, `append`, `replace`, `delete` | Read, append or replace task, project or personal notes. Delete one task note by explicit note number, unique match today (local creation date), or sole note on the task. |
 | `activity` | `search`, `recent` | Search synced items by relevance or list them by time window, source and author. |
 | `calendar` | `upcoming`, `pending` | Read upcoming events or proposals awaiting approval. |
 | `propose_calendar` | `create`, `update`, `cancel` | Propose a meeting or a change to an existing event. |

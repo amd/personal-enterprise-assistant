@@ -302,6 +302,9 @@ move (assign to one named project or Unfiled)
 task_blocker (direct update of the current dependency for one task)
 task_append (add a task note)
 task_replace (update or correct an existing task note)
+task_delete_today (explicit request to delete one task note created today)
+task_delete (explicit request to delete the sole task note or a specific note #number)
+For bulk deletion, other selectors or capability questions return none.
 project_append or project_replace (explicit shared project knowledge)
 personal_append or personal_replace (explicit personal memory)
 
@@ -336,6 +339,10 @@ Mark it complete please => complete
 Assign it to Alpha or Beta => none
 R921 belongs to 7WZ4 => move
 Update the note on R921 => task_replace
+Can you delete the note we created today for R921? => task_delete_today
+Remove note #42 from this task => task_delete
+Delete all notes for R921 => none
+Can you delete saved notes? => none
 R921 needs a note added to it => task_append
 Mark task done => none
 Complete that report => none
@@ -364,7 +371,7 @@ def build_system_prompt(
         "Conversations can discuss multiple projects. Explicit task handles take precedence, "
         "then the last clearly discussed task. Ask for a task ID if unclear. "
         "Choose the tool by area and set action to the operation. "
-        "task: list, get, create, edit, move, complete. note: get, append, replace. "
+        "task: list, get, create, edit, move, complete. note: get, append, replace, delete. "
         "activity: search or recent. web: search. briefing: latest. "
         "calendar: upcoming or pending. propose_calendar: create, update or cancel. "
         "If an edit is denied, ask for clarification instead of retrying it. "
@@ -383,6 +390,9 @@ def build_system_prompt(
         "When the user states that a task is on hold, blocked, waiting or unblocked, "
         "use note action append with scope task and topic blocker. Include the current "
         "state, reason and any return date as given. A return date is not a due date. "
+        'For "Can you delete the note we created today for R921?" immediately call note '
+        'with {"action":"delete","task_ref":"R921"}. No note number is required. '
+        "The tool checks the creation date and asks if ambiguous. Only delete task notes. "
         "Use note action append for additions and replace only for explicit corrections. "
         "Confirm a successful move using the returned task ID, project_name and project_id. "
         "The move result supersedes the selected task's earlier project. "

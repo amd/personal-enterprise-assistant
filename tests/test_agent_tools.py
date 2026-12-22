@@ -127,7 +127,7 @@ class TestTheToolListIsTheSecurityPosture:
         """A change here is a change to what a compromised turn can reach."""
         actions = {
             "task": {"list", "get", "create", "edit", "complete", "move"},
-            "note": {"get", "append", "replace"},
+            "note": {"get", "append", "replace", "delete"},
             "activity": {"search", "recent"},
             "calendar": {"upcoming", "pending"},
             "briefing": {"latest"},
