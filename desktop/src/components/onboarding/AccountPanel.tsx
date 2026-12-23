@@ -4,6 +4,7 @@
 import { useCallback, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { CaretDown, CheckCircle, WarningCircle, XCircle } from "@phosphor-icons/react";
 import { useQueryClient } from "@tanstack/react-query";
+import { APP_NAME } from "../../lib/app";
 import { connectionsApi, connectionsKey, type DeploymentConnection, type ConnectionAccount } from "../../lib/connections";
 import { keys } from "../../hooks/useApi";
 import { Button } from "../ui/Button";
@@ -267,7 +268,7 @@ export function AccountPanel({ connection, legacyStatus }: {
                   hint={gateway ? "Keep this key and set up a separate connection." : "Connect a different account alongside this one."}
                   disabled={busy} onClick={add} />}
                 <ManagementAction label={isPending ? "Discard" : "Disconnect"}
-                  hint={isPending ? "Remove this unfinished setup." : gateway ? "Remove this key from Chief of Staff." : "Remove this account from Chief of Staff."}
+                  hint={isPending ? "Remove this unfinished setup." : `Remove this ${gateway ? "key" : "account"} from ${APP_NAME}.`}
                   disabled={busy} onClick={confirm} />
               </div>
             )}

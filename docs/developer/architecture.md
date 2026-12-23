@@ -4,7 +4,7 @@
 
 ## Product scope
 
-Chief of Staff prepares one person's workday from their connected accounts. It gathers
+Personal Enterprise Assistant prepares one person's workday from their connected accounts. It gathers
 items within the user's scopes, groups related evidence into tasks, and ranks those tasks
 for the briefing. Chat can explain a priority using its source items. Users can edit or
 complete tasks and review proposed calendar changes. The service records briefing latency

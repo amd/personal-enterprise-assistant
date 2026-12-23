@@ -1,6 +1,7 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
+import { APP_NAME } from "./app";
 import { getApiToken } from "./auth";
 import type {
   Activity,
@@ -180,7 +181,7 @@ export async function request<T>(path: string, init?: RequestInit, timeoutMs?: n
         if (Date.now() >= deadline) {
           console.error("fetch failed", path, cause);
           throw new BackendUnreachableError(
-            `Could not reach the Chief of Staff service (${String(cause)}). Is \`cos serve\` running?`,
+            `Could not reach the ${APP_NAME} service (${String(cause)}). Is \`cos serve\` running?`,
             { cause },
           );
         }

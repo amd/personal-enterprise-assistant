@@ -341,13 +341,13 @@ fn close_application(session: u32) -> Result<u32, ()> {
                 .any(|(_, path)| normalized(path).starts_with(&(normalized(&root) + "\\")))
         {
             message(session, 0x01000000,
-                "A process is running from the selected folder, but it is not a registered Chief of Staff installation. Choose another folder or close that application before running setup again.");
+                "A process is running from the selected folder, but it is not a registered installation of this app. Choose another folder or close that application before running setup again.");
             return Ok(1603);
         }
         for (pid, path) in found {
             if stop_process(pid, &path).is_err() {
                 message(session, 0x01000000, &format!(
-                    "Could not close Chief of Staff (PID {pid}). Close the app, then run setup again."
+                    "Could not close the app (PID {pid}). Close the app, then run setup again."
                 ));
                 return Ok(1603);
             }
@@ -366,7 +366,7 @@ pub extern "system" fn CosPreflight(session: u32) -> u32 {
     match std::panic::catch_unwind(|| preflight(session)) {
         Ok(Ok(code)) => code,
         _ => {
-            message(session, 0x01000000, "Could not validate the Chief of Staff installation folder. Setup has stopped before making installation changes.");
+            message(session, 0x01000000, "Could not validate the installation folder. Setup has stopped before making installation changes.");
             1603
         }
     }
@@ -379,7 +379,7 @@ pub extern "system" fn CosCloseApplication(session: u32) -> u32 {
             message(
                 session,
                 0x01000000,
-                "Could not close Chief of Staff. Close the app, then run setup again.",
+                "Could not close the app. Close the app, then run setup again.",
             );
             1603
         }

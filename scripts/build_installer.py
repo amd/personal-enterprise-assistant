@@ -38,8 +38,8 @@ def write_root_notices(payload: Path, destination: Path) -> None:
     """Combine the four installed notices into one standalone release document."""
     sections = [
         '<!doctype html><html lang="en"><meta charset="utf-8">',
-        "<title>Chief of Staff third-party notices</title>",
-        "<body><h1>Chief of Staff third-party notices</h1>",
+        "<title>Personal Enterprise Assistant third-party notices</title>",
+        "<body><h1>Personal Enterprise Assistant third-party notices</h1>",
     ]
     for relative in (
         "setup/notices/frontend.txt",

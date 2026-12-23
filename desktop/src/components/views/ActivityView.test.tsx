@@ -38,11 +38,11 @@ describe("ActivityView when the call fails", () => {
     activity.mockRejectedValue(
       new ApiError(
         500,
-        "The Chief of Staff service hit an unexpected error.",
+        "The Personal Enterprise Assistant service hit an unexpected error.",
         "server_error",
         {
           reason: "server_error",
-          message: "The Chief of Staff service hit an unexpected error.",
+          message: "The Personal Enterprise Assistant service hit an unexpected error.",
           remedy: "Check the service log for the traceback.",
         },
       ),
@@ -52,7 +52,7 @@ describe("ActivityView when the call fails", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText("The Chief of Staff service hit an unexpected error."),
+        screen.getByText("The Personal Enterprise Assistant service hit an unexpected error."),
       ).toBeTruthy(),
     );
     // The old copy, which is what both failures used to render.
@@ -61,7 +61,7 @@ describe("ActivityView when the call fails", () => {
 
   it("names `cos serve` when the service is not there at all", async () => {
     activity.mockRejectedValue(
-      new BackendUnreachableError("Could not reach the Chief of Staff service"),
+      new BackendUnreachableError("Could not reach the Personal Enterprise Assistant service"),
     );
 
     renderWithClient(<ActivityView />);

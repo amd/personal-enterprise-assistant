@@ -18,7 +18,7 @@ vi.spyOn(api, "status").mockRejectedValue(new Error("Offline"));
 
 describe("AboutSection", () => {
   it.each([
-    { running_as: "sample-user", label: "Chief of Staff is running for sample-user" },
+    { running_as: "sample-user", label: "Personal Enterprise Assistant is running for sample-user" },
     { running_as: null, label: "Account unavailable" },
   ])("shows the running account or a fallback for $running_as", ({ running_as, label }) => {
     renderWithClient(<AboutSection />, [[["status"], { running_as }]]);
@@ -31,7 +31,7 @@ describe("AboutSection", () => {
     renderWithClient(<AboutSection />);
 
     const version = screen.getByText(pkg.version);
-    expect(version.parentElement?.textContent).toBe(`Chief of Staff ${pkg.version}`);
+    expect(version.parentElement?.textContent).toBe(`Personal Enterprise Assistant ${pkg.version}`);
     expect(version.classList.contains("text-sm")).toBe(true);
   });
 

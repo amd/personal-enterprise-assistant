@@ -1,6 +1,6 @@
 # Getting started
 
-Open Chief of Staff and follow the connection wizard. You can revisit any connection in **Settings → Onboarding**.
+Open Personal Enterprise Assistant and follow the connection wizard. You can revisit any connection in **Settings → Onboarding**.
 
 The standard connection list starts with Outlook.com, followed by Gmail, GitHub, Jira Cloud and Hacker News. Skip Outlook.com for now because personal sign-in is unavailable. Your organization can add Microsoft work or school accounts, gateways or Jira services and change the order.
 

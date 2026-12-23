@@ -1,8 +1,8 @@
-# Install Chief of Staff
+# Install Personal Enterprise Assistant
 
 [Documentation](https://github.com/amd/chief-of-staff/blob/main/docs/README.md) / Install
 
-Chief of Staff stores synced work data on your PC. The model assignments determine which
+Personal Enterprise Assistant stores synced work data on your PC. The model assignments determine which
 requests go to a remote service. See [Where your data goes](#where-your-data-goes).
 
 Reading this from the install package? The other guides it links to are in the
@@ -30,11 +30,11 @@ Local models and their hardware backends can require first-use downloads.
 3. Windows may show an unknown-publisher or SmartScreen prompt because Windows
    certificate signing is not enabled for this preview.
 
-When installation begins, setup automatically closes the installed Chief of Staff
+When installation begins, setup automatically closes the installed Personal Enterprise Assistant
 app and stops its background processes before replacing files. This also applies
 to silent installs and in-app updates. Cancelling before installation begins leaves
 the app running. If setup cannot close the app, it stops with an error so you can
-close Chief of Staff and run setup again.
+close Personal Enterprise Assistant and run setup again.
 Setup automatically removes the default per-user 0.1.30 PREVIEW desktop app
 before installing the current version. Leave **Clear existing app data and settings** unchecked
 to keep the old database and saved sign-ins.
@@ -65,7 +65,7 @@ with the application uninstalled. Both choices offer the same optional reset.
 
 ## 2. Connect your accounts
 
-Open **Chief of Staff**. Onboarding follows the list of connections configured for your deployment. You can skip any
+Open **Personal Enterprise Assistant**. Onboarding follows the list of connections configured for your deployment. You can skip any
 of them and come back later from **Settings → Onboarding**.
 
 | Screen | What you need | Guide |
@@ -101,7 +101,7 @@ home screen. The app doesn't sync until you do this. The button syncs the last e
 - tasks refresh about every **30 minutes**,
 - you can choose **Sync** at any time.
 
-Continue with [Using Chief of Staff](https://github.com/amd/chief-of-staff/blob/main/docs/user_guide.md).
+Continue with [Using Personal Enterprise Assistant](https://github.com/amd/chief-of-staff/blob/main/docs/user_guide.md).
 
 ## Updating
 
@@ -134,7 +134,7 @@ first sync to rebuild them. The old data is left in place, untouched.
 
 ## Uninstalling
 
-Use **Windows Settings → Apps → Installed apps → Uninstall** for Chief of Staff.
+Use **Windows Settings → Apps → Installed apps → Uninstall** for Personal Enterprise Assistant.
 Windows Installer handles MSI removal; older EXEs have their own uninstaller. They
 remove the application, shortcuts and its startup task, and stop
 this installation's background processes. Your local data, credentials and
@@ -156,7 +156,7 @@ scripts automatically.
 
 ## Hardware
 
-Chief of Staff is built for **AMD Ryzen AI** PCs, and tested on a Ryzen AI MAX+ PRO 395.
+Personal Enterprise Assistant is built for **AMD Ryzen AI** PCs, and tested on a Ryzen AI MAX+ PRO 395.
 It also installs and runs on other PCs, with two limits:
 
 - **Dictation may not work out of the box.** In **Settings → Voice**, change

@@ -19,6 +19,7 @@ import { EmptyState } from "./ui/EmptyState";
 import { ErrorBanner } from "./ui/ErrorBanner";
 import { SkeletonRows } from "./ui/Skeleton";
 import { useChatRetention, useSetChatRetention, useTasks } from "../hooks/useApi";
+import { APP_NAME } from "../lib/app";
 import type { ChatSession, TaskRow } from "../lib/types";
 
 interface Props {
@@ -332,7 +333,7 @@ function ChatsList({
       <section className="mt-3 shrink-0 rounded-md border border-zinc-200 p-2 text-xs leading-relaxed text-zinc-600 dark:border-separator dark:text-ink-secondary">
         {retention.data?.enabled ? (
           <p>
-            Chief of Staff keeps the {limit} newest chats. When the limit is reached, it permanently removes the oldest chat and chat-only information. Saved notes and tasks remain.
+            {APP_NAME} keeps the {limit} newest chats. When the limit is reached, it permanently removes the oldest chat and chat-only information. Saved notes and tasks remain.
           </p>
         ) : (
           <>

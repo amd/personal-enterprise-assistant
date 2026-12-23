@@ -246,11 +246,11 @@ public static class CosMsiActions
                 Uri releases;
                 if (!Uri.TryCreate(args[1], UriKind.Absolute, out releases) || releases.Scheme != Uri.UriSchemeHttps)
                     throw new ArgumentException("Expected an HTTPS release page");
-                string message = "Windows Installer could not finish installing Chief of Staff. " +
-                    "Close any open Chief of Staff windows, then download and run the latest MSI. " +
+                string message = "Windows Installer could not finish installing the application. " +
+                    "Close any open application windows, then download and run the latest MSI. " +
                     "Leave the option to clear existing app data unchecked to keep your settings.\n\n" +
                     releases + "\n\nOpen the release page now?";
-                if (MessageBox.Show(message, "Chief of Staff setup failed", MessageBoxButtons.YesNo,
+                if (MessageBox.Show(message, "Application setup failed", MessageBoxButtons.YesNo,
                     MessageBoxIcon.Error) == DialogResult.Yes)
                     Process.Start(new ProcessStartInfo(releases.AbsoluteUri) { UseShellExecute = true });
                 return 0;

@@ -4,10 +4,10 @@ The [in-app manual](app_manual.md) is available from **Help** in the lower-left 
 
 ## Get started
 
-1. [Install Chief of Staff](install.md)
+1. [Install Personal Enterprise Assistant](install.md)
 2. [Connect a model gateway](LLM_gateway_setup.md) if your deployment supplies one
 3. [Connect Microsoft and Teams](teams_setup.md): one sign-in covers Mail, Calendar and Teams
-4. [Using Chief of Staff](user_guide.md): the workspace, tasks, chat and dictation
+4. [Using Personal Enterprise Assistant](user_guide.md): the workspace, tasks, chat and dictation
 
 ## Organize your work
 
@@ -23,7 +23,7 @@ Screenshots use fictional data, dark mode and a 1280 × 1024 app window.
 
 ## For developers
 
-Technical documentation for building, running and maintaining Chief of Staff.
+Technical documentation for building, running and maintaining Personal Enterprise Assistant.
 
 - [Developer setup](developer/development.md): prerequisites, running from source, checks, upgrade testing
 - [Local API](developer/api.md) shows how to make a first request, explore the routes and configure a model gateway or Teams.
