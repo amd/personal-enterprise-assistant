@@ -1,4 +1,4 @@
-# Chief of Staff
+# Personal Enterprise Assistant
 
 A Windows desktop assistant that turns mail, calendar events, Teams messages, Jira issues,
 GitHub activity and Hacker News stories into a prioritized task list. You can chat
@@ -8,17 +8,17 @@ about tasks using local models or a model gateway configured for your deployment
 
 ## Install
 
-1. Run the Chief of Staff MSI on Windows 11.
+1. Run the Personal Enterprise Assistant MSI on Windows 11.
 2. Open **Settings → Onboarding**. A standard installation supports Gmail, GitHub, Jira Cloud and Hacker News. Outlook.com appears in the list, but personal sign-in is unavailable. Your organization can enable Microsoft work or school accounts through a [deployment profile](docs/deployment_profiles.md).
 3. Select **Start first sync**. If your organization supplies a gateway, its onboarding
    screen shows how to connect it. For local model setup, see the [getting started guide](docs/manual/start.md).
 
 The full steps, including updates and uninstalling, are in
-**[Install Chief of Staff](docs/install.md)**.
+**[Install Personal Enterprise Assistant](docs/install.md)**.
 
 ## Plan your day
 
-[![Chief of Staff in dark mode: tasks on the left, the active task and chat in the center, and today's calendar on the right](docs/images/user-guide-workspace-dark.png)](docs/user_guide.md)
+[![Personal Enterprise Assistant in dark mode: tasks on the left, the active task and chat in the center, and today's calendar on the right](docs/images/user-guide-workspace-dark.png)](docs/user_guide.md)
 
 **Left: choose a task. Center: understand it and chat about it. Right: see your day.**
 
@@ -37,7 +37,7 @@ The full steps, including updates and uninstalling, are in
 
 - [Install](docs/install.md)
 - [Connect the LLM Gateway](docs/LLM_gateway_setup.md) · [Connect Microsoft and Teams](docs/teams_setup.md)
-- [Using Chief of Staff](docs/user_guide.md)
+- [Using Personal Enterprise Assistant](docs/user_guide.md)
 - [All documentation](docs/README.md)
 
 ## For developers

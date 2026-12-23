@@ -56,7 +56,7 @@ function clickControl(label: string) {
 
 describe("the close button", () => {
   it("asks the window to close", async () => {
-    render(<TitleBar title="Chief of Staff" />);
+    render(<TitleBar title="Personal Enterprise Assistant" />);
     await waitFor(() => expect(win.onResized).toHaveBeenCalled());
 
     clickControl("Close");
@@ -65,7 +65,7 @@ describe("the close button", () => {
   });
 
   it("never destroys the window instead", async () => {
-    render(<TitleBar title="Chief of Staff" />);
+    render(<TitleBar title="Personal Enterprise Assistant" />);
     await waitFor(() => expect(win.onResized).toHaveBeenCalled());
 
     clickControl("Close");
@@ -76,7 +76,7 @@ describe("the close button", () => {
   });
 
   it("is reached by its accessible name, which is what the Rust side has none of", async () => {
-    render(<TitleBar title="Chief of Staff" />);
+    render(<TitleBar title="Personal Enterprise Assistant" />);
     await waitFor(() => expect(win.onResized).toHaveBeenCalled());
 
     // `decorations: false` means this button is ours; there is no OS close
@@ -87,7 +87,7 @@ describe("the close button", () => {
 
 describe("the other controls still do their own jobs", () => {
   it("minimises and maximises without closing anything", async () => {
-    render(<TitleBar title="Chief of Staff" />);
+    render(<TitleBar title="Personal Enterprise Assistant" />);
     await waitFor(() => expect(win.onResized).toHaveBeenCalled());
 
     clickControl("Minimise");

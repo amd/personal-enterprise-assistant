@@ -6,7 +6,7 @@
 Teams sign-in, API key, or Teams code to obtain. You need your authorized work or school account
 and access to Microsoft's sign-in service.
 
-## 1. Get the code in Chief of Staff
+## 1. Get the code in Personal Enterprise Assistant
 
 Open **Settings → Onboarding** and navigate to the Microsoft connection. Select
 **Work or school account**, then choose **Add account**. To renew an existing
@@ -16,35 +16,35 @@ On the Microsoft screen:
 
 1. Under **Copy this one-time code**, choose **Copy**.
 2. Choose **Open the sign-in page**.
-3. Keep Chief of Staff open while you finish in the browser.
+3. Keep Personal Enterprise Assistant open while you finish in the browser.
 
-**Where does the code come from?** Chief of Staff requests a device-code
+**Where does the code come from?** Personal Enterprise Assistant requests a device-code
 sign-in from Microsoft. Microsoft issues the code; the app displays it. The
 browser does not generate a code for you to paste back into the app.
 
 If the button cannot open your browser, Microsoft's
 [device sign-in page](https://microsoft.com/devicelogin) is the manual entry
-point. Opening that page alone does **not** give you a code: start in Chief of
-Staff first. The app's button uses the verification URL returned by Microsoft
+point. Opening that page alone does **not** give you a code: start in
+Personal Enterprise Assistant first. The app's button uses the verification URL returned by Microsoft
 for your sign-in.
 
 ## 2. Enter it on Microsoft's page
 
-Enter the code **from Chief of Staff into the Microsoft page**, then follow
+Enter the code **from Personal Enterprise Assistant into the Microsoft page**, then follow
 Microsoft's prompts to sign in with your authorized work or school account and complete any
 required MFA or approval. Check the account and application shown before
 continuing; cancel if this is not a sign-in you started.
 
 - Enter your password and MFA response only in your organization's trusted
-  Microsoft sign-in flow, never in Chief of Staff or a support chat.
+  Microsoft sign-in flow, never in Personal Enterprise Assistant or a support chat.
 - Do not look for a Teams developer portal, create an app registration, or
   copy tokens from browser developer tools.
-- Return to Chief of Staff when the browser says you have completed sign-in.
+- Return to Personal Enterprise Assistant when the browser says you have completed sign-in.
   There is no browser-issued code or token to paste into the app afterward.
 
 ## 3. Check the connection
 
-Return to Chief of Staff and wait for the account to show **Connected**. Teams uses
+Return to Personal Enterprise Assistant and wait for the account to show **Connected**. Teams uses
 the same Microsoft sign-in. Choose **Start first sync** on a new installation or
 **Sync** beside the account. Check the resulting activity for Teams messages or a
 reported source failure.

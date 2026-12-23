@@ -2,7 +2,7 @@
 
 <!-- The desktop app uses this list as its table of contents. Add a Markdown page under manual/ and link it here in reading order. Keep screenshot paths relative to the section that uses them. -->
 
-- [What is Chief of Staff?](manual/overview.md)
+- [What is Personal Enterprise Assistant?](manual/overview.md)
 
 - [Getting started](manual/start.md)
 - [Tasks, chat, and calendar](manual/workspace.md)

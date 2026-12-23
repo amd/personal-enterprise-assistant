@@ -71,6 +71,7 @@ def test_preparation_dialog_shows_status_for_real_checks(msi_tables):
 
 def test_real_msi_owns_complete_payload_and_keeps_per_user_key_paths(msi_tables):
     properties = {r["Property"]: r["Value"] for r in msi_tables("Property", ["Property", "Value"])}
+    assert properties["ProductName"] == "Personal Enterprise Assistant"
     assert properties.get("ALLUSERS") != "1"
     assert properties.get("ARPNOREMOVE") != "1"  # Windows Installed Apps must offer Uninstall
     assert properties["UpgradeCode"].lower() == "{993475e1-2f10-5b5a-b5ee-01a616c66bc3}"

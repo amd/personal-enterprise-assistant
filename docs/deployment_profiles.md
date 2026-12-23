@@ -101,7 +101,7 @@ Each job uses its personal override for the selected profile, then the supplied 
 2. Otherwise the app checks `%LOCALAPPDATA%\ChiefOfStaff\deployment.json`, then `%ProgramData%\ChiefOfStaff\deployment.json`.
 3. The first existing file wins. An unreadable or invalid selection is an error. With no file, generic installs use built-in connections. A marked installation needs its distributor's profile.
 
-Chief of Staff detects the operating system’s time zone when the service starts. Restart the service after changing the system zone. The briefing schedule, calendar day boundaries and usage reports follow that zone, including daylight saving changes. If detection fails, the service uses UTC. Stored timestamps and export timestamps remain UTC.
+Personal Enterprise Assistant detects the operating system’s time zone when the service starts. Restart the service after changing the system zone. The briefing schedule, calendar day boundaries and usage reports follow that zone, including daylight saving changes. If detection fails, the service uses UTC. Stored timestamps and export timestamps remain UTC.
 
 To override the service time zone, set `COS_TIMEZONE` in `deployment.env`, for example `COS_TIMEZONE=UTC`. Omit it to follow the operating system. Desktop meeting times use the operating system’s clock. The backend requires an existing absolute file in `COS_DEPLOYMENT_FILE` if set, otherwise the same user-then-machine order. Process values override file settings.
 

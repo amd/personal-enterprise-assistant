@@ -93,7 +93,7 @@ describe("voice model readiness waiter", () => {
 
   it.each([
     new RequestTimeoutError("/model-activities did not answer within 10000ms"),
-    new BackendUnreachableError("Could not reach the Chief of Staff service"),
+    new BackendUnreachableError("Could not reach the Personal Enterprise Assistant service"),
     new ApiError(503, "No reachable Lemonade."),
   ])("shows actionable readiness guidance instead of %s", async (failure) => {
     req.mockRejectedValueOnce(failure);

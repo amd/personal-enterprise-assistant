@@ -1,6 +1,6 @@
 # Design language
 
-Desktop styling and accessibility rules for Chief of Staff. The contrast checks in
+Desktop styling and accessibility rules for Personal Enterprise Assistant. The contrast checks in
 `tests/test_design_tokens.py` run against the actual design tokens.
 
 ## Which guidelines apply

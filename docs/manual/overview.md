@@ -1,6 +1,6 @@
-# What is Chief of Staff?
+# What is Personal Enterprise Assistant?
 
-Chief of Staff is a Windows desktop assistant that helps you decide what needs your attention today. It brings follow-ups from your connected work into a prioritized task list alongside your Outlook calendar.
+Personal Enterprise Assistant is a Windows desktop assistant that helps you decide what needs your attention today. It brings follow-ups from your connected work into a prioritized task list alongside your Outlook calendar.
 
 ## How it helps you plan your day
 

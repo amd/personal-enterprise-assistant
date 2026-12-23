@@ -29,7 +29,7 @@ The app remembers your selected profile after a restart and uses it for schedule
 
 In **Settings → Onboarding**, open **Microsoft → Work or school account** to connect Outlook mail, calendar and Teams. Personal Outlook.com accounts are currently unsupported.
 
-For a personal Gmail inbox, open **Google → Personal Gmail**. Turn on **2-Step Verification** in your Google Account, then select **Open Google app passwords** and create a password for Chief of Staff. Enter your Gmail address and that app password, then select **Connect Gmail**. The app checks the IMAP connection before saving it. After verification, the next sync includes your Gmail inbox. To replace the password, reopen this screen and choose **Update app password**. Google Workspace is currently unsupported. [Google app password help](https://support.google.com/accounts/answer/185833)
+For a personal Gmail inbox, open **Google → Personal Gmail**. Turn on **2-Step Verification** in your Google Account, then select **Open Google app passwords** and create a password for Personal Enterprise Assistant. Enter your Gmail address and that app password, then select **Connect Gmail**. The app checks the IMAP connection before saving it. After verification, the next sync includes your Gmail inbox. To replace the password, reopen this screen and choose **Update app password**. Google Workspace is currently unsupported. [Google app password help](https://support.google.com/accounts/answer/185833)
 
 ## Keep the backend running or stop it
 

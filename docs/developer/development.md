@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) / Developer setup
 
-For working *on* Chief of Staff from a clone. If you only want to use the app,
+For working *on* Personal Enterprise Assistant from a clone. If you only want to use the app,
 follow [Install](../install.md) instead — the packaged install needs none of this.
 
 The desktop app is the product; the `cos` CLI drives the same pipeline and is how

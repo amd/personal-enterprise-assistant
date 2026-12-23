@@ -84,9 +84,14 @@ if ($Action -eq 'Start') {
                 (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs'),
                 (Join-Path $env:ProgramData 'Microsoft\Windows\Start Menu\Programs')
             )
-            $shortcut = Get-ChildItem $menus -Filter '*Chief*Staff*.lnk' -Recurse -ErrorAction SilentlyContinue |
-                Select-Object -First 1
-            if ($shortcut) { $AppExe = $shell.CreateShortcut($shortcut.FullName).TargetPath }
+            foreach ($pattern in 'Personal Enterprise Assistant*.lnk', '*Chief*Staff*.lnk') {
+                $shortcut = Get-ChildItem $menus -Filter $pattern -Recurse -File -ErrorAction SilentlyContinue |
+                    Select-Object -First 1
+                if ($shortcut) {
+                    $AppExe = $shell.CreateShortcut($shortcut.FullName).TargetPath
+                    if ($AppExe -and (Test-Path -LiteralPath $AppExe -PathType Leaf)) { break }
+                }
+            }
         }
         if (-not $AppExe -or -not (Test-Path -LiteralPath $AppExe -PathType Leaf)) {
             throw "Could not locate the installed app. Pass -AppExe with the full path to its .exe."

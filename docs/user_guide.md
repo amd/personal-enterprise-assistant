@@ -1,4 +1,4 @@
-# Using Chief of Staff
+# Using Personal Enterprise Assistant
 
 [Documentation](README.md)
 

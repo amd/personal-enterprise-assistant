@@ -2,7 +2,7 @@
 
 [Documentation](../README.md) / [Developer setup](development.md) / Models and providers
 
-Chief of Staff routes model requests through its bundled Lemonade server. For end-user
+Personal Enterprise Assistant routes model requests through its bundled Lemonade server. For end-user
 gateway setup, see [Connect a model gateway](../LLM_gateway_setup.md).
 
 ## Model routing
@@ -62,7 +62,7 @@ to `https://models.example.org/v1`. Lemonade appends `/chat/completions` when
 dispatching a request. A missing or repeated path segment may return HTTP 404
 even with a valid key.
 
-Lemonade keeps a key supplied through its API in memory. Chief of Staff supplies
+Lemonade keeps a key supplied through its API in memory. Personal Enterprise Assistant supplies
 verified keys again when the model runtime starts. If a registered provider shows no
 models, check the account, endpoint and model access before assigning a job to it.
 

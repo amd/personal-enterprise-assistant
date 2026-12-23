@@ -58,7 +58,10 @@ VITE_TS = ROOT / "desktop" / "vite.config.ts"
 TAURI_JSON = ROOT / "desktop" / "src-tauri" / "tauri.conf.json"
 MANAGED = (API_TS, VITE_TS, TAURI_JSON)
 
-TITLE_RE = re.compile(r'"title"\s*:\s*"Chief of Staff(?: - (?P<name>[A-Za-z]+))?"')
+TITLE_RE = re.compile(
+    r'"title"\s*:\s*"(?P<product>Personal Enterprise Assistant|Chief of Staff)'
+    r'(?: - (?P<name>[A-Za-z]+))?"'
+)
 
 
 def port_is_free(port: int) -> bool:
@@ -163,7 +166,7 @@ def apply(name: str, backend: int, vite: int) -> None:
     conf = re.sub(
         r'("devUrl"\s*:\s*"http://localhost:)\d+(")', rf"\g<1>{vite}\g<2>", conf
     )
-    conf = TITLE_RE.sub(f'"title": "Chief of Staff - {name}"', conf, count=1)
+    conf = TITLE_RE.sub(rf'"title": "\g<product> - {name}"', conf, count=1)
     TAURI_JSON.write_text(conf, encoding="utf-8")
 
     skip_worktree(True)

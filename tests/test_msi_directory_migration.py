@@ -111,7 +111,7 @@ def migration_fixture(tmp_path, request):
             module.write_template(payload, ROOT / "packaging/installer.wxs", generated)
             text = generated.read_text()
         for key, value in {
-            "product_name": "Chief of Staff - PREVIEW" if old else "Chief of Staff",
+            "product_name": "Chief of Staff - PREVIEW" if old else "Personal Enterprise Assistant",
             "upgrade_code": str(family),
             "manufacturer": "Isolated MSI tests",
             "homepage": "https://github.example/team/app",

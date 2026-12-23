@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { WarningCircle } from "@phosphor-icons/react";
+import { APP_NAME } from "../../lib/app";
 import { BackendUnreachableError } from "../../lib/api";
 
 /**
@@ -13,7 +14,7 @@ import { BackendUnreachableError } from "../../lib/api";
 export function ErrorBanner({ error }: { error: unknown }) {
   const message =
     error instanceof BackendUnreachableError
-      ? "Could not reach the Chief of Staff service. Start it with `cos serve`."
+      ? `Could not reach the ${APP_NAME} service. Start it with \`cos serve\`.`
       : error instanceof Error
         ? error.message
         : "Something went wrong.";

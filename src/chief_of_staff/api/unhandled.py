@@ -60,7 +60,7 @@ logger = logging.getLogger(__name__)
 _BODY = {
     "detail": {
         "reason": "server_error",
-        "message": "The Chief of Staff service hit an unexpected error.",
+        "message": "The local service hit an unexpected error.",
         "remedy": "Check the service log for the traceback.",
     }
 }

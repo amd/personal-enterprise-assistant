@@ -40,7 +40,7 @@
                       Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Chief of Staff - PREVIEW"
                       Name="UninstallString" Type="raw" />
       <RegistrySearch Id="LegacyNsisRegistration" Root="HKCU" Win64="yes"
-                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{{product_name}}"
+                      Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Chief of Staff"
                       Name="UninstallString" Type="raw" />
     </Property>
     <Property Id="COS_NSIS_MACHINE">
@@ -49,9 +49,9 @@
       <RegistrySearch Id="PreviewMachineNsis32" Root="HKLM" Win64="no"
         Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Chief of Staff - PREVIEW" Name="UninstallString" Type="raw" />
       <RegistrySearch Id="MachineNsis64" Root="HKLM" Win64="yes"
-        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{{product_name}}" Name="UninstallString" Type="raw" />
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Chief of Staff" Name="UninstallString" Type="raw" />
       <RegistrySearch Id="MachineNsis32" Root="HKLM" Win64="no"
-        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\{{product_name}}" Name="UninstallString" Type="raw" />
+        Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\Chief of Staff" Name="UninstallString" Type="raw" />
     </Property>
     <Property Id="COS_LEGACY_VERSION">
       <RegistrySearch Id="PreviewExeVersion" Root="HKCU" Win64="yes"
@@ -72,13 +72,13 @@
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="LocalAppDataFolder">
-        <Directory Id="INSTALLDIR" Name="{{product_name}}" />
+        <!-- Keep the existing installation path when the display name changes. -->
+        <Directory Id="INSTALLDIR" Name="Chief of Staff" />
         <!-- Resolved to INSTALLDIR by CosSelectDirectory and CosPreflight. Separate
              trees retain legacy ownership for custom-location upgrades. -->
         <Directory Id="COS_PAYLOAD_DIR" Name="CanonicalPayload" />
       </Directory>
       <Directory Id="ProgramMenuFolder">
-        <Directory Id="AppPrograms" Name="Chief of Staff - PREVIEW" />
         <Directory Id="CanonicalPrograms" Name="{{product_name}}" />
       </Directory>
     </Directory>
@@ -86,11 +86,11 @@
       <Component Id="Application" Guid="{{path_component_guid}}" Win64="yes">
         <Condition>COS_LAYOUT = "1"</Condition>
         <File Id="Path" Source="{{main_binary_path}}" KeyPath="no" Checksum="yes" />
-        <Shortcut Id="AppShortcut" Name="Chief of Staff - PREVIEW" Target="[#Path]"
-                  Directory="AppPrograms" WorkingDirectory="INSTALLDIR" Icon="ProductIcon">
+        <Shortcut Id="AppShortcut" Name="{{product_name}}" Target="[#Path]"
+                  Directory="CanonicalPrograms" WorkingDirectory="INSTALLDIR" Icon="ProductIcon">
           <ShortcutProperty Key="System.AppUserModel.ID" Value="{{bundle_id}}" />
         </Shortcut>
-        <RemoveFolder Id="RemoveAppPrograms" Directory="AppPrograms" On="uninstall" />
+        <RemoveFolder Id="RemoveAppPrograms" Directory="CanonicalPrograms" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\AMD\ChiefOfStaff\Installer\Files"
                        Name="Application" Type="integer" Value="1" KeyPath="yes" />
       </Component>

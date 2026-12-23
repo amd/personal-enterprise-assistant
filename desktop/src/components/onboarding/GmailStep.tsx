@@ -3,6 +3,7 @@
 
 import { useState, type FormEvent } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { APP_NAME } from "../../lib/app";
 import { ApiError } from "../../lib/api";
 import { Button } from "../ui/Button";
 
@@ -41,7 +42,7 @@ export function GmailStep({ onConnected, onCancel, address, verify }: {
     <form className="space-y-3" onSubmit={(event) => void connect(event)}>
       <ol className="list-decimal space-y-1 pl-5">
         <li>Turn on <strong>2-Step Verification</strong> in your Google Account if it is off.</li>
-        <li>Open Google app passwords below. Enter <strong>Chief of Staff</strong> as the app name and select <strong>Create</strong>.</li>
+        <li>Open Google app passwords below. Enter <strong>{APP_NAME}</strong> as the app name and select <strong>Create</strong>.</li>
         <li>Copy the 16-character password Google shows. Enter your Gmail address and paste that password below, then select <strong>Connect Gmail</strong>.</li>
       </ol>
       <Button type="button" onClick={() => void openUrl("https://myaccount.google.com/apppasswords")}>Open Google app passwords</Button>
