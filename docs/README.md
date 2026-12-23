@@ -26,6 +26,7 @@ Screenshots use fictional data, dark mode and a 1280 × 1024 app window.
 Technical documentation for building, running and maintaining Chief of Staff.
 
 - [Developer setup](developer/development.md): prerequisites, running from source, checks, upgrade testing
+- [Local API](developer/api.md) shows how to make a first request, explore the routes and configure a model gateway or Teams.
 - [Windows installer and releases](releasing.md) covers the release workflow, MSI verification and recovery.
 - [Deployment profiles](deployment_profiles.md) covers onboarding JSON, distribution options and repeatable upgrades.
 - [Command-line guide](developer/command_line.md): `cos` commands for sign-in, scopes, sync, service, backups

@@ -60,6 +60,8 @@ cos brief      # the result
 
 ## Run the desktop app
 
+To try the service without building the desktop app, follow the [local API guide](api.md).
+
 Two processes, and the service must be up first — the shell fetches its API token
 by invoking `cos internal api-token`, and every view reads from `127.0.0.1:8765`.
 
