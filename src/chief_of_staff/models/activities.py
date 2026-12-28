@@ -69,6 +69,10 @@ class PreparationError(Exception):
     pass
 
 
+class DownloadFailed(PreparationError):
+    """Lemonade could not fetch something, which the fallback may still get."""
+
+
 class ModelActivities:
     def __init__(
         self, base_url: str, *, api_key: str | None = None, poll_interval: float = 1.0
@@ -300,15 +304,16 @@ class ModelActivities:
             f"{self.base_url}/api/v1/{path}", json=body, headers=self.headers,
             timeout=300.0 if path == "load" else 60.0,
         )
+        failure = DownloadFailed if path == "pull" else PreparationError
         if response.status_code >= 400:
-            raise PreparationError(f"Lemonade {path}: {response.status_code} {response.text[:400]}")
+            raise failure(f"Lemonade {path}: {response.status_code} {response.text[:400]}")
         payload: dict[str, Any] = response.json()
         if not isinstance(payload, dict):
             raise PreparationError(f"Lemonade {path} returned an invalid object.")
         if payload.get("status") in {"error", "failed"} or payload.get("error"):
             error = payload.get("error")
             message = error.get("message") if isinstance(error, dict) else error
-            raise PreparationError(str(message or payload.get("message") or payload))
+            raise failure(str(message or payload.get("message") or payload))
         return payload
 
     def _progress(
@@ -516,7 +521,8 @@ class ModelActivities:
                 state = str(job.get("status") or "").lower()
                 if state in {"failed", "error", "cancelled", "canceled"} or job.get("error"):
                     if not retry:
-                        raise PreparationError(
+                        cancelled = state in {"cancelled", "canceled"}
+                        raise (PreparationError if cancelled else DownloadFailed)(
                             str(job.get("error") or job.get("message") or state)
                         )
                     if not row.get("downloaded"):
@@ -541,7 +547,7 @@ class ModelActivities:
             if not row.get("downloaded"):
                 self._check_resource(requirement, rows)
                 if observed_job:
-                    raise PreparationError(
+                    raise DownloadFailed(
                         f"{model}'s download ended without installed files. Retry."
                     )
                 if not pulled:
@@ -555,7 +561,7 @@ class ModelActivities:
             if self.fallback is not None and self.fallback.missing_backend(
                 row, requirement.load_options.get("whispercpp_backend"), self._get("system-info")
             ):
-                raise PreparationError(f"The {row.get('recipe')} backend is not installed.")
+                raise DownloadFailed(f"The {row.get('recipe')} backend is not installed.")
             self._load(requirement, rows, generation)
             return
 
@@ -579,11 +585,13 @@ class ModelActivities:
                     if self.fallback is None or self.fallback.restarts == restarts:
                         raise
                     self.fallback.available.wait(timeout=120)
-                except PreparationError:
+                except PreparationError as exc:
                     if self.fallback is not None and self.fallback.restarts != restarts:
                         # Lemonade reports a load it had to abandon as an error.
                         self.fallback.available.wait(timeout=120)
                         continue
+                    if not isinstance(exc, DownloadFailed):
+                        raise
                     if supplied or not self._supplied(requirement, generation):
                         raise
                     supplied = True

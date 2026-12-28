@@ -197,6 +197,8 @@ class DirectDownload:
         self.restarts += 1
         try:
             self._supervisor.stop()
+            if self._stop.is_set():
+                return  # Shutdown stops it too. Starting it now would leave it behind.
             status = self._supervisor.start()
         finally:
             self.available.set()

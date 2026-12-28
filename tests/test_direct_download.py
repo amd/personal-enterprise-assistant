@@ -228,6 +228,12 @@ class TestSupply:
         assert fallback.supply("one", None, lambda *a: None)
         assert world.starts == 0
 
+    def test_closing_the_app_during_a_restart_leaves_lemonade_stopped(self, world):
+        fallback = DirectDownload(world)
+        world.stop = fallback.close
+        fallback.supply("one", None, lambda *a: None)
+        assert world.starts == 0
+
     def test_a_failed_health_check_does_not_block_the_restart(self, world, monkeypatch):
         lemonade = world.lemonade
 
@@ -307,6 +313,25 @@ class TestPreparation:
         row = settle(manager, "one")["one"]
         assert row["status"] == "failed"
         assert "Could not download one" in row["detail"]
+
+    @pytest.mark.parametrize(("label", "jobs"), [
+        ("chat", [{"model_name": "one", "status": "cancelled"}]),
+        ("embedding", []),
+    ])
+    def test_a_cancelled_or_unsuitable_model_is_not_downloaded(self, world, label, jobs):
+        original = world.lemonade
+
+        def lemonade(method, url, **kw):
+            if url.endswith("/downloads"):
+                return httpx.Response(200, json=jobs)
+            return original(method, url, **kw)
+
+        direct_download.httpx.get = lambda url, **kw: lemonade("GET", url, **kw)
+        manager = ModelActivities(BASE, poll_interval=0.01)
+        manager.fallback = DirectDownload(world)
+        manager.prepare([ModelRequirement("one", label)])
+        assert settle(manager, "one")["one"]["status"] == "failed"
+        assert not world.requests
 
     def test_without_a_fallback_lemonade_s_error_stands(self, world):
         manager = ModelActivities(BASE, poll_interval=0.01)
