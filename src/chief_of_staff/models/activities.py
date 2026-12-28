@@ -342,6 +342,10 @@ class ModelActivities:
                     if key == "ctx_size":
                         if not isinstance(actual, int) or actual < wanted:
                             return False
+                    elif key == "llamacpp_args":
+                        # Lemonade reports ours with its own arguments appended.
+                        if str(wanted) not in str(actual):
+                            return False
                     elif key != "save_options" and actual != wanted:
                         return False
                 return True

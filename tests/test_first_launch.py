@@ -101,6 +101,22 @@ class TestLemonade:
         )
 
 
+    def test_lemonade_adding_its_own_arguments_still_counts_as_loaded(self, monkeypatch):
+        monkeypatch.setattr(activities, "MACOS", True)
+        required = activities.embedding_requirement("embedder")
+
+        def loaded(arguments: str) -> bool:
+            # As Lemonade 2026.43.3 reports a model loaded with these options.
+            return activities.ModelActivities._loaded(required, {"all_models_loaded": [{
+                "model_name": "embedder", "loaded": True, "backend_alive": True,
+                "backend_health": "ready",
+                "recipe_options": {"ctx_size": 8192, "llamacpp_args": arguments},
+            }]})
+
+        assert loaded("-b 8192 -ub 8192 --parallel 1")
+        assert not loaded("--parallel 1")
+
+
 class TestDatabase:
     def test_existing_data_is_saved_before_a_migration(self, app):
         with sqlite3.connect(app.settings.db_path) as conn:
