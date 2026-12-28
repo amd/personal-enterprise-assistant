@@ -18,7 +18,8 @@ Two hazards this module exists to handle:
   discovered.
 * **Orphaned backends.** lemond supervises subprocesses (llama-server and
   friends) that can hold multiple GB. On Windows we put the whole tree in a Job
-  Object with KILL_ON_JOB_CLOSE so a crash never strands them.
+  Object with KILL_ON_JOB_CLOSE so a crash never strands them. macOS has no
+  equivalent, so the next start stops a tree that a crash left behind.
 """
 
 from __future__ import annotations
@@ -28,9 +29,12 @@ import hashlib
 import os
 import random
 import shutil
+import signal
 import socket
 import ssl
 import subprocess
+import sys
+import tarfile
 import threading
 import time
 import zipfile
@@ -46,13 +50,27 @@ from anyio import from_thread
 from ..errors import ConfigError
 from ..events import emit
 from ..net.tls import ssl_context
+from ..platforms import MACOS, WINDOWS
 
 LEMONADE_VERSION = "2026.43.3"
-RELEASE_TAG = f"v{LEMONADE_VERSION}"
-ASSET = f"lemonade-embeddable-{LEMONADE_VERSION}-windows-x64.zip"
-DOWNLOAD_URL = (
-    f"https://github.com/lemonade-sdk/lemonade/releases/download/{RELEASE_TAG}/{ASSET}"
-)
+EXE_SUFFIX = ".exe" if WINDOWS else ""
+
+
+def embeddable_asset(version: str, platform: str = sys.platform) -> str:
+    # Upstream publishes the macOS embeddable build for Apple silicon only.
+    if platform == "darwin":
+        return f"lemonade-embeddable-{version}-macos-arm64.tar.gz"
+    return f"lemonade-embeddable-{version}-windows-x64.zip"
+
+
+def release_url(version: str, platform: str = sys.platform) -> str:
+    return (
+        "https://github.com/lemonade-sdk/lemonade/releases/download/"
+        f"v{version}/{embeddable_asset(version, platform)}"
+    )
+
+
+DOWNLOAD_URL = release_url(LEMONADE_VERSION)
 
 
 # Discovery and every status read share this budget inside the desktop's ten seconds.
@@ -164,9 +182,7 @@ class BundleSource:
         version = str(getattr(settings, "bundle_version", "") or LEMONADE_VERSION)
         url = str(getattr(settings, "bundle_url", "") or "")
         if not url:
-            tag = f"v{version}"
-            asset = f"lemonade-embeddable-{version}-windows-x64.zip"
-            url = f"https://github.com/lemonade-sdk/lemonade/releases/download/{tag}/{asset}"
+            url = release_url(version)
         return cls(
             version=version,
             url=url,
@@ -207,11 +223,11 @@ class Bundle:
 
     @property
     def lemond(self) -> Path:
-        return self.root / "lemond.exe"
+        return self.root / f"lemond{EXE_SUFFIX}"
 
     @property
     def cli(self) -> Path:
-        return self.root / "lemonade.exe"
+        return self.root / f"lemonade{EXE_SUFFIX}"
 
     @property
     def resources(self) -> Path:
@@ -225,14 +241,15 @@ class Bundle:
         return self.lemond.is_file() and self.resources.is_dir()
 
     def download(self, *, force: bool = False) -> Path:
-        """Fetch the release zip into the bundle root. Returns the archive path.
+        """Fetch the release archive into the bundle root. Returns the archive path.
 
         A cached archive is re-verified rather than trusted: the usual way to
         hold a corrupt one is a download interrupted on a previous run, and
         that file is exactly the one this would otherwise skip.
         """
         self.root.mkdir(parents=True, exist_ok=True)
-        archive = self.root / "_embeddable.zip"
+        suffix = ".tar.gz" if self.source.url.endswith(".tar.gz") else ".zip"
+        archive = self.root / f"_embeddable{suffix}"
         if archive.is_file() and not force:
             self._verify(archive)
             return archive
@@ -240,7 +257,7 @@ class Bundle:
         emit("lemonade.download.start", url=self.source.url)
         # Write beside the target and rename, so an interrupted download cannot
         # leave a half-written archive that looks cached to the branch above.
-        partial = self.root / "_embeddable.zip.part"
+        partial = archive.with_name(f"{archive.name}.part")
         with httpx.stream(
             "GET", self.source.url, verify=ssl_context(), timeout=180, follow_redirects=True
         ) as response:
@@ -272,7 +289,10 @@ class Bundle:
             )
 
     def extract(self, archive: Path) -> None:
-        """Flatten the zip's single top-level directory into the bundle root."""
+        """Flatten the archive's single top-level directory into the bundle root."""
+        if tarfile.is_tarfile(archive):
+            self._extract_tar(archive)
+            return
         with zipfile.ZipFile(archive) as zf:
             names = zf.namelist()
             prefixes = {n.split("/", 1)[0] for n in names if "/" in n}
@@ -290,6 +310,22 @@ class Bundle:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 with zf.open(name) as src, target.open("wb") as dst:
                     shutil.copyfileobj(src, dst)
+
+    def _extract_tar(self, archive: Path) -> None:
+        with tarfile.open(archive) as tf:
+            members = tf.getmembers()
+            prefixes = {m.name.split("/", 1)[0] for m in members}
+            if len(prefixes) != 1:
+                raise ConfigError(
+                    f"Unexpected archive layout: {len(prefixes)} top-level entries"
+                )
+            prefix = prefixes.pop() + "/"
+            for member in members:
+                if member.name.startswith(prefix):
+                    # The "data" filter refuses paths outside the root and keeps
+                    # the executable bit `lemond` needs.
+                    relative = member.replace(name=member.name[len(prefix) :], deep=False)
+                    tf.extract(relative, self.root, filter="data")
 
     def stage_from(self, archive: Path, *, force: bool = False) -> None:
         """Stage a local archive instead of downloading one.
@@ -325,7 +361,7 @@ class Bundle:
 
         With a configurable source the likely fault is *which* archive was
         used -- an asset that is not an embeddable distribution extracts
-        cleanly and simply has no lemond.exe in it.
+        cleanly and simply has no lemond in it.
         """
         if not self.is_staged():
             raise ConfigError(
@@ -381,6 +417,42 @@ def probe(
             # Alive, but it is not ours -- an attached instance we lack a key for.
             return "unauthorized"
     return None
+
+
+def _signal_group(pid: int, number: int) -> bool:
+    """Signal a process group on macOS. False once the whole group has gone."""
+    if sys.platform != "win32":
+        try:
+            os.killpg(pid, number)
+        except (ProcessLookupError, PermissionError):
+            return False
+    return True
+
+
+def stop_orphans(bundle: Bundle, *, grace_s: float = 10.0) -> None:
+    """Stop a `lemond` of ours whose service died without stopping it (macOS).
+
+    Matches only this bundle's executable, and only once launchd has adopted it:
+    a parent other than 1 means another running service still owns it.
+    """
+    listing = subprocess.run(
+        ["/bin/ps", "-axo", "pid=,ppid=,command="],
+        capture_output=True, text=True, check=False,
+    ).stdout
+    prefix = f"{bundle.lemond} {bundle.root} "
+    for line in listing.splitlines():
+        fields = line.split(None, 2)
+        if len(fields) != 3 or fields[1] != "1" or not fields[2].startswith(prefix):
+            continue
+        pid = int(fields[0])
+        emit("lemonade.orphan.stopping", pid=pid)
+        alive = _signal_group(pid, signal.SIGTERM)
+        deadline = time.monotonic() + grace_s
+        while alive and time.monotonic() < deadline:
+            time.sleep(0.1)
+            alive = _signal_group(pid, 0)
+        if alive:
+            _signal_group(pid, 9)
 
 
 class LemonadeSupervisor:
@@ -454,7 +526,7 @@ class LemonadeSupervisor:
 
     def _assign_job_object(self) -> None:
         """Tie the child tree to our lifetime so backends never orphan."""
-        if os.name != "nt" or self._proc is None:  # pragma: no cover - platform
+        if not WINDOWS or self._proc is None:  # pragma: no cover - platform
             return
         try:
             import win32api
@@ -485,6 +557,8 @@ class LemonadeSupervisor:
 
     def start(self) -> LemonadeStatus:
         """Attach to an existing instance, or spawn our own."""
+        if MACOS:
+            stop_orphans(self._bundle)
         existing = self.find_existing()
         if existing is not None and existing.healthy:
             self._status = existing
@@ -505,7 +579,7 @@ class LemonadeSupervisor:
             # so /internal/* is covered by the same secret.
         }
         creationflags = 0
-        if os.name == "nt":  # pragma: no branch - windows target
+        if sys.platform == "win32":
             creationflags = subprocess.CREATE_NEW_PROCESS_GROUP | 0x08000000  # NO_WINDOW
 
         emit("lemonade.spawn", port=port, bundle=str(self._bundle.root))
@@ -516,6 +590,8 @@ class LemonadeSupervisor:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=creationflags,
+            # Its own group, so stop() can reach the backends it started.
+            start_new_session=not WINDOWS,
         )
         self._assign_job_object()
 
@@ -558,6 +634,8 @@ class LemonadeSupervisor:
                 self._proc.terminate()
                 self._proc.wait(timeout=grace_s)
             except subprocess.TimeoutExpired:  # pragma: no cover
+                if not WINDOWS:
+                    _signal_group(self._proc.pid, 9)  # its backends too
                 self._proc.kill()
         self._proc = None
         if self._job is not None:  # pragma: no cover - platform

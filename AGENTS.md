@@ -63,7 +63,7 @@ Preserve these behaviors and keep their numbers stable for references in code an
 - Model reads may show partial data. Unverified assignments must fail without changing settings. [Assignment tests](tests/test_api_models.py) distinguish an unreachable server (503) from a server that cannot confirm the choice (502).
 - **#7** Allow for Qwen3 thinking tokens. A small budget can produce empty content with `finish_reason="stop"`. Treat that as failure.
 - **#8** Honor `ModelSpec.budget_param`. Some gateways return HTTP 426 for `max_tokens` and require `max_completion_tokens`.
-- **#21** A running `lemond` can block a second process via a Windows mutex even on a different port. Let `LemonadeSupervisor` try to attach before spawning. Stop only processes it started.
+- **#21** A running `lemond` can block a second process via a Windows mutex even on a different port. Let `LemonadeSupervisor` try to attach before spawning. Stop only processes it started. macOS has no Job Object, so `stop_orphans` cleans up a `lemond` left by a crashed service.
 - **#29** Check the loaded `context_length` in `/api/v1/models`. Local chat may load with only 4,096 tokens despite a much larger model limit. Use `cos lemonade context-setup` to apply `chat_context_size` and verify the result.
 - **#36** Runtime keys disappear on Lemonade restart. Reconcile verified accounts through `models/configured_gateways.py` and check `models_discovered` even if registration succeeds.
 - For shared provider keys, use `models.provider.resolve_key` at call time. It checks `LEMONADE_<PROVIDER>_API_KEY` first, then the vault entry mapped by `KEY_NAME`. Never copy keys between accounts or providers.
@@ -102,6 +102,8 @@ npm test
 npx tsc --noEmit
 Pop-Location
 ```
+
+On macOS, use `.venv/bin/` in place of `.venv/Scripts/`. See [macOS setup](docs/developer/development.md#macos).
 
 Choose [CLI checks](docs/developer/command_line.md) for the affected workflow. Live Lemonade tests can skip when the server is down.
 

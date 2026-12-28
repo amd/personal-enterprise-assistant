@@ -101,6 +101,8 @@ profile, and every credential here belongs to the signed-in user. Opening the de
 app also starts the service if nothing is listening, so the task only matters for the
 7am briefing on a morning you never open the app.
 
+On macOS the same command registers a launchd agent for your account.
+
 **"Access denied" when installing the logon task** is usually endpoint security: a
 logon task launching a windowless executable under `%LOCALAPPDATA%` matches a malware
 persistence pattern. The app still works; for the unattended briefing, keep

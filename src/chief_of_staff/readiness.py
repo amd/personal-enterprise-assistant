@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from .config import Settings
+from .platforms import MACOS
 
 
 class State(StrEnum):
@@ -248,6 +249,9 @@ def _hardware(settings: Settings, base_url: str) -> Step:
 
     devices = info.get("devices") or {}
     processor = str(info.get("Processor") or "unknown")
+    if (devices.get("metal") or {}).get("available"):
+        # Apple silicon: every local model runs on Metal, with no ROCm or NPU.
+        return Step(name, State.OK, f"{processor}, Metal GPU")
 
     gpus = devices.get("amd_gpu") or []
     families = [
@@ -610,6 +614,17 @@ def _service() -> Step:
             "logon task",
             State.WARN,
             "not registered -- the service only runs while a terminal is open",
+            "cos service install",
+        )
+    if MACOS:
+        # launchd has none of Task Scheduler's result codes, so the branches
+        # below would misread its exit status.
+        if current.status == "running":
+            return Step("logon task", State.OK, "running")
+        code = current.last_result
+        return Step(
+            "logon task", State.WARN,
+            "registered but not running" + (f" (last exit code {code})" if code else ""),
             "cos service install",
         )
     # Registered and disabled is worse than absent: it looks configured.

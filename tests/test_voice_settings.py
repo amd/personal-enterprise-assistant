@@ -22,8 +22,12 @@ must return.
 
 from __future__ import annotations
 
+import pytest
+
 from chief_of_staff.config import ModelSettings, Settings, Tag
 from chief_of_staff.models.catalogue import is_dispatchable
+
+pytestmark = pytest.mark.usefixtures("windows_speech_backends")
 
 # Verbatim from the issue's acceptance criterion and the spec's HTTP surface.
 FRESH_INSTALL = {

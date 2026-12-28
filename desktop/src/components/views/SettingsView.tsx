@@ -1,6 +1,7 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
+import { isMac } from "../../lib/platform";
 import { OpenServiceLog } from "../OpenServiceLog";
 import { SectionBrowser } from "../ui/SectionBrowser";
 import React, { useState } from "react";
@@ -179,12 +180,13 @@ function AppearanceSection() {
           >
             {TEXT_SCALE_OPTIONS.map((option) => (
               <option key={option} value={option}>
-                {option === 100 ? "100% (Windows setting)" : `${option}%`}
+                {option === 100 ? (isMac() ? "100% (default)" : "100% (Windows setting)") : `${option}%`}
               </option>
             ))}
           </select>
           <p className="mt-1 text-xs text-zinc-500 dark:text-ink-secondary">
-            Ctrl + and Ctrl - change it from anywhere in the app; Ctrl 0 resets.
+            {isMac() ? "⌘+ and ⌘- change it from anywhere in the app; ⌘0 resets."
+              : "Ctrl + and Ctrl - change it from anywhere in the app; Ctrl 0 resets."}
           </p>
         </SettingRow>
       </div>

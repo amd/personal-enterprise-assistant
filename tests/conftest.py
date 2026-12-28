@@ -30,6 +30,7 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import sys
 import threading
 import uuid
 from contextvars import ContextVar
@@ -37,6 +38,13 @@ from pathlib import Path
 
 import httpx
 import pytest
+from keyring.backend import KeyringBackend
+from keyring.errors import PasswordDeleteError
+
+if sys.platform == "darwin":
+    # Before anything imports `auth.secrets`, which would otherwise install the
+    # Keychain vault. Child processes inherit it too.
+    os.environ["PYTHON_KEYRING_BACKEND"] = "keyring.backends.null.Keyring"
 
 _live_lemonade_writer = ContextVar("live_lemonade_writer", default=None)
 _LOCAL_LEMONADE_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -323,6 +331,55 @@ def never_read_from_graph(monkeypatch):
     monkeypatch.setattr(
         "chief_of_staff.integrations.graph.client.GraphClient.request", refuse
     )
+
+
+class MemoryKeyring(KeyringBackend):
+    priority = 0.1  # never chosen by auto-detection over a real backend
+
+    def __init__(self) -> None:
+        super().__init__()
+        # What a developer's store already holds. Without a Lemonade key,
+        # `ensure_random` would mint one and trip the write guard below.
+        self.values = {("ChiefOfStaff", "lemonade.api_key"): "synthetic-lemonade-key"}
+
+    def get_password(self, service, username):
+        return self.values.get((service, username))
+
+    def set_password(self, service, username, password):
+        self.values[(service, username)] = password
+
+    def delete_password(self, service, username):
+        if self.values.pop((service, username), None) is None:
+            raise PasswordDeleteError(username)
+
+
+@pytest.fixture(autouse=True)
+def never_reach_the_real_keychain():
+    """Give each test an in-memory credential store on macOS.
+
+    Reading the real one can put a login-password dialog on the developer's
+    screen, so unlike on Windows even reads are not left alone.
+    """
+    if sys.platform != "darwin":
+        yield
+        return
+    import keyring
+
+    previous = keyring.get_keyring()
+    keyring.set_keyring(MemoryKeyring())
+    try:
+        yield
+    finally:
+        keyring.set_keyring(previous)
+
+
+@pytest.fixture
+def windows_speech_backends(monkeypatch):
+    """The backends Lemonade ships for Windows, on whatever runs the suite."""
+    for module in ("config", "models.activities", "api.routes.voice"):
+        monkeypatch.setattr(
+            f"chief_of_staff.{module}.WHISPERCPP_BACKENDS", ("rocm", "vulkan", "cpu")
+        )
 
 
 @pytest.fixture(autouse=True)

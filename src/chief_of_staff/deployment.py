@@ -7,11 +7,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
+
+from .platforms import local_app_data
 
 
 class ProfileError(ValueError):
@@ -337,25 +340,28 @@ def read_deployment(path: Path) -> DeploymentProfile:
 
 
 def _requires_installed_profile() -> bool:
-    if os.name != "nt":
-        return False
-    import winreg
+    if sys.platform == "win32":
+        import winreg
 
-    try:
-        with winreg.OpenKey(
-            winreg.HKEY_CURRENT_USER,
-            r"Software\AMD\ChiefOfStaff\Installer",
-            0,
-            winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
-        ) as key:
-            marker, kind = winreg.QueryValueEx(key, "DeploymentProfile")
-    except FileNotFoundError:
+        try:
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\AMD\ChiefOfStaff\Installer",
+                0,
+                winreg.KEY_READ | winreg.KEY_WOW64_64KEY,
+            ) as key:
+                marker, kind = winreg.QueryValueEx(key, "DeploymentProfile")
+        except FileNotFoundError:
+            return False
+        except OSError:
+            raise ProfileError("Cannot read installed deployment marker") from None
+        if kind != winreg.REG_DWORD or marker != 1:
+            raise ProfileError(
+                "Invalid installed deployment marker; repair the distribution MSI"
+            )
+        return True
+    else:
         return False
-    except OSError:
-        raise ProfileError("Cannot read installed deployment marker") from None
-    if kind != winreg.REG_DWORD or marker != 1:
-        raise ProfileError("Invalid installed deployment marker; repair the distribution MSI")
-    return True
 
 
 def load_deployment() -> DeploymentProfile:
@@ -365,8 +371,8 @@ def load_deployment() -> DeploymentProfile:
         if not path.is_absolute():
             raise ProfileError("COS_DEPLOYMENT_JSON must be an absolute file path")
         return read_deployment(path)
-    for variable in ("LOCALAPPDATA", "ProgramData"):
-        if directory := os.environ.get(variable):
+    for directory in (local_app_data(), os.environ.get("ProgramData")):
+        if directory:
             path = Path(directory) / "ChiefOfStaff" / "deployment.json"
             if path.exists():
                 return read_deployment(path)

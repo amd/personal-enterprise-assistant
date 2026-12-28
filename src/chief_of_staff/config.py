@@ -30,6 +30,8 @@ import tzlocal
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from .platforms import MACOS, local_app_data
+
 if TYPE_CHECKING:
     from .models.profile_routing import RoutingRuntime
 
@@ -342,9 +344,11 @@ class LemonadeSettings(BaseModel):
 
 
 # Everything Lemonade's `whispercpp` recipe can be asked for, minus the ones
-# this project will not use. `metal` is macOS-only and this is a Windows
-# application; `npu` is excluded on the evidence in `whispercpp_backend`.
-WHISPERCPP_BACKENDS = ("rocm", "vulkan", "cpu")
+# this project will not use. `metal` is the only one Lemonade ships for macOS;
+# `npu` is excluded on the evidence in `whispercpp_backend`.
+WHISPERCPP_BACKENDS = (
+    ("metal",) if MACOS else ("rocm", "vulkan", "cpu")
+)
 
 
 class VoiceSettings(BaseModel):
@@ -416,7 +420,7 @@ class VoiceSettings(BaseModel):
     # is right for this machine and is not a universal truth, and
     # `GET /voice/asr-models` reports what the running server says is
     # installed rather than assuming.
-    whispercpp_backend: str = "rocm"
+    whispercpp_backend: str = Field(default_factory=lambda: WHISPERCPP_BACKENDS[0])
 
     @field_validator("whispercpp_backend")
     @classmethod
@@ -617,7 +621,7 @@ def load_settings() -> Settings:
         path = Path(override)
         if not path.is_absolute() or not path.is_file():
             raise ValueError("COS_DEPLOYMENT_FILE must name an existing absolute file")
-    elif (local := os.environ.get("LOCALAPPDATA")) and (
+    elif (local := local_app_data()) and (
         path := Path(local) / "ChiefOfStaff" / "deployment.env"
     ).is_file():
         pass

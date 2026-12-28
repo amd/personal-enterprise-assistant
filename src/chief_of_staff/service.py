@@ -3,6 +3,8 @@
 
 """Running ``cos serve`` at logon, as a Windows Scheduled Task.
 
+On macOS the same four operations go to ``launch_agent``.
+
 The service is not an optional convenience. It holds the 7am schedule, and it
 is where the desktop shell gets its API token -- ``resolve_cos_binary`` in the
 Tauri host shells out to ``cos internal api-token`` and every view reads from
@@ -43,6 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .errors import ConfigError
+from .platforms import MACOS
 
 TASK_NAME = "ChiefOfStaff"
 
@@ -142,6 +145,8 @@ class ServiceState:
 
 def current_user() -> str:
     """``DOMAIN\\user``, the form a LogonTrigger's ``UserId`` expects."""
+    if MACOS:
+        return os.environ.get("USER", "")
     domain = os.environ.get("USERDOMAIN", "")
     user = os.environ.get("USERNAME", "")
     return f"{domain}\\{user}" if domain else user
@@ -154,6 +159,10 @@ def windowless_executable() -> Path:
     until the package is reinstalled, and that is a far more likely cause here
     than a broken environment.
     """
+    if MACOS:
+        from . import launch_agent
+
+        return launch_agent.executable()
     scripts = Path(sys.executable).resolve().parent
     candidate = scripts / "cosw.exe"
     if candidate.is_file():
@@ -210,6 +219,10 @@ def task_xml(command: Path | str, *, user: str | None = None) -> str:
 
 def install(executable: Path | None = None) -> Path:
     """Register (or replace) the logon task. Returns the command it will run."""
+    if MACOS:
+        from . import launch_agent
+
+        return launch_agent.install(executable)
     command = executable or windowless_executable()
     xml = task_xml(command)
     # schtasks reads the file as UTF-16 when the declaration says so, and
@@ -231,6 +244,10 @@ def install(executable: Path | None = None) -> Path:
 
 def remove() -> bool:
     """Delete the task. False when there was nothing to delete."""
+    if MACOS:
+        from . import launch_agent
+
+        return launch_agent.remove()
     result = _schtasks("/Delete", "/TN", TASK_NAME, "/F")
     return result.returncode == 0
 
@@ -244,6 +261,11 @@ def state() -> ServiceState:
     than as absent. Reporting "not registered" because a label was translated
     would send someone to re-register a task that is already there.
     """
+    if MACOS:
+        from . import launch_agent
+
+        registered, status, command, code = launch_agent.state()
+        return ServiceState(registered, status=status, command=command, last_result=code)
     result = _schtasks("/Query", "/TN", TASK_NAME, "/FO", "LIST", "/V")
     if result.returncode != 0:
         return ServiceState(registered=False, detail=(result.stderr or "").strip()[:120])

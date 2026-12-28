@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from ..config import DEFAULT_LOCAL_MODEL, ModelSpec, Provider, Tag
+from ..config import DEFAULT_LOCAL_MODEL, WHISPERCPP_BACKENDS, ModelSpec, Provider, Tag
 from ..errors import AssignmentRejected, UpstreamError
 from .dictation import cleanup_parameters
 from .lemonade import StatusBudget, StatusBudgetExhausted
@@ -362,9 +362,9 @@ class ModelActivities:
                         f"{resident.get('model_name')} from its exclusive NPU slot. "
                         "Finish that consumer or choose a compatible GPU/CPU assignment."
                     )
-        if recipe == "whispercpp" and requirement.load_options.get("whispercpp_backend") not in {
-            "rocm", "vulkan", "cpu"
-        }:
+        if recipe == "whispercpp" and (
+            requirement.load_options.get("whispercpp_backend") not in WHISPERCPP_BACKENDS
+        ):
             raise PreparationError("Speech preparation requires an explicit GPU/CPU backend.")
         if requirement.label == "embedding" and recipe not in {"llamacpp", "flm"}:
             raise PreparationError(

@@ -602,7 +602,7 @@ def lemonade_embed_setup() -> None:
         console.print("[red]No reachable Lemonade.[/red] Start one first.")
         raise typer.Exit(1)
     if not bundle.cli.exists():
-        console.print(f"[red]No lemonade.exe at {bundle.cli}.[/red] Run `cos lemonade bootstrap`.")
+        console.print(f"[red]No Lemonade CLI at {bundle.cli}.[/red] Run `cos lemonade bootstrap`.")
         raise typer.Exit(1)
 
     model = settings.models.embedding_model
@@ -809,7 +809,7 @@ def lemonade_capacity_setup(
         console.print("[red]No reachable Lemonade.[/red] Start one first.")
         raise typer.Exit(1)
     if not bundle.cli.exists():
-        console.print(f"[red]No lemonade.exe at {bundle.cli}.[/red] Run `cos lemonade bootstrap`.")
+        console.print(f"[red]No Lemonade CLI at {bundle.cli}.[/red] Run `cos lemonade bootstrap`.")
         raise typer.Exit(1)
 
     args = [
@@ -873,7 +873,7 @@ def lemonade_context_setup(
         console.print("[red]No reachable Lemonade.[/red] Start one first.")
         raise typer.Exit(1)
     if not bundle.cli.exists():
-        console.print(f"[red]No lemonade.exe at {bundle.cli}.[/red] Run `cos lemonade bootstrap`.")
+        console.print(f"[red]No Lemonade CLI at {bundle.cli}.[/red] Run `cos lemonade bootstrap`.")
         raise typer.Exit(1)
 
     args = [
@@ -2760,6 +2760,7 @@ def service_install() -> None:
     """
     from . import service
     from .errors import ConfigError
+    from .platforms import MACOS
 
     try:
         command = service.install()
@@ -2772,6 +2773,9 @@ def service_install() -> None:
         f"for {service.current_user()}."
     )
     console.print(f"  runs {command} serve at logon, with no console window")
+    if MACOS:
+        console.print("It is running now, and starts again at each login.")
+        return
     console.print(
         "It is not running yet -- it starts at the next logon, or now with "
         f"[cyan]schtasks /Run /TN {service.TASK_NAME}[/cyan]."

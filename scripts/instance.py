@@ -16,13 +16,14 @@ things, all of which are hardcoded rather than configurable:
   reads like a Tauri failure.
 * ``desktop/src-tauri/tauri.conf.json`` -- ``build.devUrl`` must match that
   port, and the window ``title`` is the only way to tell two instances apart
-  on screen.
+  on screen. ``tauri.macos.conf.json`` replaces the window list on macOS, so it
+  carries the same title.
 
 Instances are named for Greek letters in order -- Alpha, Beta, Gamma -- and
 this script takes the first name not already claimed by a sibling worktree.
 
 **These edits are environment, not product, and must never be committed.**
-The script marks the three files ``--skip-worktree`` so an absent-minded
+The script marks these files ``--skip-worktree`` so an absent-minded
 ``git add -A`` cannot pick them up. To change a window title *as a product
 change*, run ``--release`` first, make the edit, and commit it.
 
@@ -56,7 +57,9 @@ ROOT = Path(__file__).resolve().parents[1]
 API_TS = ROOT / "desktop" / "src" / "lib" / "api.ts"
 VITE_TS = ROOT / "desktop" / "vite.config.ts"
 TAURI_JSON = ROOT / "desktop" / "src-tauri" / "tauri.conf.json"
-MANAGED = (API_TS, VITE_TS, TAURI_JSON)
+TAURI_MACOS_JSON = TAURI_JSON.with_name("tauri.macos.conf.json")
+MANAGED = (API_TS, VITE_TS, TAURI_JSON, TAURI_MACOS_JSON)
+COS = ".venv/Scripts/cos.exe" if sys.platform == "win32" else ".venv/bin/cos"
 
 TITLE_RE = re.compile(
     r'"title"\s*:\s*"(?P<product>Personal Enterprise Assistant|Chief of Staff)'
@@ -169,6 +172,10 @@ def apply(name: str, backend: int, vite: int) -> None:
     conf = TITLE_RE.sub(rf'"title": "\g<product> - {name}"', conf, count=1)
     TAURI_JSON.write_text(conf, encoding="utf-8")
 
+    macos = TAURI_MACOS_JSON.read_text(encoding="utf-8")
+    macos = TITLE_RE.sub(rf'"title": "\g<product> - {name}"', macos, count=1)
+    TAURI_MACOS_JSON.write_text(macos, encoding="utf-8")
+
     skip_worktree(True)
 
 
@@ -200,7 +207,7 @@ def status() -> None:
     print("launch backend with BOTH -- the second is not optional:")
     print(
         f"  COS_API_PORT={backend_port()} COS_DEV_VITE_PORT={vite_port()}"
-        " .venv/Scripts/cos.exe serve"
+        f" {COS} serve"
     )
     print("  (without COS_DEV_VITE_PORT the backend admits only Vite 1420 and")
     print("   rejects this instance's own UI with 400 Disallowed CORS origin)")
@@ -251,7 +258,7 @@ def main() -> int:
     if args.apply:
         apply(name, backend, vite)
         print(f"This worktree is now {name}: backend {backend}, Vite {vite}.")
-        print("The three edited files are held from commits; --release to change one.")
+        print("The edited files are held from commits; --release to change one.")
     else:
         print(f"Would claim {name}: backend {backend}, Vite {vite}.  Re-run with --apply.")
     return 0

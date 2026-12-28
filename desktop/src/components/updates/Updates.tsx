@@ -4,6 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isMac } from "../../lib/platform";
 import { check as checkUpdate } from "@tauri-apps/plugin-updater";
 import type { Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
@@ -34,7 +35,7 @@ function ReleasesLink() {
   }}>Download the MSI from Releases</a>;
 }
 
-export function UpdateProvider({ children, enabled = isTauri() && !import.meta.env.DEV,
+export function UpdateProvider({ children, enabled = isTauri() && !import.meta.env.DEV && !isMac(),
   startupDelayMs = 5000 }: { children: ReactNode; enabled?: boolean; startupDelayMs?: number }) {
   const [state, setState] = useState<State>({ phase: "idle", message: "" });
   const [deferred, setDeferred] = useState(false);
@@ -108,6 +109,8 @@ const button = "rounded-md border border-zinc-300 dark:border-control px-3 py-1.
 export function UpdateControls() {
   const updates = useContext(Context);
   if (!updates) return null;
+  // There is no signed macOS update feed yet, so the shell loads no updater.
+  if (isMac()) return <p className="mt-4 text-xs">This Mac app does not update itself. Install a newer version over it when one is available.</p>;
   if (!updates.enabled) return <p className="mt-4 text-xs">Updates are available in the installed app.</p>;
   const busy = updates.phase === "checking" || updates.phase === "installing";
   return <div className="mt-4 space-y-3">

@@ -19,7 +19,7 @@ import pytest
 from chief_of_staff.config import LemonadeSettings
 from chief_of_staff.errors import ConfigError
 from chief_of_staff.models import lemonade as module
-from chief_of_staff.models.lemonade import Bundle, BundleSource
+from chief_of_staff.models.lemonade import EXE_SUFFIX, Bundle, BundleSource, embeddable_asset
 
 
 class TestBundleSource:
@@ -34,7 +34,7 @@ class TestBundleSource:
     def test_a_version_alone_derives_the_public_url_for_it(self):
         source = BundleSource.from_settings(LemonadeSettings(bundle_version="2030.1.2"))
         assert source.version == "2030.1.2"
-        assert source.url.endswith("/v2030.1.2/lemonade-embeddable-2030.1.2-windows-x64.zip")
+        assert source.url.endswith(f"/v2030.1.2/{embeddable_asset('2030.1.2')}")
 
     def test_an_explicit_url_is_used_verbatim(self):
         """The patched build does not live at a github.com path, so the URL
@@ -108,7 +108,7 @@ class TestChecksum:
         (tmp_path / "_embeddable.zip").write_bytes(b"truncated")
         calls: list = []
         stream_bytes(monkeypatch, b"whole", calls=calls)
-        bundle = Bundle(tmp_path, BundleSource(sha256="0" * 64))
+        bundle = Bundle(tmp_path, BundleSource(url="https://x.test/l.zip", sha256="0" * 64))
         with pytest.raises(ConfigError):
             bundle.download()
         assert calls == [], "a cached archive should be checked, not re-fetched"
@@ -231,8 +231,8 @@ class TestStagingFromALocalArchive:
 
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, "w") as zf:
-            zf.writestr("lemonade-embeddable-x/lemond.exe", "binary")
-            zf.writestr("lemonade-embeddable-x/lemonade.exe", "binary")
+            zf.writestr(f"lemonade-embeddable-x/lemond{EXE_SUFFIX}", "binary")
+            zf.writestr(f"lemonade-embeddable-x/lemonade{EXE_SUFFIX}", "binary")
             zf.writestr("lemonade-embeddable-x/resources/defaults.json", "{}")
         archive = tmp_path / "sidecar.zip"
         archive.write_bytes(buffer.getvalue())
