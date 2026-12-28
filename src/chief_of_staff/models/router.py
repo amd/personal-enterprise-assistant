@@ -375,10 +375,10 @@ class ModelRouter:
         endpoint = self._default_endpoint() if not host else None
         base = (host or (endpoint.base_url if endpoint else self._base_url)).rstrip("/")
         if self._prepare_models:
-            from .activities import ModelRequirement, activities_for
+            from .activities import activities_for, embedding_requirement
 
             activities_for(base, api_key=self._api_key).wait(
-                ModelRequirement(self._settings.embedding_model, "embedding"),
+                embedding_requirement(self._settings.embedding_model),
                 timeout=self._timeout,
                 on_transport_failure=(
                     (lambda _: self._handle_endpoint_failure(endpoint))

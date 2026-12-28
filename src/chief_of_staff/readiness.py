@@ -523,6 +523,11 @@ def _loaded_model_capacity(settings: Settings) -> Step:
     name = "model capacity"
     remedy = "cos lemonade capacity-setup"
     config_path = Path.home() / ".config" / "lemonade" / "config.json"
+    if MACOS:
+        # `lemond` writes to the folder it is started with: our staged bundle.
+        from .api.paths import bundle_root
+
+        config_path = bundle_root() / "config.json"
     if not config_path.exists():
         return Step(name, State.WARN, "cannot check, no Lemonade config found yet", remedy)
 

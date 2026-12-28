@@ -2498,6 +2498,7 @@ def serve(
     import platform
     import sys
 
+    from . import first_launch
     from .api.app import create_app
     from .api.security import ensure_token
     from .logs import FORMAT as LOG_FORMAT
@@ -2552,6 +2553,7 @@ def serve(
     # Deliberately not inside `api.create_app`: every other caller of that is a
     # test with its own fixture control over the database, and a factory that
     # silently migrated would take that away.
+    first_launch.back_up_database(settings)
     applied = migrate(get_connection(settings.db_path))
     if applied:
         logging.getLogger(__name__).info(
@@ -2590,6 +2592,7 @@ def serve(
 
     import uvicorn
 
+    first_launch.register_login_agent(settings)
     api = create_app(settings, with_scheduler=scheduler)
     config = uvicorn.Config(
         api,

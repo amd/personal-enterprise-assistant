@@ -12,7 +12,7 @@ Reading this from the install package? The other guides it links to are in the
 
 You need:
 
-- **Windows 11.**
+- **Windows 11**, or a **Mac with Apple silicon and macOS 26** or later.
 - **A work or school Microsoft account** if you plan to connect Microsoft.
 - **About 8 GB of free space** for the local models, which download the first time
   they're used.
@@ -62,6 +62,20 @@ to reconnect any accounts that used those credentials. In-app updates keep your
 data and credentials automatically. When you reopen the same MSI,
 choose **Reinstall** to replace the program files in one run. **Remove** finishes
 with the application uninstalled. Both choices offer the same optional reset.
+
+## Install on a Mac
+
+1. Open the disk image and drag **Personal Enterprise Assistant** to **Applications**.
+2. Open it from Applications. This preview is not notarized by Apple, so macOS blocks the first launch. Open **System Settings → Privacy & Security**, scroll to the message about Personal Enterprise Assistant and choose **Open Anyway**.
+3. Continue with [Connect your accounts](#2-connect-your-accounts).
+
+There is nothing else to set up. On its first launch the app starts its background service and the included Lemonade model server. Local models run on the Mac's GPU and download when they are first needed. The service also starts when you log in, so the 7am briefing is ready. macOS lists it under **System Settings → General → Login Items & Extensions**, where you can turn it off.
+
+**To update,** quit the app, then drag the new version to Applications and replace the old one. The Mac app does not check for updates itself. Your data, sign-ins and models are kept, and the database is backed up before it changes.
+
+**To uninstall,** choose **Stop backend** in **Settings**, quit the app and drag it to the Trash. Your data stays in `~/.local/share/ChiefOfStaff`. Delete that folder to remove your tasks, sign-ins and downloaded models.
+
+Everywhere else in these guides, `%LOCALAPPDATA%\ChiefOfStaff` is `~/.local/share/ChiefOfStaff` on a Mac.
 
 ## 2. Connect your accounts
 
@@ -175,7 +189,8 @@ cloud models to the jobs you want to run remotely. Dictation uses local speech r
   task context to the configured provider. Public web search sends the search query
   through the configured gateway. Approving a calendar change sends it to Outlook.
 - Sign-ins and keys are kept in Windows Credential Manager or in a file encrypted to
-  your Windows account. They are never stored in the database, a config file or a log.
+  your Windows account. On a Mac they are in an encrypted file whose key is in your
+  login keychain. They are never stored in the database, a config file or a log.
 
 **Giving the PC to someone else?** Run `cos auth signout --all` in PowerShell to remove
 every sign-in and key. Then delete the `%LOCALAPPDATA%\ChiefOfStaff` folder, which holds

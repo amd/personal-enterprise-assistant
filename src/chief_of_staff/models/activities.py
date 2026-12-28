@@ -21,6 +21,7 @@ import httpx
 
 from ..config import DEFAULT_LOCAL_MODEL, WHISPERCPP_BACKENDS, ModelSpec, Provider, Tag
 from ..errors import AssignmentRejected, UpstreamError
+from ..platforms import MACOS
 from .dictation import cleanup_parameters
 from .lemonade import StatusBudget, StatusBudgetExhausted
 
@@ -49,6 +50,18 @@ def job_requirement(
         model, "chat", cloud=spec.provider is Provider.CLOUD, load_options=options,
         non_thinking=tag is Tag.DICTATE,
     )
+
+
+def embedding_requirement(model: str) -> ModelRequirement:
+    """On Windows the installer saves the larger batch once, with
+    `cos lemonade embed-setup`. A Mac has no installer, so each load asks for it.
+    """
+    from ..search.indexer import EMBED_BATCH
+
+    options = {
+        "llamacpp_args": f"-b {EMBED_BATCH} -ub {EMBED_BATCH}", "save_options": True,
+    } if MACOS else {}
+    return ModelRequirement(model, "embedding", load_options=options)
 
 
 class PreparationError(Exception):
@@ -328,6 +341,10 @@ class ModelActivities:
                     actual = options.get(key)
                     if key == "ctx_size":
                         if not isinstance(actual, int) or actual < wanted:
+                            return False
+                    elif key == "llamacpp_args":
+                        # Lemonade reports ours with its own arguments appended.
+                        if str(wanted) not in str(actual):
                             return False
                     elif key != "save_options" and actual != wanted:
                         return False
