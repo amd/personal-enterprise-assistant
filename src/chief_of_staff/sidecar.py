@@ -170,9 +170,13 @@ def start_in_background(supervisor: LemonadeSupervisor, settings: Settings) -> t
     """
 
     def run() -> None:
+        if first_launch.packaged():
+            try:
+                first_launch.stage_lemonade(supervisor.bundle, settings)
+            except Exception as exc:
+                # An earlier copy, or a Lemonade already running, may still work.
+                failure("lemonade.staging_failed", exc)
         try:
-            if first_launch.packaged():
-                first_launch.stage_lemonade(supervisor.bundle)
             status = supervisor.start()
         except Exception as exc:
             failure("lemonade.autostart_failed", exc)

@@ -232,17 +232,30 @@ class KeychainVault(KeyringBackend):
             return self._unreadable(path, "no key for it in the Keychain")
         if not blob.startswith(_MAGIC):
             return self._unreadable(path, "not a vault file")
+        secrets = self._decrypt(space.key, service, blob)
+        if secrets is None:
+            # Another process may have replaced the key since we cached it.
+            current = self._keystore.get(service)
+            if current is not None and current != space.key:
+                space.key = current
+                secrets = self._decrypt(current, service, blob)
+        if secrets is None:
+            return self._unreadable(path, "it does not decrypt with the Keychain's key")
+        return secrets
+
+    @staticmethod
+    def _decrypt(key: bytes, service: str, blob: bytes) -> dict[str, str] | None:
         from cryptography.exceptions import InvalidTag
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
         body = blob[len(_MAGIC):]
         try:
-            stored = json.loads(AESGCM(space.key).decrypt(
+            stored = json.loads(AESGCM(key).decrypt(
                 body[:_NONCE_BYTES], body[_NONCE_BYTES:], service.encode()
             ))["secrets"]
             return {str(name): str(value) for name, value in stored.items()}
         except (InvalidTag, ValueError, KeyError, TypeError, AttributeError):
-            return self._unreadable(path, "it does not decrypt with the Keychain's key")
+            return None
 
     @staticmethod
     def _unreadable(path: Path, why: str) -> dict[str, str]:

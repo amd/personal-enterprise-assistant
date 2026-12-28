@@ -3,15 +3,16 @@
 
 //! What the Windows installer does to a running service, done at launch on macOS.
 //!
-//! Replacing the app in Applications leaves the previous version's service
+//! Replacing the app in Applications leaves the previous copy's service
 //! running, out of files that no longer exist. The new app stops it and lets
 //! the normal startup path start its own.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
-use std::path::PathBuf;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(3);
 const STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -25,7 +26,8 @@ pub fn login_agent_registered() -> bool {
     })
 }
 
-/// Stop a service of another version. True once the port is free again.
+/// Stop a service of another version, or one started before this copy of the same
+/// version was installed. True once the port is free again.
 pub fn stop_outdated(port: u16) -> bool {
     let bundled = std::env::current_exe()
         .ok()
@@ -33,7 +35,7 @@ pub fn stop_outdated(port: u16) -> bool {
     let (Some(binary), Some(running)) = (bundled, running_version(port)) else {
         return false;
     };
-    if running == env!("CARGO_PKG_VERSION") {
+    if running == env!("CARGO_PKG_VERSION") && !predates_install(&binary) {
         return false;
     }
     super::diagnostics::record(
@@ -53,6 +55,37 @@ pub fn stop_outdated(port: u16) -> bool {
         std::thread::sleep(Duration::from_millis(200));
     }
     true
+}
+
+/// Whether a service at this path started before the file now there was installed.
+fn predates_install(binary: &Path) -> bool {
+    let Ok(file) = std::fs::metadata(binary) else {
+        return false;
+    };
+    let Ok(listing) = Command::new("/bin/ps").args(["-axo", "etime=,command="]).output() else {
+        return false;
+    };
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_secs());
+    // When the file's status changed: a copy keeps the build's modification time.
+    let installed = now.saturating_sub(u64::try_from(file.ctime()).unwrap_or(0));
+    service_age(&String::from_utf8_lossy(&listing.stdout), binary).is_some_and(|age| age > installed)
+}
+
+/// Seconds the longest-running `<binary> serve` has run, from `ps`'s `[[dd-]hh:]mm:ss`.
+fn service_age(listing: &str, binary: &Path) -> Option<u64> {
+    let service = format!("{} serve", binary.display());
+    listing
+        .lines()
+        .filter_map(|line| line.trim_start().split_once(' '))
+        .filter(|(_, command)| command.trim_start().starts_with(&service))
+        .filter_map(|(elapsed, _)| {
+            let (days, clock) = elapsed.split_once('-').unwrap_or(("0", elapsed));
+            let seconds = clock
+                .split(':')
+                .try_fold(0, |total, part| Some(total * 60 + part.parse::<u64>().ok()?))?;
+            Some(days.parse::<u64>().ok()? * 86_400 + seconds)
+        })
+        .max()
 }
 
 fn running_version(port: u16) -> Option<String> {
@@ -91,6 +124,16 @@ mod tests {
         });
         assert_eq!(running_version(port).as_deref(), Some("0.3.9"));
         server.join().unwrap();
+    }
+
+    #[test]
+    fn reads_how_long_this_copy_s_service_has_run() {
+        let binary = Path::new("/Applications/A B.app/backend/cos");
+        let listing = "   00:05 /other/cos serve\n\
+                       01-02:03:04 /Applications/A B.app/backend/cos serve\n\
+                          09:59 /Applications/A B.app/backend/cos internal api-token\n";
+        assert_eq!(service_age(listing, binary), Some(93_784));
+        assert_eq!(service_age("   00:05 /other/cos serve\n", binary), None);
     }
 
     #[test]

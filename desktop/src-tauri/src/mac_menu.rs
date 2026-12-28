@@ -5,7 +5,8 @@
 //!
 //! Tauri's default menu quits through `terminate:`, which never raises
 //! `CloseRequested`, so Command-Q would skip "stop the backend when I close the
-//! app". Quit is our own item here and shares the window's close path. The Edit
+//! app". Quit is our own item here and shares the window's close path, which can
+//! report a failure. The Dock's Quit is handled as the app exits. The Edit
 //! menu is what makes Command-C and Command-V work in the webview.
 
 use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
