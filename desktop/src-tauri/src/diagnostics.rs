@@ -20,7 +20,18 @@ static LOG: OnceLock<Mutex<PathBuf>> = OnceLock::new();
 pub(crate) fn data_dir() -> Option<PathBuf> {
     std::env::var_os("COS_DATA_DIR")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("ChiefOfStaff")))
+        .or_else(|| local_app_data().map(|p| p.join("ChiefOfStaff")))
+}
+
+/// Matches `platforms.local_app_data` in Python: both sides must name one directory.
+fn local_app_data() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("LOCALAPPDATA") {
+        return Some(PathBuf::from(path));
+    }
+    if cfg!(target_os = "macos") {
+        return std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"));
+    }
+    None
 }
 
 /// `COS_VERBOSE` levels (0 off, 1-3 on) are parsed the same way as Python's

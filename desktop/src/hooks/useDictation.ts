@@ -1,6 +1,7 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
+import { isMac } from "../lib/platform";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
 import { Recorder } from "../lib/dictation";
@@ -27,7 +28,7 @@ async function openMicrophone(candidate: Session): Promise<void> {
         detach = () => candidate.abort.signal.removeEventListener("abort", abort);
         timeout = setTimeout(() => {
           candidate.recorder.discard();
-          reject(new Error("Microphone did not respond. Check Windows microphone privacy permissions and your input device, then try again."));
+          reject(new Error(`Microphone did not respond. Check ${isMac() ? "macOS" : "Windows"} microphone privacy permissions and your input device, then try again.`));
         }, 8_000);
       }),
     ]);

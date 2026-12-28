@@ -23,6 +23,7 @@ from uuid import uuid4
 
 from . import __version__
 from .diagnostic_file import append_raw
+from .platforms import local_app_data
 
 _logger = logging.getLogger("cos.diagnostics")
 _logger.propagate = False
@@ -122,7 +123,7 @@ def enabled() -> bool:
 
 def _data_dir() -> Path:
     root = os.environ.get("COS_DATA_DIR")
-    return Path(root) if root else Path(os.environ.get("LOCALAPPDATA", ".")) / "ChiefOfStaff"
+    return Path(root) if root else Path(local_app_data() or ".") / "ChiefOfStaff"
 
 
 current_run_id: ContextVar[str] = ContextVar("current_run_id", default="")

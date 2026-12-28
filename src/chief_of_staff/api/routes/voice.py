@@ -280,8 +280,7 @@ def whispercpp_backends(base_url: str, *, api_key: str | None) -> dict[str, str]
 
     ``npu`` is dropped on the way out rather than passed through. A UI built
     from this is a picker, and offering a backend we will never ask for is
-    how it gets chosen. `metal` goes with it: macOS, reported here as
-    ``unsupported``.
+    how it gets chosen. So are backends for another platform.
     """
     response = httpx.get(
         f"{base_url}/api/v1/system-info", headers=_headers(api_key), timeout=30.0

@@ -24,9 +24,11 @@
 mod backend_control;
 mod diagnostics;
 mod documents;
+#[cfg(target_os = "macos")]
+mod mac_menu;
 mod text_scale;
 mod update_route;
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 mod voice;
 
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
@@ -89,9 +91,11 @@ fn dev_venv_path() -> PathBuf {
         .join("..")
         .join("..")
         .join(".venv")
-        .join("Scripts")
-        .join("cos.exe")
+        .join(if cfg!(windows) { "Scripts" } else { "bin" })
+        .join(COS_NAME)
 }
+
+const COS_NAME: &str = if cfg!(windows) { "cos.exe" } else { "cos" };
 
 pub(crate) fn resolve_cos_binary() -> PathBuf {
     if let Ok(over_ride) = std::env::var("COS_BIN") {
@@ -153,7 +157,14 @@ pub(crate) fn resolve_cos_binary() -> PathBuf {
 }
 
 fn colocated_backend(executable: &Path) -> Option<PathBuf> {
-    let binary = executable.parent()?.join("backend").join("cos.exe");
+    let directory = executable.parent()?;
+    // A macOS bundle keeps the shell in Contents/MacOS and its data beside it.
+    let directory = if cfg!(target_os = "macos") {
+        directory.parent()?.join("Resources")
+    } else {
+        directory.to_path_buf()
+    };
+    let binary = directory.join("backend").join(COS_NAME);
     binary.is_file().then_some(binary)
 }
 
@@ -376,10 +387,9 @@ fn fetch_token_blocking() -> Result<String, String> {
             }),
         );
         format!(
-            "Could not run {}: {e}. Looked for an installed `cos` under \
-             %LOCALAPPDATA%\\ChiefOfStaff\\runtime\\Scripts, then on PATH. \
-             If it's installed somewhere else, set COS_BIN to the full path \
-             to cos.exe.",
+            "Could not run {}: {e}. Looked for the installed backend, then \
+             for `cos` on PATH. If it's installed somewhere else, set COS_BIN \
+             to its full path.",
             binary.display()
         )
     })?;
@@ -483,7 +493,7 @@ fn size_main_window(app: &tauri::AppHandle) {
 pub fn run() {
     diagnostics::init();
     // Before the builder rather than inside `.setup`, and deliberately so. The
-    // only `.setup` in this file is on the `#[cfg(windows)]` branch below;
+    // only `.setup` in this file is on the Windows and macOS branch below;
     // adding a second one to the other branch is the exact drift the
     // `invoke_handler` comment warns about, and chaining one on the *shared*
     // builder is worse -- the windows branch's `.setup` would silently replace
@@ -525,8 +535,10 @@ pub fn run() {
             );
         });
     // Only packaged builds carry the signed update feed and its public key.
+    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut context = tauri::generate_context!();
-    if !tauri::is_dev() {
+    // macOS has no such feed yet, and the plugin cannot start without one.
+    if !tauri::is_dev() && !cfg!(target_os = "macos") {
         #[cfg(windows)]
         update_route::configure(&mut context);
         let updater = tauri_plugin_updater::Builder::new().default_version_comparator(
@@ -547,7 +559,7 @@ pub fn run() {
     // One `invoke_handler` call per build, not two. The second would silently
     // replace the first rather than adding to it, which would take
     // `get_api_token` away and leave the frontend unable to authenticate.
-    #[cfg(not(windows))]
+    #[cfg(not(any(windows, target_os = "macos")))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         get_api_token,
         backend_control::backend_controls,
@@ -562,11 +574,16 @@ pub fn run() {
         update_route::update_releases_page
     ]);
 
-    #[cfg(windows)]
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(mac_menu::build)
+        .on_menu_event(|app, event| mac_menu::on_event(app, event.id().as_ref()));
+
+    #[cfg(any(windows, target_os = "macos"))]
     let builder = builder
         // Only our main webview receives microphone permission. Windows
-        // privacy controls still gate access; all other permissions keep
-        // WebView2's default behavior.
+        // and macOS privacy controls still gate access; all other permissions
+        // keep the webview's default behavior.
         .on_permission_request(|webview, kind| {
             use tauri::webview::{PermissionKind, PermissionResponse};
             if kind == PermissionKind::Microphone && webview.label() == MAIN_LABEL {
@@ -600,8 +617,14 @@ pub fn run() {
         });
 
     builder
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Exit = _event {
+                backend_control::stop_at_exit(_app);
+            }
+        });
 }
 
 #[cfg(test)]
@@ -717,6 +740,23 @@ mod tests {
         std::fs::remove_dir_all(&tmp).ok();
 
         assert_eq!(resolved, cos_exe);
+    }
+
+    #[test]
+    fn finds_the_backend_shipped_with_the_app() {
+        let root = std::env::temp_dir().join(format!("cos-test-bundle-{}", std::process::id()));
+        let (shell, data) = if cfg!(target_os = "macos") {
+            (root.join("Contents/MacOS"), root.join("Contents/Resources"))
+        } else {
+            (root.clone(), root.clone())
+        };
+        let binary = data.join("backend").join(COS_NAME);
+        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        assert_eq!(colocated_backend(&shell.join("desktop")), None);
+        std::fs::write(&binary, b"").unwrap();
+        let found = colocated_backend(&shell.join("desktop"));
+        std::fs::remove_dir_all(&root).ok();
+        assert_eq!(found, Some(binary));
     }
 
     #[test]

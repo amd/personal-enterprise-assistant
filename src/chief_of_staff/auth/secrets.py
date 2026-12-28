@@ -24,6 +24,10 @@ directory. DPAPI keys the ciphertext to the current Windows user account, which
 is the same trust boundary Credential Manager uses -- another user on the same
 machine cannot decrypt it, and neither can the file alone if copied elsewhere.
 Callers see one API and never choose.
+
+**macOS has no size cap**, so everything goes through keyring there. Its native
+backend asks for the login password once per secret after an app update, so
+``keychain_vault`` replaces it.
 """
 
 from __future__ import annotations
@@ -37,11 +41,27 @@ from typing import Any
 import keyring
 from keyring.errors import KeyringError
 
+from ..platforms import MACOS
+
 SERVICE = "ChiefOfStaff"
+
+
+def service_name() -> str:
+    """The credential namespace. ``COS_SECRET_SERVICE`` isolates a second
+    instance, which ``COS_DATA_DIR`` alone does not."""
+    return os.environ.get("COS_SECRET_SERVICE") or SERVICE
+
 
 # Credential Manager's blob cap is 2560 bytes; keyring encodes UTF-16, and the
 # username and target name share the budget. 1000 characters keeps a safe margin.
 KEYRING_MAX_CHARS = 1000
+KEYRING_CAPPED = not MACOS
+
+# `PYTHON_KEYRING_BACKEND` still wins, so a run can choose another backend.
+if MACOS and not os.environ.get("PYTHON_KEYRING_BACKEND"):
+    from .keychain_vault import KeychainVault
+
+    keyring.set_keyring(KeychainVault())
 
 
 def _vault_dir() -> Path:
@@ -67,8 +87,8 @@ class SecretStore:
     Manager; large ones are DPAPI-encrypted on disk. See the module docstring.
     """
 
-    def __init__(self, service: str = SERVICE) -> None:
-        self._service = service
+    def __init__(self, service: str | None = None) -> None:
+        self._service = service or service_name()
 
     # ---- large-value backend --------------------------------------------
 
@@ -90,6 +110,8 @@ class SecretStore:
         tmp.replace(path)  # atomic; never leaves a half-written credential
 
     def _vault_get(self, key: str) -> str | None:
+        if not KEYRING_CAPPED:
+            return None
         path = self._vault_path(key)
         if not path.is_file():
             return None
@@ -117,6 +139,9 @@ class SecretStore:
 
     def set(self, key: str, value: str) -> None:
         """Store a secret, choosing a backend by size."""
+        if not KEYRING_CAPPED:
+            keyring.set_password(self._service, key, value)
+            return
         if len(value) <= KEYRING_MAX_CHARS:
             keyring.set_password(self._service, key, value)
             # A previous large value under the same key would otherwise shadow
@@ -143,7 +168,8 @@ class SecretStore:
             keyring.delete_password(self._service, key)
         except keyring.errors.PasswordDeleteError:
             pass
-        self._vault_path(key).unlink(missing_ok=True)
+        if KEYRING_CAPPED:
+            self._vault_path(key).unlink(missing_ok=True)
 
     def has(self, key: str) -> bool:
         return self.get(key) is not None
@@ -174,6 +200,10 @@ class SecretStore:
         if existing:
             return existing
         value = _secrets.token_urlsafe(nbytes)
+        # Atomic across processes where the backend offers it; see `KeychainVault`.
+        setdefault = getattr(keyring.get_keyring(), "setdefault", None)
+        if setdefault is not None:
+            return str(setdefault(self._service, key, value))
         self.set(key, value)
         return value
 

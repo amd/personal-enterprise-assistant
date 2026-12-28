@@ -402,6 +402,7 @@ version = "0.4.1"
 source = { editable = "." }
 dependencies = [
     { name = "apscheduler" },
+    { name = "cryptography", marker = "sys_platform == 'darwin'" },
     { name = "deepagents" },
     { name = "fastapi" },
     { name = "httpx" },
@@ -450,6 +451,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "apscheduler", specifier = ">=3.10,<4" },
+    { name = "cryptography", marker = "sys_platform == 'darwin'", specifier = ">=44" },
     { name = "deepagents", specifier = ">=0.7.17,<0.8" },
     { name = "fastapi", specifier = ">=0.118" },
     { name = "freezegun", marker = "extra == 'dev'", specifier = ">=1.5" },

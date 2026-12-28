@@ -355,12 +355,19 @@ class TestChatContextStep:
 
 
 class TestServiceStep:
+    @pytest.fixture(autouse=True)
+    def on_windows(self, monkeypatch):
+        """Task Scheduler. `test_macos_runtime.py` covers launchd."""
+        monkeypatch.setattr("chief_of_staff.service.MACOS", False)
+        monkeypatch.setattr(readiness, "MACOS", False)
+
     def test_an_unregistered_task_warns_without_blocking(self, monkeypatch):
         """Someone running `cos serve` in a terminal has a working install.
         What they lack is a briefing on a morning they forgot."""
         from chief_of_staff import service
 
         monkeypatch.setattr(service, "state", lambda: service.ServiceState(registered=False))
+        monkeypatch.setattr(service, "windowless_executable", lambda: "cosw.exe")
         step = readiness._service()
         assert step.state is State.WARN
         assert not step.blocking

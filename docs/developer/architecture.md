@@ -81,7 +81,7 @@ For a proposed task or note write, chat checks the current request with a separa
 
 ## Where the data lives
 
-One SQLite file, `%LOCALAPPDATA%\ChiefOfStaff\cos-v2.db`, holding tasks, evidence,
+One SQLite file, `%LOCALAPPDATA%\ChiefOfStaff\cos-v2.db` (`~/.local/share/ChiefOfStaff/cos-v2.db` on macOS), holding tasks, evidence,
 briefings, chat history and LangGraph checkpoints — so a pending calendar approval
 survives a restart. **It contains mail bodies and Teams messages.** Source connectors contact their respective services. Configured cloud models receive
 the context needed for their calls. See [web search](../web_search.md) for what a search sends. An older `cos.db` from before
@@ -131,6 +131,8 @@ backend by size:
   caps a blob at 2560 bytes, and a real Graph token is ~5100 chars.
 
 Both are read, and `set()` clears the other, so a stale copy can never win.
+
+On macOS, `auth/keychain_vault.py` keeps every credential in one AES-GCM encrypted file under the app data directory, and the login keychain holds only its key. The app reads that key through Apple's `security` tool, so an updated or rebuilt app does not ask for the keychain password once per credential.
 
 | Source | Flow |
 |---|---|

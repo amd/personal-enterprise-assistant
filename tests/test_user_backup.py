@@ -177,7 +177,7 @@ class TestCli:
     def test_a_first_install_has_no_database_and_succeeds(self, data_dir):
         result = runner.invoke(app, ["backup", "create", "--reason", "install"])
         assert result.exit_code == 0, result.output
-        assert "nothing to back up" in result.output
+        assert "nothing to back up" in " ".join(result.output.split())
         assert not backup_dir(data_dir).exists()
 
     def test_nothing_written_by_the_user_writes_no_file(self, data_dir):

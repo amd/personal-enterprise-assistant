@@ -31,8 +31,8 @@ not reach the embedding space.
 
 from __future__ import annotations
 
-import os
 import re
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -152,6 +152,7 @@ FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS = 0x400000
 _DATALESS = (
     FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS
 )
+_SF_DATALESS = 0x40000000  # macOS <sys/stat.h>
 
 # Big enough for any real deck (the largest in the measured tree was 38 MB),
 # small enough that a stray disk image does not stall a crawl.
@@ -180,20 +181,19 @@ def is_dataless(path: Path) -> bool:
     """A cloud placeholder whose bytes are not on this machine.
 
     Checked *before* opening, because opening is what triggers the download.
-    Non-Windows always answers False: the attribute bits are a Win32 concept and
-    this app ships for Windows.
     """
-    if os.name != "nt":
-        return False
     try:
-        import ctypes
+        if sys.platform == "win32":
+            import ctypes
 
-        attributes = ctypes.windll.kernel32.GetFileAttributesW(str(path))
+            attributes = ctypes.windll.kernel32.GetFileAttributesW(str(path))
+            # -1 is INVALID_FILE_ATTRIBUTES
+            return attributes != -1 and bool(attributes & _DATALESS)
+        else:
+            # OneDrive and iCloud on macOS. The field is absent on other platforms.
+            return bool(getattr(path.stat(), "st_flags", 0) & _SF_DATALESS)
     except (OSError, AttributeError):
         return False
-    if attributes == -1:  # INVALID_FILE_ATTRIBUTES
-        return False
-    return bool(attributes & _DATALESS)
 
 
 def has_project_marker(folder: Path) -> bool:

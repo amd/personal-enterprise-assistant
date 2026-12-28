@@ -1,6 +1,7 @@
 // Copyright(C) 2026 Advanced Micro Devices, Inc. All rights reserved.
 // SPDX-License-Identifier: MIT
 
+import { fileManager } from "../lib/platform";
 import { useRef, useState, type ReactNode } from "react";
 import { CircleNotch, Export } from "@phosphor-icons/react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
@@ -66,7 +67,7 @@ export function UsageBar() {
       await revealItemInDir(path);
     } catch {
       setExportError(path
-        ? `Could not open File Explorer. Workbook saved to ${path}`
+        ? `Could not open ${fileManager()}. Workbook saved to ${path}`
         : "Could not export the weekly workbook. Check Downloads before trying again.");
     } finally {
       exportInFlight.current = false;

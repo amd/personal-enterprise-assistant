@@ -3,6 +3,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { isMac } from "../lib/platform";
 
 export const TEXT_SCALE_KEY = "cos.textScale";
 export const TEXT_SCALE_OPTIONS = [100, 110, 125, 150, 175, 200] as const;
@@ -44,13 +45,15 @@ export function useTextScale(): { percent: number; setPercent: (percent: number)
   return { percent: useSyncExternalStore(subscribe, stored), setPercent: setTextScale };
 }
 
-/** Mounted once, in `App`: applies the stored zoom and owns Ctrl +/-/0, the
- * zoom keys every other Windows app uses. */
+/** Mounted once, in `App`: applies the stored zoom and owns Ctrl +/-/0
+ * (Command on macOS), the zoom keys every other desktop app uses. */
 export function useTextScaleShortcuts(): void {
   useEffect(() => {
     apply(stored());
     const onKey = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || event.altKey || event.metaKey) return;
+      const [wanted, other] = isMac()
+        ? [event.metaKey, event.ctrlKey] : [event.ctrlKey, event.metaKey];
+      if (!wanted || other || event.altKey) return;
       if (event.key === "=" || event.key === "+") step(1);
       else if (event.key === "-" || event.key === "_") step(-1);
       else if (event.key === "0") setTextScale(DEFAULT);

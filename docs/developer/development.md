@@ -23,11 +23,13 @@ uv pip install --python .venv/Scripts/python.exe -e ".[dev]"
 
 If `uv` reports an unknown certificate issuer on a network that uses a trusted Windows certificate, set `$env:UV_SYSTEM_CERTS = 'true'` in PowerShell and retry.
 
+On a Mac, see [macOS](#macos) for the equivalent commands.
+
 For a small fix, continue with the [checks before a commit](#checks-before-a-commit). To run the app, follow the setup below.
 
 ## Prerequisites
 
-Windows, plus:
+Windows, or a Mac with Apple silicon, plus:
 
 | | Why |
 |---|---|
@@ -84,6 +86,27 @@ before starting a second instance.
 
 `cos service install` registers the same logon task a packaged install uses, if you
 want the 7am briefing without leaving a terminal open.
+
+## macOS
+
+The service, the CLI and the desktop app run natively on Apple silicon. Lemonade runs local models and dictation on the Metal GPU. Install the Xcode command line tools as well as the [prerequisites](#prerequisites).
+
+```bash
+uv venv --seed --python 3.12 .venv
+uv pip install --python .venv/bin/python -e ".[dev]"
+source .venv/bin/activate
+```
+
+The `cos` and `npm` commands in this guide are the same. In the other commands, replace `.venv/Scripts/python.exe` with `.venv/bin/python`. Set `UV_SYSTEM_CERTS=true` if a corporate proxy signs your network's certificates.
+
+These parts differ from Windows:
+
+- **Data** is in `~/.local/share/ChiefOfStaff`. Set `COS_DATA_DIR` to use another folder.
+- **Credentials** are in an encrypted file whose key is in your login keychain. See [Credentials](architecture.md#credentials). To run a second copy without touching your sign-ins, set both `COS_DATA_DIR` and `COS_SECRET_SERVICE`.
+- **`cos service install`** registers a launchd agent in `~/Library/LaunchAgents` instead of a logon task.
+- **Tests** use an in-memory credential store. Run `COS_LIVE_KEYCHAIN=1 .venv/bin/python -m pytest tests/test_keychain_vault.py` to check the real keychain. Never run it with a different `HOME`, because macOS then asks the user to reset their keychain.
+
+`mypy` checks only the platform it runs on. If you change platform-specific code, run it with `--platform win32` and `--platform darwin`.
 
 ## Checks before a commit
 

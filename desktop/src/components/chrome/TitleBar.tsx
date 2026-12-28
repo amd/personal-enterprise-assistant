@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Minus, Square, Copy, X } from "@phosphor-icons/react";
+import { isMac } from "../../lib/platform";
 import { AlertCenter } from "./AlertCenter";
 
 /**
@@ -44,6 +45,10 @@ import { AlertCenter } from "./AlertCenter";
  *   non-client area, so no amount of CSS reaches it. Maximising still works;
  *   the hover flyout does not appear.
  *
+ * On macOS the system keeps its own frame and draws its window buttons over
+ * the left of this bar (`tauri.macos.conf.json`), so ours are left out and the
+ * title starts clear of them.
+ *
  * The buttons are deliberately Windows-shaped -- 46x32, square, no radius,
  * red close -- rather than the app's rounded `Button`. A title bar that looks
  * designed is a title bar that looks wrong next to every other window on the
@@ -52,6 +57,7 @@ import { AlertCenter } from "./AlertCenter";
 export function TitleBar({ title }: { title: string }) {
   const [maximized, setMaximized] = useState(false);
   const win = getCurrentWindow();
+  const mac = isMac();
 
   useEffect(() => {
     // The icon has to follow the real state, which changes without us --
@@ -89,7 +95,7 @@ export function TitleBar({ title }: { title: string }) {
           is not a design. */}
       <span
         data-tauri-drag-region
-        className="flex flex-1 items-center gap-2 min-w-0 px-3 text-sm font-medium text-zinc-700 dark:text-ink-secondary truncate"
+        className={`flex flex-1 items-center gap-2 min-w-0 pr-3 text-sm font-medium text-zinc-700 dark:text-ink-secondary truncate ${mac ? "pl-20" : "pl-3"}`}
       >
         <img
           src="/brand/priority-icon.svg"
@@ -103,15 +109,17 @@ export function TitleBar({ title }: { title: string }) {
 
       <AlertCenter />
 
-      <Control onClick={() => void win.minimize()} label="Minimise">
-        <Minus size={13} />
-      </Control>
-      <Control onClick={() => void win.toggleMaximize()} label={maximized ? "Restore" : "Maximise"}>
-        {maximized ? <Copy size={11} /> : <Square size={11} />}
-      </Control>
-      <Control onClick={() => void win.close()} label="Close" danger>
-        <X size={13} />
-      </Control>
+      {!mac && <>
+        <Control onClick={() => void win.minimize()} label="Minimise">
+          <Minus size={13} />
+        </Control>
+        <Control onClick={() => void win.toggleMaximize()} label={maximized ? "Restore" : "Maximise"}>
+          {maximized ? <Copy size={11} /> : <Square size={11} />}
+        </Control>
+        <Control onClick={() => void win.close()} label="Close" danger>
+          <X size={13} />
+        </Control>
+      </>}
     </header>
   );
 }

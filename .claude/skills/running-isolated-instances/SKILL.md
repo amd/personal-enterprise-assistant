@@ -12,7 +12,7 @@ hardcoded rather than configurable, and each collides:
 |---|---|---|
 | backend port | `desktop/src/lib/api.ts` → `BASE_URL` | **silent** — the window shows another branch's data |
 | Vite port | `desktop/vite.config.ts` → `server.port`, `strictPort: true` | Tauri's dev build dies; the error reads as a Tauri fault |
-| window title | `desktop/src-tauri/tauri.conf.json` | two identical windows; a screenshot proves nothing |
+| window title | `desktop/src-tauri/tauri.conf.json`, `tauri.macos.conf.json` | two identical windows; a screenshot proves nothing |
 
 The backend one is why this matters. Nothing errors — Vite serves, the window
 opens, the app authenticates — and you are looking at a different worktree's
@@ -47,7 +47,7 @@ python scripts/instance.py --apply    # claim a name and ports, protect the file
 
 Instances are named for Greek letters in order — Alpha, Beta, Gamma. The script
 takes the first name no sibling worktree has claimed, then the first **verified
-free** port pair, and rewrites the three files.
+free** port pair, and rewrites those files.
 
 `--status` reports this worktree's name, its ports, whether those ports are
 actually free right now, and which names the siblings hold. Run it first when a
@@ -55,7 +55,7 @@ window is showing something unexpected.
 
 ## Never commit the port or title edits
 
-They are environment, not product. `--apply` marks all three files
+They are environment, not product. `--apply` marks those files
 `git update-index --skip-worktree`, so `git add -A` cannot sweep them in.
 
 **Before any commit that touches `desktop/`**, confirm the guard is still on:
@@ -66,7 +66,7 @@ python scripts/instance.py --status   # expect: protected 3/3
 
 ### When an edit vanishes from your diff
 
-`skip-worktree` makes `git add` a **silent no-op** on these three files. A real
+`skip-worktree` makes `git add` a **silent no-op** on these files. A real
 change to one of them is simply absent from the commit, with no error at any
 step. That has already cost one lost change and one file of copied code.
 

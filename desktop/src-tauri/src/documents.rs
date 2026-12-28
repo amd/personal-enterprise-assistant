@@ -71,7 +71,12 @@ fn path_from_file_url(raw: &str) -> Option<PathBuf> {
     if decoded.starts_with('/') || decoded.starts_with('\\') {
         return None;
     }
-    Some(PathBuf::from(decoded.replace('/', "\\")))
+    if cfg!(windows) {
+        Some(PathBuf::from(decoded.replace('/', "\\")))
+    } else {
+        // `file:///Users/...`: the third slash is the root of the path.
+        Some(PathBuf::from(format!("/{decoded}")))
+    }
 }
 
 /// Decode `%20` and friends. Returns None on a malformed escape rather than
@@ -160,11 +165,11 @@ pub async fn reveal_document(
     if !canonical.is_file() {
         return Err(format!("Not a file: {}", display_path(&canonical)));
     }
-    // A quote cannot occur in a Windows filename, so this is unreachable in
-    // practice -- and it is checked anyway because `reveal` hand-quotes the
+    // A quote cannot occur in a Windows filename, so this is unreachable
+    // there in practice -- and it is checked anyway because `reveal` hand-quotes the
     // path into a raw command line. Unreachable today is not the same as
     // unreachable after the next edit.
-    if canonical.to_string_lossy().contains('"') {
+    if cfg!(windows) && canonical.to_string_lossy().contains('"') {
         return Err("Path contains a quote".to_string());
     }
 
@@ -192,7 +197,7 @@ pub async fn reveal_service_log() -> Result<bool, String> {
     let Some(path) = service_log_path() else {
         return Ok(false);
     };
-    if path.contains('"') {
+    if cfg!(windows) && path.contains('"') {
         return Err("Invalid log path".into());
     }
     reveal(Path::new(&path))?;
@@ -259,6 +264,7 @@ fn display_path(path: &Path) -> String {
 /// parses its own command line rather than using `argv`, so the switch
 /// disappears inside the quoted token and it is left with something that is
 /// neither a switch nor a path.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn select_argument(path: &Path) -> String {
     format!("/select,\"{}\"", display_path(path))
 }
@@ -280,7 +286,17 @@ fn reveal(path: &Path) -> Result<(), String> {
         .map_err(|e| format!("Could not open File Explorer: {e}"))
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn reveal(path: &Path) -> Result<(), String> {
+    Command::new("/usr/bin/open")
+        .arg("-R")
+        .arg(path)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Could not open Finder: {e}"))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn reveal(path: &Path) -> Result<(), String> {
     let parent = path.parent().ok_or("No containing folder")?;
     Command::new("xdg-open")
@@ -312,12 +328,22 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(windows))]
+    fn it_parses_a_posix_file_url() {
+        let path = path_from_file_url("file:///Users/me/One%20Drive/A%20%22Deck%22.pptx").unwrap();
+        assert_eq!(path, PathBuf::from("/Users/me/One Drive/A \"Deck\".pptx"));
+        assert!(path_from_file_url("file:////server/share/x.pptx").is_none());
+    }
+
+    #[test]
+    #[cfg(windows)]
     fn it_parses_a_windows_file_url() {
         let path = path_from_file_url("file:///C:/Users/me/Deck.pptx").unwrap();
         assert_eq!(path, PathBuf::from("C:\\Users\\me\\Deck.pptx"));
     }
 
     #[test]
+    #[cfg(windows)]
     fn it_decodes_escapes() {
         // Real OneDrive paths are full of spaces, so this is the common case
         // rather than an edge one.
@@ -346,9 +372,10 @@ mod tests {
     fn a_sibling_folder_is_not_inside() {
         // The bug a string prefix would have: these share eleven characters
         // and neither contains the other.
-        let roots = vec![PathBuf::from("C:\\Projects")];
-        assert!(!is_inside(Path::new("C:\\Projects-private\\x.pptx"), &roots));
-        assert!(is_inside(Path::new("C:\\Projects\\x.pptx"), &roots));
+        let root = Path::new(if cfg!(windows) { "C:\\" } else { "/" });
+        let roots = vec![root.join("Projects")];
+        assert!(!is_inside(&root.join("Projects-private").join("x.pptx"), &roots));
+        assert!(is_inside(&root.join("Projects").join("x.pptx"), &roots));
     }
 
     #[test]

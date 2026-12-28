@@ -4,9 +4,10 @@
 import { api } from "../lib/api";
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { fileManager } from "../lib/platform";
 
 export function OpenServiceLog({ reveal = false }: { reveal?: boolean }) {
-  const label = reveal ? "Show in File Explorer" : "Open log file";
+  const label = reveal ? `Show in ${fileManager()}` : "Open log file";
   const [error, setError] = useState("");
   const [cooldown, setCooldown] = useState(false);
   const latest = useRef("");
@@ -39,7 +40,7 @@ export function OpenServiceLog({ reveal = false }: { reveal?: boolean }) {
       report(found === "timeout" ? "timeout" : found ? "launched" : "missing");
       if (latest.current !== id) return;
       if (found === "timeout") {
-        setError(reveal ? "File Explorer did not respond. Try Open log file."
+        setError(reveal ? `${fileManager()} did not respond. Try Open log file.`
           : "The log took too long to open. Retry or copy the log path above.");
       } else if (!found) {
         setError("The live service log is unavailable.");
@@ -47,7 +48,7 @@ export function OpenServiceLog({ reveal = false }: { reveal?: boolean }) {
     } catch {
       report("failed");
       if (latest.current !== id) return;
-      setError(reveal ? "Could not open File Explorer. Try Open log file."
+      setError(reveal ? `Could not open ${fileManager()}. Try Open log file.`
         : "Could not open the live service log. Copy the path above to attach it.");
     } finally {
       window.clearTimeout(timeout);
@@ -60,7 +61,7 @@ export function OpenServiceLog({ reveal = false }: { reveal?: boolean }) {
         type="button"
         disabled={cooldown}
         onClick={() => void show()}
-        title={reveal ? "Select cos.log in File Explorer" : "Open cos.log in your text editor"}
+        title={reveal ? `Select cos.log in ${fileManager()}` : "Open cos.log in your text editor"}
         className="rounded-md border border-zinc-500 px-2 py-1.5 text-xs font-medium enabled:hover:underline disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 dark:border-control"
       >
         {label}

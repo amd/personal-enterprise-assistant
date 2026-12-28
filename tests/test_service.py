@@ -21,6 +21,14 @@ import pytest
 from chief_of_staff import service
 from chief_of_staff.errors import ConfigError
 
+
+@pytest.fixture(autouse=True)
+def on_windows(monkeypatch):
+    """Task Scheduler. `test_macos_runtime.py` covers launchd."""
+    monkeypatch.setattr("chief_of_staff.service.MACOS", False)
+    monkeypatch.setattr("chief_of_staff.readiness.MACOS", False)
+
+
 NS = {"t": "http://schemas.microsoft.com/windows/2004/02/mit/task"}
 
 

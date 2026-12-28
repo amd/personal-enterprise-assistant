@@ -8,7 +8,7 @@ build-backend = "hatchling.build"
 [project]
 name = "chief-of-staff"
 version = "0.4.1"
-description = "A Windows desktop agent that prepares your workday from email, calendar, Jira, GitHub, Teams and Hacker News."
+description = "A Windows and macOS desktop agent that prepares your workday from email, calendar, Jira, GitHub, Teams and Hacker News."
 requires-python = ">=3.12"
 
 dependencies = [
@@ -30,8 +30,9 @@ dependencies = [
   "httpx>=0.28",
   "truststore>=0.10",
 
-  # secrets -- Windows Credential Manager
+  # secrets -- Windows Credential Manager, or an encrypted vault on macOS
   "keyring>=25.5",
+  "cryptography>=44; sys_platform == 'darwin'",
   "pywin32>=306; sys_platform == 'win32'",
 
   # agent stack

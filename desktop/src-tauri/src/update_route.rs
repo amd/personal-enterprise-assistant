@@ -3,6 +3,10 @@
 
 //! Select the installed distribution's signed update repository. The public
 //! updater key stays in the shell. A deployment profile can never replace it.
+//!
+//! Only the Windows installer registers a distribution, so elsewhere the route
+//! code is exercised by its tests alone.
+#![cfg_attr(not(windows), allow(dead_code, unused_imports))]
 
 use base64::prelude::*;
 use minisign_verify::{PublicKey, Signature};

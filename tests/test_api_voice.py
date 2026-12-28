@@ -47,6 +47,8 @@ from chief_of_staff.storage.db import connect
 from chief_of_staff.storage.migrate import migrate
 from test_model_reassignment import FakeLemonade
 
+pytestmark = pytest.mark.usefixtures("windows_speech_backends")
+
 TOKEN = "t" * 43
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 BASE_URL = "http://127.0.0.1:13305"
