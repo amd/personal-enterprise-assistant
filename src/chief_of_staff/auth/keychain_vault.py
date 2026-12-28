@@ -114,7 +114,7 @@ class SecurityCLI:
         # replacing an existing key would orphan the file it encrypts.
         done = self._run(["-i"], stdin=(
             f'add-generic-password -s {service} -a {KEY_ACCOUNT} '
-            f'-j "Encrypts the Chief of Staff credential vault" '
+            f'-j "Encrypts the Personal Enterprise Assistant credential vault" '
             f'-w {base64.b64encode(key).decode()}\n'
         ))
         if done.returncode == _DUPLICATE:
