@@ -14,11 +14,13 @@ import plistlib
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .errors import ConfigError
 
 LABEL = "com.amd.chiefofstaff.service"
+_STOP_TIMEOUT_S = 30.0
 
 
 def plist_path() -> Path:
@@ -46,6 +48,10 @@ def _domain() -> str:
     return f"gui/{os.getuid()}"  # type: ignore[attr-defined,unused-ignore]
 
 
+def _loaded() -> bool:
+    return _launchctl("print", f"{_domain()}/{LABEL}").returncode == 0
+
+
 def definition(command: Path) -> bytes:
     return plistlib.dumps({
         "Label": LABEL,
@@ -64,11 +70,19 @@ def install(command: Path | None = None) -> Path:
     command = command or executable()
     path = plist_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    previous = path.read_bytes() if path.is_file() else None
     _launchctl("bootout", f"{_domain()}/{LABEL}")
+    # `bootout` returns before the service has stopped, and `bootstrap` fails until then.
+    deadline = time.monotonic() + _STOP_TIMEOUT_S
+    while _loaded() and time.monotonic() < deadline:
+        time.sleep(0.2)
     path.write_bytes(definition(command))
     result = _launchctl("bootstrap", _domain(), str(path))
     if result.returncode != 0:
-        path.unlink(missing_ok=True)
+        if previous is None:
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(previous)
         detail = (result.stderr or result.stdout).strip()
         raise ConfigError(f"Could not register the {LABEL} login agent: {detail}")
     return command

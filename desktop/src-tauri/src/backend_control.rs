@@ -134,6 +134,26 @@ pub(crate) async fn stop_backend(control: State<'_, Arc<BackendControl>>) -> Res
         .map_err(|error| error.to_string())?
 }
 
+/// Quit from the Dock, or a logout, ends the app without going through `close`.
+/// Only asks: macOS is waiting for this process, and the service stops on its own.
+#[cfg(target_os = "macos")]
+pub(crate) fn stop_at_exit(app: &AppHandle) {
+    let control = app.state::<Arc<BackendControl>>();
+    if control.closing.swap(true, Ordering::AcqRel) || !stop_on_close(app).unwrap_or(false) {
+        return;
+    }
+    let requested = Command::new(super::resolve_cos_binary())
+        .args(["internal", "shutdown-backend"])
+        .env("COS_API_PORT", super::backend_port().to_string())
+        .spawn();
+    if let Err(error) = requested {
+        super::diagnostics::record(
+            "backend.stop_on_close_failed",
+            serde_json::json!({ "error": error.to_string() }),
+        );
+    }
+}
+
 pub(crate) fn close(app: AppHandle) {
     let control = Arc::clone(app.state::<Arc<BackendControl>>().inner());
     if control.closing.swap(true, Ordering::AcqRel) {

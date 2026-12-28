@@ -75,6 +75,16 @@ def test_another_process_s_write_is_seen_and_kept(vault, keychain, tmp_path):
     assert [other.get_password(SERVICE, name) for name in "abc"] == ["1", "2", "3"]
 
 
+def test_a_key_replaced_by_another_process_is_picked_up(vault, keychain, tmp_path):
+    vault.set_password(SERVICE, "a", "1")
+    keychain.keys.clear()
+    other = KeychainVault(root=lambda: tmp_path, keystore=keychain)
+    other.set_password(SERVICE, "a", "2")
+    assert vault.get_password(SERVICE, "a") == "2"
+    vault.set_password(SERVICE, "b", "3")
+    assert other.get_password(SERVICE, "b") == "3"
+
+
 def test_two_processes_minting_one_secret_agree(keychain, tmp_path):
     vaults = [KeychainVault(root=lambda: tmp_path, keystore=keychain) for _ in range(8)]
     results: list[str] = []
