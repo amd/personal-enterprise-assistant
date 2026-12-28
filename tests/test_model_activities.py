@@ -629,6 +629,8 @@ def test_embedding_request_failure_does_not_poison_shorter_retry(backend, monkey
     from chief_of_staff.errors import UpstreamError
     from chief_of_staff.models.router import ModelRouter
 
+    # The resident model in this fixture was loaded without batch options.
+    monkeypatch.setattr("chief_of_staff.models.activities.MACOS", False)
     backend.downloaded = True
     backend.loaded = True
     manager = ModelActivities("http://fixture", poll_interval=0.01)

@@ -107,3 +107,25 @@ For lifecycle changes, check directory selection before costing and path synchro
 With `COS_VERBOSE` at least 2, inspect `%LOCALAPPDATA%\ChiefOfStaff\logs\install-*.log` and `install-msi-*.log`. Failed rollback can leave task snapshots under `installer-state\<product-code>`. Rerunning the MSI reuses an early snapshot.
 
 Stop the app and backend before restoring a `backup\cos-v2-before-install-*.db` snapshot. Forward-only migrations require a compatible database for older versions. Withdrawing a release stops new offers. Ship a higher corrective version for clients already upgraded.
+
+## Building the Mac app
+
+`scripts/build_macos.py` builds `dist/Personal-Enterprise-Assistant_X.Y.Z_aarch64.dmg` on a Mac with Apple silicon. The app contains its own Python, the backend and the Lemonade archive. The [macOS build workflow](../.github/workflows/macos-build.yml) runs the same steps and attaches the disk image to the run. It does not publish a release.
+
+Install Node, the Xcode command line tools and Rust from [rustup](https://rustup.rs), then run from the repository root:
+
+```bash
+uv python install 3.12.16
+uv venv --managed-python --python 3.12.16 .venv
+uv sync --frozen --extra dev --extra build
+rustup component add rust-docs
+npm ci --prefix desktop
+.venv/bin/python scripts/build_macos.py --lemonade-archive /path/to/lemonade-embeddable-2026.43.3-macos-arm64.tar.gz
+COS_MACOS_TEST_IMAGE=$(ls dist/*.dmg) .venv/bin/python -m pytest tests/test_macos_artifact.py
+```
+
+- **Use a Python from `uv python install`.** It runs on older macOS versions and includes the license texts the build needs. Homebrew's Python has neither.
+- **Verify the Lemonade archive** against its source release. A new Lemonade version needs its component notices added in `scripts/native_notices.py`.
+- **The app needs macOS 26** because Lemonade's macOS build does.
+- **The app is signed ad hoc.** Without an Apple Developer ID signature and notarization, users must choose **Open Anyway** on the first launch, and macOS asks for microphone access again after each update.
+- **There is no update feed for macOS.** Adding one needs the updater signing key and a `darwin-aarch64` entry in `latest.json`.

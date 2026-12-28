@@ -26,8 +26,9 @@ manual = _assemble(lambda name: (root / name).read_bytes())
 for name in [INDEX, *(section.path for section in manual.sections), *manual.images]:
     datas.append((str(root / name), str(Path(name).parent)))
 datas += copy_metadata("chief-of-staff", recursive=True)
-hiddenimports += collect_submodules("win32ctypes")
-hiddenimports += ["win32timezone", "win32cred", "win32crypt", "win32job", "win32process"]
+if sys.platform == "win32":
+    hiddenimports += collect_submodules("win32ctypes")
+    hiddenimports += ["win32timezone", "win32cred", "win32crypt", "win32job", "win32process"]
 a = Analysis(
     [str(root / "packaging" / "backend_entry.py")],
     pathex=[str(root / "src")], datas=datas, binaries=binaries,
@@ -47,5 +48,8 @@ write_backend_notices(a.scripts + a.pure + a.binaries + a.datas, notice)
 a.datas.append((notice.name, str(notice), "DATA"))
 pyz = PYZ(a.pure)
 console = EXE(pyz, a.scripts, [], exclude_binaries=True, name="cos", console=True)
-windowless = EXE(pyz, a.scripts, [], exclude_binaries=True, name="cosw", console=False)
-coll = COLLECT(console, windowless, a.binaries, a.datas, name="backend")
+launchers = [console]
+if sys.platform == "win32":
+    # macOS opens no console window for a background process.
+    launchers.append(EXE(pyz, a.scripts, [], exclude_binaries=True, name="cosw", console=False))
+coll = COLLECT(*launchers, a.binaries, a.datas, name="backend")

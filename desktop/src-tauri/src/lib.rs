@@ -25,6 +25,8 @@ mod backend_control;
 mod diagnostics;
 mod documents;
 #[cfg(target_os = "macos")]
+mod mac_backend;
+#[cfg(target_os = "macos")]
 mod mac_menu;
 mod text_scale;
 mod update_route;
@@ -358,10 +360,21 @@ fn autostart_backend_in_background(control: Arc<backend_control::BackendControl>
     let port = backend_port();
     std::thread::spawn(move || {
         diagnostics::record("backend.probe_start", serde_json::json!({ "port": port }));
+        // The grace period is for a service starting at login beside the app.
+        // On macOS there is none to wait for until its login agent exists.
+        #[cfg(target_os = "macos")]
+        let attempts = if mac_backend::stop_outdated(port) || !mac_backend::login_agent_registered()
+        {
+            1
+        } else {
+            GRACE_ATTEMPTS
+        };
+        #[cfg(not(target_os = "macos"))]
+        let attempts = GRACE_ATTEMPTS;
         let outcome = ensure_backend(
             || is_backend_listening(port),
             || start_backend(&control),
-            GRACE_ATTEMPTS,
+            attempts,
             GRACE_GAP,
         );
         diagnostics::record(

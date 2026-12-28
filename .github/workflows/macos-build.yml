@@ -1,0 +1,66 @@
+name: macOS build
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/macos-build.yml
+      - desktop/src-tauri/**
+      - packaging/**
+      - scripts/build_macos.py
+      - scripts/*_notices.py
+      - src/chief_of_staff/auth/keychain_vault.py
+      - src/chief_of_staff/first_launch.py
+      - src/chief_of_staff/launch_agent.py
+      - src/chief_of_staff/models/lemonade.py
+      - uv.lock
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    # Lemonade's macOS build needs macOS 26.
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      LEMONADE: lemonade-embeddable-2026.43.3-macos-arm64.tar.gz
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install build dependencies
+        run: |
+          python -m pip install uv
+          uv python install 3.12.16
+          uv venv --managed-python --python 3.12.16 .venv
+          uv sync --frozen --extra dev --extra build
+          rustup component add rust-docs
+          npm ci --prefix desktop
+      - name: Test the macOS code
+        env:
+          COS_LIVE_KEYCHAIN: '1'
+        run: |
+          .venv/bin/python -m pytest -q tests/test_macos_runtime.py tests/test_first_launch.py tests/test_keychain_vault.py
+          cargo test --lib --manifest-path desktop/src-tauri/Cargo.toml
+      - name: Fetch pinned Lemonade bundle
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/$LEMONADE" "https://github.com/lemonade-sdk/lemonade/releases/download/v2026.43.3/$LEMONADE"
+          echo "53540e45a449773eabcd71d472e97639bf5f50e73d8efba3ce458edaf2738584  $RUNNER_TEMP/$LEMONADE" | shasum -a 256 -c
+      - name: Build the app and disk image
+        run: .venv/bin/python scripts/build_macos.py --lemonade-archive "$RUNNER_TEMP/$LEMONADE"
+      - name: Install and run the disk image
+        run: COS_MACOS_TEST_IMAGE=$(ls dist/*.dmg) .venv/bin/python -m pytest -q tests/test_macos_artifact.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-disk-image
+          path: dist/*.dmg
+          if-no-files-found: error

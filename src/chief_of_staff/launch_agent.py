@@ -74,6 +74,21 @@ def install(command: Path | None = None) -> Path:
     return command
 
 
+def register_for_next_login(command: Path) -> None:
+    """Register without starting: the caller is already the running service."""
+    path = plist_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(definition(command))
+
+
+def registered_command() -> Path | None:
+    """The executable the agent starts, or None when there is no usable agent."""
+    try:
+        return Path(plistlib.loads(plist_path().read_bytes())["ProgramArguments"][0])
+    except (OSError, KeyError, IndexError, TypeError, plistlib.InvalidFileException):
+        return None
+
+
 def remove() -> bool:
     """Unregister the agent and stop it. False when there was nothing to remove."""
     registered = plist_path().is_file()

@@ -1,6 +1,6 @@
 # Personal Enterprise Assistant
 
-A Windows desktop assistant that turns mail, calendar events, Teams messages, Jira issues,
+A desktop assistant for Windows and Apple silicon Macs that turns mail, calendar events, Teams messages, Jira issues,
 GitHub activity and Hacker News stories into a prioritized task list. You can chat
 about tasks using local models or a model gateway configured for your deployment.
 
@@ -8,7 +8,7 @@ about tasks using local models or a model gateway configured for your deployment
 
 ## Install
 
-1. Run the Personal Enterprise Assistant MSI on Windows 11.
+1. Run the Personal Enterprise Assistant MSI on Windows 11. On a Mac with Apple silicon and macOS 26, open the disk image and [follow the Mac steps](docs/install.md#install-on-a-mac).
 2. Open **Settings → Onboarding**. A standard installation supports Gmail, GitHub, Jira Cloud and Hacker News. Outlook.com appears in the list, but personal sign-in is unavailable. Your organization can enable Microsoft work or school accounts through a [deployment profile](docs/deployment_profiles.md).
 3. Select **Start first sync**. If your organization supplies a gateway, its onboarding
    screen shows how to connect it. For local model setup, see the [getting started guide](docs/manual/start.md).

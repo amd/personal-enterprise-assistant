@@ -52,6 +52,7 @@ from __future__ import annotations
 
 import threading
 
+from . import first_launch
 from .config import Settings
 from .diagnostics import failure
 from .events import emit
@@ -158,6 +159,8 @@ def start_in_background(supervisor: LemonadeSupervisor, settings: Settings) -> t
 
     def run() -> None:
         try:
+            if first_launch.packaged():
+                first_launch.stage_lemonade(supervisor.bundle)
             status = supervisor.start()
         except Exception as exc:
             failure("lemonade.autostart_failed", exc)
@@ -175,6 +178,10 @@ def start_in_background(supervisor: LemonadeSupervisor, settings: Settings) -> t
         # register anything against.
         if status.healthy and status.base_url:
             endpoint_resolver.remember(supervisor, status)
+            if first_launch.packaged() and status.mode is Mode.SPAWNED:
+                first_launch.configure_lemonade(
+                    supervisor.bundle, status.port, supervisor.api_key, settings
+                )
             _reassert_cloud_provider(status.base_url, settings)
 
     thread = threading.Thread(target=run, name="lemonade-autostart", daemon=True)

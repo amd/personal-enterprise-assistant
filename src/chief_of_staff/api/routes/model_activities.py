@@ -12,7 +12,13 @@ from fastapi import APIRouter, Depends, HTTPException
 from ...auth.secrets import SecretStore
 from ...config import ModelSpec, Settings, Tag
 from ...errors import AssignmentRejected, CosError
-from ...models.activities import ModelActivities, ModelRequirement, activities_for, job_requirement
+from ...models.activities import (
+    ModelActivities,
+    ModelRequirement,
+    activities_for,
+    embedding_requirement,
+    job_requirement,
+)
 from ...models.catalogue import CatalogueReader, target_of
 from ...models.lemonade import StatusBudget
 from ..deps import Config, _lemonade_endpoint, lemonade_base_url
@@ -65,7 +71,7 @@ def requirements(settings: Settings, purpose: str) -> list[ModelRequirement]:
             tag, settings.lemonade.chat_context_size,
         ))
     if purpose in {"embedding", "pipeline"}:
-        result.append(ModelRequirement(settings.models.embedding_model, "embedding"))
+        result.append(embedding_requirement(settings.models.embedding_model))
     return list({r.model: r for r in result}.values())
 
 
@@ -90,7 +96,7 @@ def grouped_requirements(
         ))
     if purpose in {"embedding", "pipeline"}:
         result.setdefault(settings.models.embedding_host or base_url, []).append(
-            ModelRequirement(settings.models.embedding_model, "embedding")
+            embedding_requirement(settings.models.embedding_model)
         )
     for host, required in result.items():
         result[host] = list({r.model: r for r in required}.values())

@@ -27,7 +27,7 @@ Technical documentation for building, running and maintaining Personal Enterpris
 
 - [Developer setup](developer/development.md): prerequisites, running from source, checks, upgrade testing
 - [Local API](developer/api.md) shows how to make a first request, explore the routes and configure a model gateway or Teams.
-- [Windows installer and releases](releasing.md) covers the release workflow, MSI verification and recovery.
+- [Installers and releases](releasing.md) covers the release workflow, MSI verification and recovery, and the Mac app.
 - [Deployment profiles](deployment_profiles.md) covers onboarding JSON, distribution options and repeatable upgrades.
 - [Command-line guide](developer/command_line.md): `cos` commands for sign-in, scopes, sync, service, backups
 - [Models and providers](developer/models_and_providers.md): model routing, cloud gateway registration, the Lemonade sidecar

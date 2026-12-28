@@ -478,6 +478,14 @@ class LemonadeSupervisor:
         self._status = LemonadeStatus(Mode.DOWN, None)
 
     @property
+    def bundle(self) -> Bundle:
+        return self._bundle
+
+    @property
+    def api_key(self) -> str:
+        return self._api_key
+
+    @property
     def status(self) -> LemonadeStatus:
         return self._status
 
