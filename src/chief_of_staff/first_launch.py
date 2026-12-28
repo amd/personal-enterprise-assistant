@@ -40,15 +40,16 @@ def _archive() -> Path | None:
     return found[0] if found else None
 
 
-def stage_lemonade(bundle: Bundle) -> None:
+def stage_lemonade(bundle: Bundle, settings: Settings) -> None:
     """Unpack the Lemonade shipped in the app, once per shipped version.
 
     `lemond` keeps its configuration, backends and model cache in the folder it
     runs from, so it cannot run inside the signed app. An update replaces only
-    the files the archive contains and leaves the rest alone.
+    the files the archive contains and leaves the rest alone. A folder chosen in
+    the settings holds someone else's copy.
     """
     archive = _archive()
-    if archive is None:
+    if archive is None or settings.lemonade.bundle_dir is not None:
         return
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     marker = bundle.root / _STAGED
@@ -72,12 +73,16 @@ def stage_lemonade(bundle: Bundle) -> None:
 def configure_lemonade(bundle: Bundle, port: int | None, api_key: str, settings: Settings) -> None:
     """Keep more than one local model loaded, as `cos lemonade capacity-setup` does."""
     wanted = settings.lemonade.max_loaded_models
-    done = subprocess.run(  # noqa: S603 -- fixed argv from config, no shell
-        [str(bundle.cli), "--port", str(port), "config", "set", f"max_loaded_models={wanted}"],
-        capture_output=True, text=True, timeout=60, check=False,
-        # In the environment, never argv: `ps` shows every process's arguments.
-        env={**os.environ, "LEMONADE_API_KEY": api_key},
-    )
+    try:
+        done = subprocess.run(  # noqa: S603 -- fixed argv from config, no shell
+            [str(bundle.cli), "--port", str(port), "config", "set", f"max_loaded_models={wanted}"],
+            capture_output=True, text=True, timeout=60, check=False,
+            # In the environment, never argv: `ps` shows every process's arguments.
+            env={**os.environ, "LEMONADE_API_KEY": api_key},
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        failure("lemonade.configure_failed", exc)
+        return
     emit("lemonade.configured", ok=done.returncode == 0, max_loaded_models=wanted)
 
 
