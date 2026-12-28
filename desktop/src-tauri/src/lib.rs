@@ -617,8 +617,14 @@ pub fn run() {
         });
 
     builder
-        .run(context)
-        .expect("error while running tauri application");
+        .build(context)
+        .expect("error while running tauri application")
+        .run(|_app, _event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Exit = _event {
+                backend_control::stop_at_exit(_app);
+            }
+        });
 }
 
 #[cfg(test)]

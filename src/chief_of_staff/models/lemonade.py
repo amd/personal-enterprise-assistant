@@ -325,6 +325,10 @@ class Bundle:
                     # The "data" filter refuses paths outside the root and keeps
                     # the executable bit `lemond` needs.
                     relative = member.replace(name=member.name[len(prefix) :], deep=False)
+                    if member.isfile() and ".." not in Path(relative.name).parts:
+                        # A new file, not new contents: macOS kills a program whose
+                        # signed file changes after its signature was checked.
+                        (self.root / relative.name).unlink(missing_ok=True)
                     tf.extract(relative, self.root, filter="data")
 
     def stage_from(self, archive: Path, *, force: bool = False) -> None:
@@ -430,19 +434,19 @@ def _signal_group(pid: int, number: int) -> bool:
 
 
 def stop_orphans(bundle: Bundle, *, grace_s: float = 10.0) -> None:
-    """Stop a `lemond` of ours whose service died without stopping it (macOS).
+    """Stop a `lemond` of ours, or its backends, left behind by a crash (macOS).
 
-    Matches only this bundle's executable, and only once launchd has adopted it:
-    a parent other than 1 means another running service still owns it.
+    Matches only this bundle's executables, and only once launchd has adopted them:
+    a parent other than 1 means a running service or `lemond` still owns them.
     """
     listing = subprocess.run(
         ["/bin/ps", "-axo", "pid=,ppid=,command="],
         capture_output=True, text=True, check=False,
     ).stdout
-    prefix = f"{bundle.lemond} {bundle.root} "
+    ours = (f"{bundle.lemond} {bundle.root} ", f"{bundle.root}/bin/")
     for line in listing.splitlines():
         fields = line.split(None, 2)
-        if len(fields) != 3 or fields[1] != "1" or not fields[2].startswith(prefix):
+        if len(fields) != 3 or fields[1] != "1" or not fields[2].startswith(ours):
             continue
         pid = int(fields[0])
         emit("lemonade.orphan.stopping", pid=pid)
@@ -637,6 +641,8 @@ class LemonadeSupervisor:
                 if not WINDOWS:
                     _signal_group(self._proc.pid, 9)  # its backends too
                 self._proc.kill()
+        if self._proc is not None and not WINDOWS:
+            _signal_group(self._proc.pid, signal.SIGTERM)  # backends that outlived it
         self._proc = None
         if self._job is not None:  # pragma: no cover - platform
             try:

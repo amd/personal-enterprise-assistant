@@ -55,6 +55,14 @@ class TestBundle:
         if sys.platform != "win32":
             assert os.access(root / "lemond", os.X_OK)
 
+    def test_extracting_again_replaces_a_program_instead_of_rewriting_it(self, tmp_path):
+        bundle = Bundle(tmp_path / "bundle")
+        bundle.extract(archive(tmp_path, {"lemonade-x/lemond": b"old"}))
+        with bundle.lemond.open("rb") as running:
+            bundle.extract(archive(tmp_path, {"lemonade-x/lemond": b"new"}))
+            assert running.read() == b"old"
+        assert bundle.lemond.read_bytes() == b"new"
+
     def test_a_tarball_cannot_write_outside_the_bundle(self, tmp_path):
         bad = archive(tmp_path, {"lemonade-x/ok": b"", "lemonade-x/../../escaped": b"x"})
         with pytest.raises(tarfile.OutsideDestinationError):
@@ -111,6 +119,29 @@ class TestOrphans:
         lemonade.stop_orphans(bundle)
         assert self._wait_for(bundle, 0) == 0
 
+    def test_a_backend_that_outlived_lemond_is_stopped(self, tmp_path):
+        root = tmp_path / "bundle"
+        script = tmp_path / "script"
+        script.write_text("sleep 60;\n")
+        stand_in = SimpleNamespace(lemond=root / "bin/llamacpp/metal/llama-server", root=script)
+        assert self._start(stand_in, orphan=True).wait() == 0
+        assert self._wait_for(stand_in, 1) == 1
+        lemonade.stop_orphans(Bundle(root))
+        assert self._wait_for(stand_in, 0) == 0
+
+    def test_stopping_reaches_backends_after_lemond_has_crashed(self, tmp_path):
+        child = tmp_path / "backend"
+        child.write_text("sleep 60;\n")
+        supervisor = lemonade.LemonadeSupervisor(Bundle(tmp_path), api_key="synthetic")
+        supervisor._proc = subprocess.Popen(
+            ["/bin/sh", "-c", f"/usr/bin/perl {child} & exit 1"], start_new_session=True
+        )
+        assert supervisor._proc.wait() == 1
+        stand_in = SimpleNamespace(lemond=f"/usr/bin/perl {child}")
+        assert self._wait_for(stand_in, 1) == 1
+        supervisor.stop()
+        assert self._wait_for(stand_in, 0) == 0
+
     def test_one_another_service_still_owns_is_left_alone(self, tmp_path):
         bundle = self._bundle(tmp_path)
         owned = self._start(bundle, orphan=False)
@@ -128,20 +159,26 @@ class TestLoginAgent:
     def launchctl(self, monkeypatch, tmp_path):
         calls: list[tuple[str, ...]] = []
         reply = SimpleNamespace(returncode=0, stdout="", stderr="")
+        stopping: list[int] = []  # `print` replies while the old service shuts down
 
         def run(*args):
             calls.append(args)
+            if args[0] == "bootstrap" and stopping:
+                return SimpleNamespace(returncode=5, stdout="", stderr="Input/output error")
+            if args[0] == "print" and "state" not in reply.stdout:
+                return SimpleNamespace(returncode=stopping.pop() if stopping else 113)
             return reply
 
         monkeypatch.setattr(launch_agent, "_launchctl", run)
         monkeypatch.setattr(launch_agent, "_domain", lambda: "gui/501")
         monkeypatch.setattr(launch_agent.Path, "home", lambda: tmp_path)
-        return SimpleNamespace(calls=calls, reply=reply)
+        monkeypatch.setattr(launch_agent.time, "sleep", lambda _: None)
+        return SimpleNamespace(calls=calls, reply=reply, stopping=stopping)
 
     def test_install_replaces_and_runs_serve(self, launchctl):
         command = Path("/Applications/A B.app/Contents/Resources/backend/cos")
         assert launch_agent.install(command) == command
-        assert [call[0] for call in launchctl.calls] == ["bootout", "bootstrap"]
+        assert [call[0] for call in launchctl.calls] == ["bootout", "print", "bootstrap"]
         written = plistlib.loads(launch_agent.plist_path().read_bytes())
         assert written["ProgramArguments"] == [str(command), "serve"]
         assert written["RunAtLoad"] is True
@@ -151,6 +188,18 @@ class TestLoginAgent:
         with pytest.raises(ConfigError, match="Input/output error"):
             launch_agent.install(Path("/x/cos"))
         assert not launch_agent.plist_path().exists()
+
+    def test_a_reinstall_waits_for_the_running_service_to_stop(self, launchctl):
+        launchctl.stopping.extend([0, 0, 0])
+        assert launch_agent.install(Path("/x/cos")) == Path("/x/cos")
+
+    def test_a_failed_reinstall_keeps_the_previous_registration(self, launchctl):
+        launch_agent.install(Path("/old/cos"))
+        launchctl.reply.returncode = 5
+        with pytest.raises(ConfigError):
+            launch_agent.install(Path("/new/cos"))
+        written = plistlib.loads(launch_agent.plist_path().read_bytes())
+        assert written["ProgramArguments"][0] == "/old/cos"
 
     def test_state(self, launchctl):
         assert launch_agent.state() == (False, "", "", None)
