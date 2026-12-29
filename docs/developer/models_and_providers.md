@@ -77,7 +77,8 @@ tries `lemonade.attach_ports` (default **13305**, the standalone Lemonade port).
 If neither has a usable instance, the service spawns the staged build on the
 preferred port. Attaching lets COS coexist with a standalone server when the
 Windows mutex would block a second instance. The service only stops a Lemonade
-process it spawned.
+process it spawned. The packaged Mac app does not attach by default, because it can
+neither set up nor download models for a Lemonade it did not start.
 
 The spawn runs on a background thread, so the API answers long before the sidecar is
 ready — a cold start takes several minutes, most of it building the model cache. If
@@ -110,3 +111,13 @@ Built and tested on a **Ryzen AI MAX+ PRO 395** (`gfx1151` GPU, XDNA2 NPU).
 - **FLM models cannot run**, so local work falls back to GPU or CPU.
 
 If the machine is far from this, route everything to the cloud gateway.
+
+## Model downloads on macOS
+
+Lemonade's macOS build does not use the certificates macOS trusts, so its downloads fail on a network whose proxy re-signs HTTPS traffic. `models/direct_download.py` covers that for a Lemonade the app started itself. It never writes to or restarts one it only attached to.
+
+- **Models:** Lemonade tries first. If it fails, the app downloads the same files into the Hugging Face cache Lemonade uses and checks their published SHA-256. An interrupted download resumes.
+- **Backends:** the app installs a missing llama.cpp or whisper.cpp backend before it loads a model. Lemonade would otherwise retry its own download during the load and unload every other model.
+- **Restart:** Lemonade finds new files only when it starts. The app restarts it once, after the last queued download, and loads the models that were ready before.
+
+Progress appears in the same place as Lemonade's own downloads. If `lemond` starts to use the system certificates, this module can be removed.

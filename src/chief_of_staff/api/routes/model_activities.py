@@ -18,6 +18,7 @@ from ...models.activities import (
     activities_for,
     embedding_requirement,
     job_requirement,
+    restarting_activities,
 )
 from ...models.catalogue import CatalogueReader, target_of
 from ...models.lemonade import StatusBudget
@@ -120,6 +121,9 @@ def snapshot(settings: Config) -> dict[str, Any]:
     from ...models.lemonade import endpoint_resolver
     from ...sidecar import recover_endpoint
 
+    restarting = restarting_activities()
+    if restarting is not None:
+        return {"activities": restarting}
     budget = StatusBudget()
     endpoint = _lemonade_endpoint(settings, budget=budget)
     base_url = endpoint.base_url

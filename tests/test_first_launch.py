@@ -16,7 +16,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from chief_of_staff import first_launch, launch_agent, sidecar
+from chief_of_staff import first_launch, launch_agent, platforms, sidecar
+from chief_of_staff.config import LemonadeSettings
 from chief_of_staff.models import activities
 from chief_of_staff.models.lemonade import EXE_SUFFIX, Bundle, LemonadeStatus, Mode
 
@@ -39,7 +40,7 @@ def app(tmp_path, monkeypatch):
     home = tmp_path / "home"
     backend = home / "Applications/PEA.app/Contents/Resources/backend"
     backend.mkdir(parents=True)
-    monkeypatch.setattr(first_launch, "MACOS", True)
+    monkeypatch.setattr(platforms, "MACOS", True)
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(backend / "cos"))
     monkeypatch.setattr(Path, "home", lambda: home)
@@ -111,6 +112,12 @@ class TestLemonade:
         assert first_launch.packaged()
         monkeypatch.delattr(sys, "frozen")
         assert not first_launch.packaged()
+
+    def test_it_runs_beside_a_standalone_lemonade(self, app, monkeypatch):
+        assert LemonadeSettings().attach_ports == []
+        assert LemonadeSettings(attach_ports=[13305]).attach_ports == [13305]
+        monkeypatch.delattr(sys, "frozen")
+        assert LemonadeSettings().attach_ports == [13305]
 
     def test_the_key_stays_out_of_the_process_list(self, app, tmp_path, monkeypatch):
         calls = []

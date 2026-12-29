@@ -63,6 +63,7 @@ from .models.lemonade import (
     StatusBudget,
     endpoint_resolver,
 )
+from .platforms import MACOS
 
 
 def build_supervisor(settings: Settings) -> LemonadeSupervisor:
@@ -149,6 +150,17 @@ def _reassert_cloud_provider(base_url: str, settings: Settings) -> None:
         )
 
 
+def _attach_fallback(supervisor: LemonadeSupervisor, base_url: str, settings: Settings) -> None:
+    """Let model preparation fetch what this Lemonade cannot (macOS)."""
+    from .models.activities import activities_for
+    from .models.direct_download import DirectDownload
+
+    # A restart clears the provider keys, as any restart does.
+    activities_for(base_url, api_key=supervisor.api_key).fallback = DirectDownload(
+        supervisor, restarted=lambda: _reassert_cloud_provider(base_url, settings)
+    )
+
+
 def start_in_background(supervisor: LemonadeSupervisor, settings: Settings) -> threading.Thread:
     """Attach-or-spawn, without making anything wait for it.
 
@@ -187,6 +199,8 @@ def start_in_background(supervisor: LemonadeSupervisor, settings: Settings) -> t
                     supervisor.bundle, status.port, supervisor.api_key, settings
                 )
             _reassert_cloud_provider(status.base_url, settings)
+            if MACOS and status.mode is Mode.SPAWNED:
+                _attach_fallback(supervisor, status.base_url, settings)
 
     thread = threading.Thread(target=run, name="lemonade-autostart", daemon=True)
     thread.start()

@@ -23,6 +23,7 @@ from ..config import DEFAULT_LOCAL_MODEL, WHISPERCPP_BACKENDS, ModelSpec, Provid
 from ..errors import AssignmentRejected, UpstreamError
 from ..platforms import MACOS
 from .dictation import cleanup_parameters
+from .direct_download import FAILURES, DirectDownload
 from .lemonade import StatusBudget, StatusBudgetExhausted
 
 
@@ -68,6 +69,10 @@ class PreparationError(Exception):
     pass
 
 
+class DownloadFailed(PreparationError):
+    """Lemonade could not fetch something, which the fallback may still get."""
+
+
 class ModelActivities:
     def __init__(
         self, base_url: str, *, api_key: str | None = None, poll_interval: float = 1.0
@@ -83,10 +88,13 @@ class ModelActivities:
         self._workers: dict[str, threading.Thread] = {}
         self._pending_restart: dict[str, bool] = {}
         self._generation: dict[str, int] = {}
+        self.fallback: DirectDownload | None = None
 
     def close(self) -> None:
         """Detach our observers, never cancel a server-owned download."""
         self._stop.set()
+        if self.fallback is not None:
+            self.fallback.close()
         with self._lock:
             workers = list(self._workers.values())
         for worker in workers:
@@ -142,6 +150,8 @@ class ModelActivities:
         return True
 
     def _mark_unavailable(self, exc: Exception, *, budget: StatusBudget | None) -> None:
+        if self.fallback is not None and not self.fallback.available.is_set():
+            return  # Our own restart. The models it unloads are prepared again.
         detail = "Lemonade status is temporarily unavailable. Please retry."
         if budget is None:
             if isinstance(exc, httpx.HTTPError):
@@ -294,15 +304,16 @@ class ModelActivities:
             f"{self.base_url}/api/v1/{path}", json=body, headers=self.headers,
             timeout=300.0 if path == "load" else 60.0,
         )
+        failure = DownloadFailed if path == "pull" else PreparationError
         if response.status_code >= 400:
-            raise PreparationError(f"Lemonade {path}: {response.status_code} {response.text[:400]}")
+            raise failure(f"Lemonade {path}: {response.status_code} {response.text[:400]}")
         payload: dict[str, Any] = response.json()
         if not isinstance(payload, dict):
             raise PreparationError(f"Lemonade {path} returned an invalid object.")
         if payload.get("status") in {"error", "failed"} or payload.get("error"):
             error = payload.get("error")
             message = error.get("message") if isinstance(error, dict) else error
-            raise PreparationError(str(message or payload.get("message") or payload))
+            raise failure(str(message or payload.get("message") or payload))
         return payload
 
     def _progress(
@@ -412,6 +423,148 @@ class ModelActivities:
                     )
             self._set(model, "ready", generation=generation)
 
+    def _supplied(self, requirement: ModelRequirement, generation: int) -> bool:
+        """Fetch what Lemonade could not. False when it lacked nothing, or can't be."""
+        if self.fallback is None or requirement.cloud:
+            return False
+        model = requirement.model
+
+        def progress(file: str, done: int, total: int) -> None:
+            self._set(
+                model, "downloading", generation=generation, file=file,
+                bytes_downloaded=done, bytes_total=total or None,
+                percent=100 * done / total if total else None,
+            )
+
+        try:
+            supplied = self.fallback.supply(
+                model, requirement.load_options.get("whispercpp_backend"), progress
+            )
+        except FAILURES as exc:
+            raise PreparationError(f"Could not download {model}: {exc}") from exc
+        if supplied:
+            with self._lock:
+                # The restart unloaded these, and a failed load makes Lemonade evict
+                # every other model before that.
+                for other, row in list(self._rows.items()):
+                    needed = self._requirements[other]
+                    if row["status"] in {"ready", "unknown"} and not needed.cloud:
+                        self._start(needed)
+        return supplied
+
+    def _prepare(self, requirement: ModelRequirement, generation: int, retry: bool) -> None:
+        model = requirement.model
+        pulled = False
+        observed_job = False
+        deadline = time.monotonic() + 1800
+        while not self._stop.is_set():
+            with self._lock:
+                if generation != self._generation.get(model, 0):
+                    return
+            if time.monotonic() >= deadline:
+                raise PreparationError(
+                    f"Timed out preparing {model}. Check Lemonade and Retry."
+                )
+            jobs = self._get("downloads")
+            if not isinstance(jobs, list):
+                raise PreparationError("Lemonade returned an invalid download list.")
+            job = next((j for j in jobs if j.get("model_name") == model), None)
+            rows = (self._get("models?show_all=true") or {}).get("data") or []
+            row = next((r for r in rows if r.get("id") == model), None)
+            if row is None:
+                raise PreparationError(
+                    f"{model} is absent from the Lemonade catalogue. "
+                    "Check its configured assignment/provider registration; "
+                    "no replacement was selected."
+                )
+            labels = set(row.get("labels") or [])
+            if requirement.label == "embedding" and "embeddings" in labels:
+                labels.add("embedding")
+            if requirement.label not in labels:
+                raise PreparationError(f"{model} has no {requirement.label} capability.")
+            cloud = row.get("recipe") == "cloud" or bool(row.get("cloud_provider"))
+            if requirement.non_thinking:
+                cleanup_parameters(model, local=not cloud, recipe=str(row.get("recipe")))
+            if cloud != requirement.cloud:
+                raise PreparationError(
+                    f"{model}'s catalogue placement differs from its assignment."
+                )
+            if cloud:
+                cloud_info = (self._get("system-info") or {}).get("cloud") or {}
+                if not isinstance(cloud_info, dict):
+                    raise PreparationError(
+                        "Lemonade returned invalid cloud provider information."
+                    )
+                providers = cloud_info.get("providers") or []
+                if isinstance(providers, dict):
+                    providers = [dict(value, name=name) for name, value in providers.items()]
+                if not isinstance(providers, list) or not all(
+                    isinstance(p, dict) for p in providers
+                ):
+                    raise PreparationError("Lemonade returned an invalid cloud provider list.")
+                provider: dict[str, Any] = next(
+                    (p for p in providers if p.get("name") == row.get("cloud_provider")), {}
+                )
+                if provider.get("wire_format") != "openai":
+                    raise PreparationError(
+                        f"{model}'s provider is unavailable or not OpenAI-wire. "
+                        "Check its registration/key; no local download was started."
+                    )
+                self._set(model, "ready", generation=generation)
+                return
+            if row.get("recipe") == "collection.router":
+                raise PreparationError(
+                    "Legacy router collections cannot serve model prerequisites."
+                )
+            if job:
+                observed_job = True
+                state = str(job.get("status") or "").lower()
+                if state in {"failed", "error", "cancelled", "canceled"} or job.get("error"):
+                    if not retry:
+                        cancelled = state in {"cancelled", "canceled"}
+                        raise (PreparationError if cancelled else DownloadFailed)(
+                            str(job.get("error") or job.get("message") or state)
+                        )
+                    if not row.get("downloaded"):
+                        self._check_resource(requirement, rows)
+                        job = self._post("pull", {
+                            "model_name": model, "stream": True, "subscribe": False,
+                        })
+                        pulled = True
+                        observed_job = False
+                        retry = False
+                        self._progress(model, job, generation=generation)
+                        self._stop.wait(self.poll_interval)
+                        continue
+                    job = {}
+                    state = "completed"
+                if not job.get("complete") and state not in {
+                    "complete", "completed", "success"
+                }:
+                    self._progress(model, job, generation=generation)
+                    self._stop.wait(self.poll_interval)
+                    continue
+            if not row.get("downloaded"):
+                self._check_resource(requirement, rows)
+                if observed_job:
+                    raise DownloadFailed(
+                        f"{model}'s download ended without installed files. Retry."
+                    )
+                if not pulled:
+                    job = self._post("pull", {
+                        "model_name": model, "stream": True, "subscribe": False,
+                    })
+                    pulled = True
+                    self._progress(model, job, generation=generation)
+                self._stop.wait(self.poll_interval)
+                continue
+            if self.fallback is not None and self.fallback.missing_backend(
+                row, requirement.load_options.get("whispercpp_backend"), self._get("system-info")
+            ):
+                raise DownloadFailed(f"The {row.get('recipe')} backend is not installed.")
+            self._load(requirement, rows, generation)
+            return
+
     def _run(
         self,
         requirement: ModelRequirement,
@@ -420,112 +573,29 @@ class ModelActivities:
         on_transport_failure: Callable[[httpx.TransportError], None] | None = None,
     ) -> None:
         model = requirement.model
-        pulled = False
-        observed_job = False
-        deadline = time.monotonic() + 1800
+        supplied = False
         try:
-            while not self._stop.is_set():
-                with self._lock:
-                    if generation != self._generation.get(model, 0):
-                        return
-                if time.monotonic() >= deadline:
-                    raise PreparationError(
-                        f"Timed out preparing {model}. Check Lemonade and Retry."
-                    )
-                jobs = self._get("downloads")
-                if not isinstance(jobs, list):
-                    raise PreparationError("Lemonade returned an invalid download list.")
-                job = next((j for j in jobs if j.get("model_name") == model), None)
-                rows = (self._get("models?show_all=true") or {}).get("data") or []
-                row = next((r for r in rows if r.get("id") == model), None)
-                if row is None:
-                    raise PreparationError(
-                        f"{model} is absent from the Lemonade catalogue. "
-                        "Check its configured assignment/provider registration; "
-                        "no replacement was selected."
-                    )
-                labels = set(row.get("labels") or [])
-                if requirement.label == "embedding" and "embeddings" in labels:
-                    labels.add("embedding")
-                if requirement.label not in labels:
-                    raise PreparationError(f"{model} has no {requirement.label} capability.")
-                cloud = row.get("recipe") == "cloud" or bool(row.get("cloud_provider"))
-                if requirement.non_thinking:
-                    cleanup_parameters(model, local=not cloud, recipe=str(row.get("recipe")))
-                if cloud != requirement.cloud:
-                    raise PreparationError(
-                        f"{model}'s catalogue placement differs from its assignment."
-                    )
-                if cloud:
-                    cloud_info = (self._get("system-info") or {}).get("cloud") or {}
-                    if not isinstance(cloud_info, dict):
-                        raise PreparationError(
-                            "Lemonade returned invalid cloud provider information."
-                        )
-                    providers = cloud_info.get("providers") or []
-                    if isinstance(providers, dict):
-                        providers = [dict(value, name=name) for name, value in providers.items()]
-                    if not isinstance(providers, list) or not all(
-                        isinstance(p, dict) for p in providers
-                    ):
-                        raise PreparationError("Lemonade returned an invalid cloud provider list.")
-                    provider: dict[str, Any] = next(
-                        (p for p in providers if p.get("name") == row.get("cloud_provider")), {}
-                    )
-                    if provider.get("wire_format") != "openai":
-                        raise PreparationError(
-                            f"{model}'s provider is unavailable or not OpenAI-wire. "
-                            "Check its registration/key; no local download was started."
-                        )
-                    self._set(model, "ready", generation=generation)
+            while True:
+                restarts = self.fallback.restarts if self.fallback else 0
+                try:
+                    self._prepare(requirement, generation, retry)
                     return
-                if row.get("recipe") == "collection.router":
-                    raise PreparationError(
-                        "Legacy router collections cannot serve model prerequisites."
-                    )
-                if job:
-                    observed_job = True
-                    state = str(job.get("status") or "").lower()
-                    if state in {"failed", "error", "cancelled", "canceled"} or job.get("error"):
-                        if not retry:
-                            raise PreparationError(
-                                str(job.get("error") or job.get("message") or state)
-                            )
-                        if not row.get("downloaded"):
-                            self._check_resource(requirement, rows)
-                            job = self._post("pull", {
-                                "model_name": model, "stream": True, "subscribe": False,
-                            })
-                            pulled = True
-                            observed_job = False
-                            retry = False
-                            self._progress(model, job, generation=generation)
-                            self._stop.wait(self.poll_interval)
-                            continue
-                        job = {}
-                        state = "completed"
-                    if not job.get("complete") and state not in {
-                        "complete", "completed", "success"
-                    }:
-                        self._progress(model, job, generation=generation)
-                        self._stop.wait(self.poll_interval)
+                except httpx.TransportError:
+                    # Another model's fallback restarted Lemonade under this one.
+                    if self.fallback is None or self.fallback.restarts == restarts:
+                        raise
+                    self.fallback.available.wait(timeout=120)
+                except PreparationError as exc:
+                    if self.fallback is not None and self.fallback.restarts != restarts:
+                        # Lemonade reports a load it had to abandon as an error.
+                        self.fallback.available.wait(timeout=120)
                         continue
-                if not row.get("downloaded"):
-                    self._check_resource(requirement, rows)
-                    if observed_job:
-                        raise PreparationError(
-                            f"{model}'s download ended without installed files. Retry."
-                        )
-                    if not pulled:
-                        job = self._post("pull", {
-                            "model_name": model, "stream": True, "subscribe": False,
-                        })
-                        pulled = True
-                        self._progress(model, job, generation=generation)
-                    self._stop.wait(self.poll_interval)
-                    continue
-                self._load(requirement, rows, generation)
-                return
+                    if not isinstance(exc, DownloadFailed):
+                        raise
+                    if supplied or not self._supplied(requirement, generation):
+                        raise
+                    supplied = True
+                retry = False
         except httpx.HTTPError as exc:
             if isinstance(exc, httpx.TransportError) and on_transport_failure is not None:
                 on_transport_failure(exc)
@@ -562,6 +632,15 @@ def activities_for(base_url: str, *, api_key: str | None = None) -> ModelActivit
 def existing_activities(base_url: str) -> ModelActivities | None:
     with _MANAGERS_LOCK:
         return _MANAGERS.get(base_url.rstrip("/"))
+
+
+def restarting_activities() -> list[dict[str, Any]] | None:
+    """Progress to report while our fallback restarts Lemonade, else None."""
+    with _MANAGERS_LOCK:
+        for manager in _MANAGERS.values():
+            if manager.fallback is not None and not manager.fallback.available.is_set():
+                return manager.snapshot()
+    return None
 
 
 def forget_activities() -> None:

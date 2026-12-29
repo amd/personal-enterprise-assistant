@@ -25,14 +25,14 @@ from .diagnostics import failure
 from .errors import CosError
 from .events import emit
 from .models.lemonade import Bundle
-from .platforms import MACOS
+from .platforms import packaged_mac
 
 _STAGED = "_staged.sha256"
 _AGENT_MARKER = "login-agent-registered"
 
 
 def packaged() -> bool:
-    return MACOS and bool(getattr(sys, "frozen", False))
+    return packaged_mac()
 
 
 def _archive() -> Path | None:

@@ -15,6 +15,10 @@ MACOS: bool = sys.platform == "darwin"
 WINDOWS: bool = sys.platform == "win32"
 
 
+def packaged_mac() -> bool:
+    return MACOS and bool(getattr(sys, "frozen", False))
+
+
 def local_app_data() -> str | None:
     """The per-user directory that holds ``ChiefOfStaff``, where one is defined."""
     if local := os.environ.get("LOCALAPPDATA"):
