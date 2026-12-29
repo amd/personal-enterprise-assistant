@@ -45,6 +45,12 @@ describe("AboutSection", () => {
 });
 
 describe("SettingsView", () => {
+  it("opens the longer sync from its own section", async () => {
+    renderWithClient(<SettingsView />);
+    fireEvent.click(screen.getByRole("button", { name: "Sync" }));
+    expect(await screen.findByRole("button", { name: "Sync now" })).toBeTruthy();
+  });
+
   const report = vi.spyOn(api, "desktopAction").mockResolvedValue(undefined);
   it("selects the actual service log path for attaching without Explorer", async () => {
     const path = "C:\\Example Folder\\logs\\cos.log";

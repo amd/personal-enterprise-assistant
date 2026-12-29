@@ -62,7 +62,13 @@ from ..storage.stage_log import (
 )
 from ..storage.stages_repo import StagesRepo
 from ..storage.tasks_repo import TasksRepo, TaskWrite, task_key
-from ..time_utils import Window, extend_back_to, first_run_window, parse_iso
+from ..time_utils import (
+    MONDAY_LOOKBACK_HOURS,
+    Window,
+    extend_back_to,
+    first_run_window,
+    parse_iso,
+)
 from .compose import SYSTEM as SUMMARY_SYSTEM
 from .compose import BriefingInput, build_compose_prompt, compose_deterministic
 from .extract import (
@@ -368,6 +374,10 @@ def fetch_all_sources(
     windows: dict[str, Window] = {}
     for connector in build_configured() if connectors is None else connectors:
         source_window, limit = window, max_items
+        # A deliberate look further back than any routine run needs the deeper
+        # cap too, or a busy mailbox is cut off long before the window is.
+        if window.reason == "manual" and window.lookback_hours > MONDAY_LOOKBACK_HOURS:
+            limit = max(max_items, initial_max_items)
         if runs_repo is not None:
             last_success = runs_repo.last_success_for(connector.name)
             if last_success is None:

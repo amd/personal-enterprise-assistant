@@ -28,6 +28,7 @@ import { boundAccelerator } from "../../lib/dictation";
 import { ConnectWizard } from "../onboarding/ConnectWizard";
 import { RoutingProfiles } from "../hero/WorkerEndpoints";
 import { useProfileApplying } from "../../hooks/useProfileApply";
+import { CatchUpSync } from "../settings/CatchUpSync";
 import { ProjectsSection } from "../settings/ProjectsSection";
 import { UpdateControls } from "../updates/Updates";
 import { EmptyState } from "../ui/EmptyState";
@@ -65,6 +66,14 @@ export function SettingsView({ onClose }: { onClose?: () => void }) {
     ) },
     { id: "onboarding", label: "Onboarding", render: () => <ConnectWizard inline onClose={onClose} /> },
     { id: "projects", label: "Projects", render: () => <ProjectsSection /> },
+    { id: "sync", label: "Sync", render: () => (
+      <div>
+        <SectionHeading title="Sync" detail="Catch up after time away." />
+        <SettingRow label="Sync further back">
+          <CatchUpSync />
+        </SettingRow>
+      </div>
+    ) },
     { id: "voice", label: "Voice", render: () => <VoiceSection /> },
   ];
   // Opens on Appearance, not the first entry: About configures nothing.
