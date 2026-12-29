@@ -3242,6 +3242,11 @@ export interface components {
             fell_through: number;
             /** Input Tokens */
             input_tokens: number;
+            /**
+             * Location
+             * @enum {string}
+             */
+            location: "local" | "cloud" | "onprem";
             /** Output Tokens */
             output_tokens: number;
             /**
@@ -3301,6 +3306,7 @@ export interface components {
             /** Date */
             date: string;
             local: components["schemas"]["UsageTotals"];
+            onprem: components["schemas"]["UsageTotals"];
         };
         /**
          * UsageExport
@@ -3386,6 +3392,7 @@ export interface components {
             /** Days */
             days: number;
             local: components["schemas"]["UsageTotals"];
+            onprem: components["schemas"]["UsageTotals"];
             /** Runs */
             runs: components["schemas"]["UsageRun"][];
             /** Since */
@@ -3400,7 +3407,8 @@ export interface components {
          * @description One briefing's spend, which is the PRD's literal ask.
          *
          *     Read from the ledger rather than from the `runs` columns, so a run whose
-         *     roll-up never happened still reports honestly.
+         *     roll-up never happened still reports honestly. The cloud figures here match
+         *     those columns, so they include on-prem gateway spend.
          */
         UsageRun: {
             /** Cloud Cached Input Tokens */

@@ -3890,6 +3890,15 @@
             "title": "Input Tokens",
             "type": "integer"
           },
+          "location": {
+            "enum": [
+              "local",
+              "cloud",
+              "onprem"
+            ],
+            "title": "Location",
+            "type": "string"
+          },
           "output_tokens": {
             "title": "Output Tokens",
             "type": "integer"
@@ -3914,6 +3923,7 @@
         "required": [
           "tag",
           "placement",
+          "location",
           "units",
           "calls",
           "input_tokens",
@@ -3995,11 +4005,15 @@
           },
           "local": {
             "$ref": "#/components/schemas/UsageTotals"
+          },
+          "onprem": {
+            "$ref": "#/components/schemas/UsageTotals"
           }
         },
         "required": [
           "date",
           "cloud",
+          "onprem",
           "local"
         ],
         "title": "UsageDay",
@@ -4171,6 +4185,9 @@
           "local": {
             "$ref": "#/components/schemas/UsageTotals"
           },
+          "onprem": {
+            "$ref": "#/components/schemas/UsageTotals"
+          },
           "runs": {
             "items": {
               "$ref": "#/components/schemas/UsageRun"
@@ -4197,6 +4214,7 @@
           "until",
           "timezone",
           "cloud",
+          "onprem",
           "local",
           "by_tag",
           "by_day",
@@ -4208,7 +4226,7 @@
         "type": "object"
       },
       "UsageRun": {
-        "description": "One briefing's spend, which is the PRD's literal ask.\n\nRead from the ledger rather than from the `runs` columns, so a run whose\nroll-up never happened still reports honestly.",
+        "description": "One briefing's spend, which is the PRD's literal ask.\n\nRead from the ledger rather than from the `runs` columns, so a run whose\nroll-up never happened still reports honestly. The cloud figures here match\nthose columns, so they include on-prem gateway spend.",
         "properties": {
           "cloud_cached_input_tokens": {
             "title": "Cloud Cached Input Tokens",

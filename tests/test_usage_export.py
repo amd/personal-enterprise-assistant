@@ -142,6 +142,18 @@ def test_export_uses_the_half_open_local_week_and_exact_additive_totals(db, down
     assert cloud["Tokens"] == 33
 
 
+def test_onprem_usage_has_its_own_row(db, downloads):
+    week = usage_window(NOW, "UTC")
+    repo = TokenUsageRepo(db)
+    repo.record("rank", "cloud", input_tokens=10, at=week.start_at)
+    repo.record("rank", "cloud", input_tokens=20, onprem=True, at=week.start_at)
+    rows = rows_by_task_and_location(export_usage(db, downloads, now=NOW).path)
+    assert {key: row["Input"] for key, row in rows.items()} == {
+        ("Ranking sources", "Cloud"): 10,
+        ("Ranking sources", "On-prem"): 20,
+    }
+
+
 def test_reexports_share_one_report_identity_and_keep_the_latest_snapshot(db, downloads):
     week = usage_window(NOW, "UTC")
     repo = TokenUsageRepo(db)

@@ -693,7 +693,7 @@ class Conversation:
         usage = usage_of(messages)
         if not usage.calls:
             return
-        from ..models.provenance import placement_of
+        from ..models.provenance import onprem_of, placement_of
         from ..storage.token_usage_repo import TokenUsageRepo
 
         try:
@@ -707,6 +707,7 @@ class Conversation:
                 cached_input_tokens=usage.cached_input_tokens,
                 output_tokens=usage.output_tokens,
                 default_used=fell_through,
+                onprem=onprem_of(self._conn, self._settings.models, Tag.CHAT),
             )
         except Exception as exc:  # bookkeeping must never fail a turn
             emit("usage.unrecorded", tag=Tag.CHAT.value, error=str(exc)[:200])

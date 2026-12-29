@@ -69,9 +69,8 @@ function tokensByTag(rows: readonly UsageByTag[]): Map<string, number> {
  * ledger carries `route_to` per call, but `GET /usage` does not expose it per
  * tag. Until it does, this is the honest shape.
  *
- * The top-level `cloud` / `local` totals (`api/routes/usage.py:299-302`)
- * cannot be used instead. They are binary, so on-prem spend is already folded
- * into `cloud` there and no three-way split can be recovered from them.
+ * The top-level totals in `GET /usage` separate on-prem from cloud by where each
+ * call ran, but they cannot tell Agent Hub from this laptop.
  */
 export function TokenBar({ byTag, assignments, tierFor, days }: Props) {
   // Undefined while usage is loading or down -- a dash, never a false zero.

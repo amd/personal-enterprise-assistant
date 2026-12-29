@@ -133,6 +133,24 @@ def provider_locations(
     return route_locations(routes(accounts, legacy_owner(conn, accounts)))
 
 
+def is_onprem(conn: sqlite3.Connection, provider: str) -> bool:
+    """Whether a provider's declared location is on-prem, from stored accounts only.
+
+    Usage is recorded inside a run's transaction, where ``provider_locations``
+    cannot adopt a legacy account or read the vault. Unknown routes are not on-prem.
+    """
+    if provider == "amdonprem":
+        return True
+    try:
+        gateways = [s for s in load_deployment().connections if s.type == "gateway"]
+        with guard(conn):
+            repo = AccountRepo(conn)
+            accounts = [(spec, a) for spec in gateways for a in repo.accounts_for(spec.id)]
+    except (ProfileError, sqlite3.Error):
+        return False
+    return route_locations(routes(accounts, None)).get(provider) == "onprem"
+
+
 def route_locations(
     configured: Iterable[tuple[str, str, ConnectionSpec, ConnectionAccount]],
 ) -> dict[str, Literal["cloud", "onprem"]]:

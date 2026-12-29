@@ -8,18 +8,70 @@ import { formatDuration } from "../lib/time";
 import { useModels, useUsage } from "../hooks/useApi";
 import { api } from "../lib/api";
 import { PLACEMENT_FILL, activityLabel } from "./ModelPanel";
+import { TIER_FILL, TIER_MARK_EDGE } from "./hero/tiers";
 import { HoverCard } from "./ui/HoverCard";
 import type { UsageByTag, UsageReport, UsageTotals } from "../lib/types";
 
+type Location = UsageByTag["location"];
+
+/** Each location's name, fill and tooltip. On-prem matches the token card: teal
+ * needs its hairline to be visible on white. */
+const LOCATIONS: Record<Location, { label: string; fill: string; where: string }> = {
+  cloud: { label: "Cloud", fill: PLACEMENT_FILL.cloud, where: "Model usage on a cloud server." },
+  onprem: {
+    label: "On-prem",
+    fill: `${TIER_FILL.onprem} ${TIER_MARK_EDGE}`,
+    where: "Model usage on a server in your organization's network.",
+  },
+  local: { label: "Local", fill: PLACEMENT_FILL.local, where: "Model usage on this device." },
+};
+
+interface Side {
+  location: Location;
+  totals: UsageTotals;
+}
+
+interface SideShare {
+  location: Location;
+  pct: number;
+}
+
+const EMPTY_SHARES: SideShare[] = [
+  { location: "cloud", pct: 0 },
+  { location: "local", pct: 0 },
+];
+
+/** Cloud and local always, on-prem once it has been used. Most installs have no
+ * on-prem server, and an older backend does not report one. */
+function sidesOf(report: UsageReport): Side[] {
+  const sides: Side[] = [{ location: "cloud", totals: report.cloud }];
+  if (report.onprem?.units) sides.push({ location: "onprem", totals: report.onprem });
+  return [...sides, { location: "local", totals: report.local }];
+}
+
+/** Whole percentages that always add up to 100, or all zero when nothing was spent. */
+function sharesOf(sides: readonly Side[]): SideShare[] {
+  const total = sides.reduce((sum, side) => sum + tokens(side.totals), 0);
+  let spent = 0;
+  let shown = 0;
+  return sides.map(({ location, totals }) => {
+    spent += tokens(totals);
+    const upTo = total === 0 ? 0 : Math.round((spent / total) * 100);
+    const pct = upTo - shown;
+    shown = upTo;
+    return { location, pct };
+  });
+}
+
 /**
- * How the window's token spend split between the cloud and this machine.
+ * How the window's token spend split between the cloud, on-prem servers and this machine.
  *
  * One strip, always visible, directly under the model rows -- the same pairing
  * `ChatsPane` already explains: which model ran a thing and what it cost are
  * the same question asked twice. The rows say where each tag runs; this says
  * what that choice actually added up to.
  *
- * The strip names its measure, its window, and both shares in words, and
+ * The strip names its measure, its window, and each share in words, and
  * nothing else. Every per-side and per-tag figure lives in the hover, for the
  * same reason the model rows carry no prose: this rail is 264px, and a
  * sentence in it pushes the thing it describes off its own line.
@@ -80,7 +132,7 @@ export function UsageBar() {
     return (
       <Frame>
         <Header window="--" />
-        <Track cloudPct={0} localPct={0} />
+        <Track shares={EMPTY_SHARES} />
         <div className="flex items-center justify-between gap-2 mt-1 text-xs">
           <span className="text-zinc-400 dark:text-ink-secondary truncate">Usage unavailable</span>
           <button
@@ -103,19 +155,13 @@ export function UsageBar() {
     return (
       <Frame>
         <Header window="--" />
-        <Track cloudPct={0} localPct={0} />
-        <Caption cloudPct={0} localPct={0} />
+        <Track shares={EMPTY_SHARES} />
+        <Caption shares={EMPTY_SHARES} />
       </Frame>
     );
   }
 
-  const cloud = tokens(data.cloud);
-  const local = tokens(data.local);
-  const total = cloud + local;
-  // Zero total leaves both at 0%, which draws the empty track rather than
-  // dividing by zero or quietly calling it 100% of nothing.
-  const cloudPct = total === 0 ? 0 : Math.round((cloud / total) * 100);
-  const localPct = total === 0 ? 0 : 100 - cloudPct;
+  const shares = sharesOf(sidesOf(data));
   const label = windowLabel(data);
 
   return (
@@ -147,8 +193,8 @@ export function UsageBar() {
         >
           <Frame>
             <Header window={label} />
-            <Track cloudPct={cloudPct} localPct={localPct} />
-            <Caption cloudPct={cloudPct} localPct={localPct} />
+            <Track shares={shares} />
+            <Caption shares={shares} />
           </Frame>
         </button>
       )}
@@ -182,72 +228,46 @@ function Header({ window: label }: { window: string }) {
 }
 
 /**
- * The bar. Both segments are rendered whatever their share, so the zero side
- * is a 0px segment rather than an absent one -- which is why the caption
- * carries the words: a cloud total of zero (the state this ships in) must
- * still read as "cloud, nothing" and not as "cloud is not a thing here".
+ * The bar. Only sides with a share are drawn, so the caption carries the words:
+ * a cloud total of zero must still read as "cloud, nothing" and not as "cloud
+ * is not a thing here". The gap makes each boundary a seam and not only a
+ * colour change, which is the one cue a deuteranope does get.
  */
-function Track({ cloudPct, localPct }: { cloudPct: number; localPct: number }) {
-  // A 2px bite of the track between the two fills, so the boundary is a seam
-  // and not a colour change -- the one cue a deuteranope does get. Only when
-  // both sides are drawn: at 0/100 it would be a notch at the end of a bar
-  // with nothing on the other side of it.
-  const split = cloudPct > 0 && localPct > 0;
+function Track({ shares }: { shares: readonly SideShare[] }) {
   return (
-    // One label on the whole bar rather than one per segment: a zero-width
-    // segment is still in the accessibility tree, so per-segment labels read
-    // out a thing that is not drawn, and the split only means anything as a
-    // pair anyway.
     <div
       role="img"
-      aria-label={`Token usage: cloud ${cloudPct}%, local ${localPct}%`}
-      className="flex h-3 w-full mt-1 rounded-full overflow-hidden bg-zinc-200 dark:bg-surface-hover"
+      aria-label={`Token usage: ${shares
+        .map(({ location, pct }) => `${LOCATIONS[location].label.toLowerCase()} ${pct}%`)
+        .join(", ")}`}
+      className="flex h-3 w-full gap-0.5 mt-1 rounded-full overflow-hidden bg-zinc-200 dark:bg-surface-hover"
     >
-      <span style={{ width: `${cloudPct}%` }} className={PLACEMENT_FILL.cloud} />
-      <span
-        style={{ width: `${localPct}%` }}
-        className={`${PLACEMENT_FILL.local} ${
-          split ? "border-l-2 border-zinc-200 dark:border-separator" : ""
-        }`}
-      />
+      {shares.filter(({ pct }) => pct > 0).map(({ location, pct }) => (
+        <span key={location} style={{ width: `${pct}%` }} className={LOCATIONS[location].fill} />
+      ))}
     </div>
   );
 }
 
-function Caption({ cloudPct, localPct }: { cloudPct: number; localPct: number }) {
+/** Each side's share, named, in the order of the segments above. */
+function Caption({ shares }: { shares: readonly SideShare[] }) {
   return (
     <div className="flex items-center justify-between gap-2 mt-1 text-xs text-zinc-500 dark:text-ink-secondary">
-      {/* Cloud first, matching the segment order above, so each label sits on
-          the side its fill grows from. */}
-      <Share placement="cloud" label="Cloud" pct={cloudPct} />
-      <Share placement="local" label="Local" pct={localPct} />
+      {shares.map(({ location, pct }) => (
+        <span key={location} className="flex shrink-0 items-center gap-1">
+          <Mark location={location} />
+          {LOCATIONS[location].label} <span className="tabular-nums">{pct}%</span>
+        </span>
+      ))}
     </div>
   );
 }
 
-/** One side's share, named.
- *
- * The dot is `aria-hidden`: the word beside it already says which side this
- * is, and a screen reader announcing a colour swatch adds nothing the text
- * does not carry. The figure is text ink, not the series colour -- see the
- * module docstring. */
-function Share({
-  placement,
-  label,
-  pct,
-}: {
-  placement: "cloud" | "local";
-  label: string;
-  pct: number;
-}) {
+/** A side's colour as a dot. Hidden from screen readers because the word beside
+ * it already names the side; the colour only cross-references the bar. */
+function Mark({ location }: { location: Location }) {
   return (
-    <span className="flex shrink-0 items-center gap-1">
-      <span
-        aria-hidden
-        className={`h-1.5 w-1.5 shrink-0 rounded-full ${PLACEMENT_FILL[placement]}`}
-      />
-      {label} <span className="tabular-nums">{pct}%</span>
-    </span>
+    <span aria-hidden className={`h-1.5 w-1.5 shrink-0 rounded-full ${LOCATIONS[location].fill}`} />
   );
 }
 
@@ -326,12 +346,13 @@ function Section({
   );
 }
 
-/** The window's figures, both sides, zeros included.
+/** The window's figures for each side, zeros included.
  *
  * A cloud column of all zeros is the correct answer today, not a missing one,
  * so it renders its figures rather than collapsing to a dash -- the dash is
  * reserved for a value the payload genuinely does not carry. */
 function Totals({ report }: { report: UsageReport }) {
+  const sides = sidesOf(report);
   return (
     <table className="w-full">
       <thead>
@@ -341,28 +362,22 @@ function Totals({ report }: { report: UsageReport }) {
           <th scope="col" className="text-left font-normal">
             <span className="sr-only">Measure</span>
           </th>
-          <SideHead placement="cloud" label="Cloud" />
-          <SideHead placement="local" label="Local" />
+          {sides.map(({ location }) => <SideHead key={location} location={location} />)}
         </tr>
       </thead>
       <tbody className="text-zinc-600 dark:text-ink-secondary">
-        <Figure
-          term="Model calls"
-          cloud={report.cloud.calls}
-          local={report.local.calls}
-          description={recordHelp}
-        />
-        <Figure term="Input" description="Tokens sent to the model, including cached input." cloud={report.cloud.input_tokens} local={report.local.input_tokens} />
+        <Figure term="Model calls" field="calls" sides={sides} description={recordHelp} />
+        <Figure term="Input" field="input_tokens" sides={sides} description="Tokens sent to the model, including cached input." />
         {/* Zero means "not reported" at least as often as "nothing cached" --
             the schema says so -- which is why it is a line of its own and is
             never netted off Input. */}
         <Figure
           term="Cached input"
+          field="cached_input_tokens"
+          sides={sides}
           description="Already included in input. Zero can also mean the model did not report cache use."
-          cloud={report.cloud.cached_input_tokens}
-          local={report.local.cached_input_tokens}
         />
-        <Figure term="Output" description="Tokens generated by the model." cloud={report.cloud.output_tokens} local={report.local.output_tokens} />
+        <Figure term="Output" field="output_tokens" sides={sides} description="Tokens generated by the model." />
       </tbody>
     </table>
   );
@@ -447,14 +462,12 @@ function CallMetricRow({
  * which is what makes the header readable without it. (`zinc-400` against
  * `emerald-500` was indistinguishable under deuteranopia; `lib/tone` records
  * why AMD orange is better and why that does not change this rule.) */
-function SideHead({ placement, label }: { placement: "cloud" | "local"; label: string }) {
+function SideHead({ location }: { location: Location }) {
+  const { label, where } = LOCATIONS[location];
   return (
-    <th title={placement === "cloud" ? "Model usage on a remote server." : "Model usage on this device."} scope="col" className="py-1 pl-4 font-medium text-zinc-500 dark:text-ink-secondary">
+    <th title={where} scope="col" className="py-1 pl-4 font-medium text-zinc-500 dark:text-ink-secondary">
       <span className="flex items-center justify-end gap-1">
-        <span
-          aria-hidden
-          className={`h-1.5 w-1.5 shrink-0 rounded-full ${PLACEMENT_FILL[placement]}`}
-        />
+        <Mark location={location} />
         {label}
       </span>
     </th>
@@ -463,13 +476,13 @@ function SideHead({ placement, label }: { placement: "cloud" | "local"; label: s
 
 function Figure({
   term,
-  cloud,
-  local,
+  field,
+  sides,
   description,
 }: {
   term: string;
-  cloud: number;
-  local: number;
+  field: keyof UsageTotals;
+  sides: readonly Side[];
   description: string;
 }) {
   return (
@@ -482,13 +495,13 @@ function Figure({
       >
         {term}
       </th>
-      {([["Cloud", cloud], ["Local", local]] as const).map(([location, value]) => (
+      {sides.map(({ location, totals }) => (
         <td
           key={location}
           className="py-0.5 pl-4 text-right tabular-nums"
-          title={`${location} · ${term} · ${value.toLocaleString()}. ${description}`}
+          title={`${LOCATIONS[location].label} · ${term} · ${totals[field].toLocaleString()}. ${description}`}
         >
-          {value.toLocaleString()}
+          {totals[field].toLocaleString()}
         </td>
       ))}
     </tr>
@@ -512,7 +525,7 @@ function Figure({
 function TagTable({ report }: { report: UsageReport }) {
   const models = useModels();
   const assigned = (models.data?.assignments ?? []).map((row) => row.tag);
-  // The API groups by both activity and placement. Keep both after a model switch.
+  // The API groups by both activity and location. Keep each after a model switch.
   const extra = report.by_tag.filter((row) => !assigned.includes(row.tag));
 
   return (
@@ -527,7 +540,7 @@ function TagTable({ report }: { report: UsageReport }) {
           <th title="The activity the model performed." scope="col" className="py-1 text-left font-medium">
             Task
           </th>
-          <th title="Where the model ran. A task that used both locations has two rows." scope="col" className="py-1 pl-3 text-left font-medium">
+          <th title="Where the model ran. A task that used several locations has a row for each." scope="col" className="py-1 pl-3 text-left font-medium">
             Location
           </th>
           <th title="Model calls in token records for this task and location. These add up to the Model calls above." scope="col" className="py-1 pl-3 text-right font-medium">
@@ -542,15 +555,20 @@ function TagTable({ report }: { report: UsageReport }) {
         {assigned.map((tag) => {
           const rows = report.by_tag.filter((row) => row.tag === tag);
           return rows.length
-            ? rows.map((row) => <TagRow key={`${tag}:${row.placement}`} tag={tag} row={row} />)
+            ? rows.map((row) => <TagRow key={`${tag}:${locationOf(row)}`} tag={tag} row={row} />)
             : <TagRow key={tag} tag={tag} row={undefined} />;
         })}
         {extra.map((row) => (
-          <TagRow key={`${row.tag}:${row.placement}`} tag={row.tag} row={row} />
+          <TagRow key={`${row.tag}:${locationOf(row)}`} tag={row.tag} row={row} />
         ))}
       </tbody>
     </table>
   );
+}
+
+/** An older backend reports only the placement. */
+function locationOf(row: UsageByTag): Location {
+  return row.location ?? row.placement;
 }
 
 function TagRow({
@@ -571,16 +589,13 @@ function TagRow({
               placement column reads the same way in all three places. */}
           <td className="py-0.5 pl-3 text-zinc-600 dark:text-ink-secondary">
             <span className="flex items-center gap-1">
-              <span
-                aria-hidden
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${PLACEMENT_FILL[row.placement]}`}
-              />
-              {row.placement === "cloud" ? "Cloud" : "Local"}
+              <Mark location={locationOf(row)} />
+              {LOCATIONS[locationOf(row)].label}
             </span>
           </td>
           <td
             className="py-0.5 pl-3 text-right tabular-nums text-zinc-500 dark:text-ink-secondary"
-            title={`${activityLabel(tag)} · ${row.placement} · ${row.calls.toLocaleString()} model call${row.calls === 1 ? "" : "s"} in token records.`}
+            title={`${activityLabel(tag)} · ${LOCATIONS[locationOf(row)].label} · ${row.calls.toLocaleString()} model call${row.calls === 1 ? "" : "s"} in token records.`}
           >
             {row.calls.toLocaleString()}
           </td>

@@ -322,6 +322,27 @@ class TestTheCrossCheckIsNotAssumedToAgree:
         assert cross["cloud_failed_calls"] == 2
 
 
+class TestOnPrem:
+    def test_onprem_is_neither_cloud_nor_local(self, client, db, monkeypatch):
+        repo = TokenUsageRepo(db)
+        repo.record("chat", "cloud", input_tokens=100)
+        repo.record("chat", "cloud", input_tokens=30, onprem=True)
+        repo.record("chat", "local", input_tokens=7)
+        monkeypatch.setattr(
+            "chief_of_staff.models.usage_log.read_since",
+            lambda *a, **k: LogReport(available=True, cloud=LogTotals(input_tokens=130)),
+        )
+        body = client.get("/usage", headers=AUTH).json()
+        want = {"cloud": 100, "onprem": 30, "local": 7}
+        for totals in (body, body["by_day"][0]):
+            assert {name: totals[name]["input_tokens"] for name in want} == want
+        assert [(r["placement"], r["location"], r["input_tokens"]) for r in body["by_tag"]] == [
+            ("cloud", "cloud", 100), ("cloud", "onprem", 30), ("local", "local", 7),
+        ]
+        # Lemonade's own log cannot tell the two gateways apart.
+        assert body["cross_check"]["cloud_input_token_delta"] == 0
+
+
 class TestByDay:
     def test_days_with_no_spend_are_present_rather_than_missing(self, client):
         """A day with no spend is a fact. Dropping the row makes it look like

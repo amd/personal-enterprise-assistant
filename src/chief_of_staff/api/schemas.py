@@ -1121,6 +1121,8 @@ class UsageByTag(BaseModel):
 
     tag: str
     placement: Literal["local", "cloud"]
+    # Richer than placement, as in `ModelAssignment`: a gateway route can be on-prem.
+    location: Literal["local", "cloud", "onprem"]
     units: int
     calls: int
     input_tokens: int
@@ -1141,6 +1143,7 @@ class UsageDay(BaseModel):
 
     date: str
     cloud: UsageTotals
+    onprem: UsageTotals
     local: UsageTotals
 
 
@@ -1148,7 +1151,8 @@ class UsageRun(BaseModel):
     """One briefing's spend, which is the PRD's literal ask.
 
     Read from the ledger rather than from the `runs` columns, so a run whose
-    roll-up never happened still reports honestly.
+    roll-up never happened still reports honestly. The cloud figures here match
+    those columns, so they include on-prem gateway spend.
     """
 
     run_id: str
@@ -1253,6 +1257,7 @@ class UsageReport(BaseModel):
     until: str
     timezone: str
     cloud: UsageTotals
+    onprem: UsageTotals
     local: UsageTotals
     by_tag: list[UsageByTag]
     by_day: list[UsageDay]
