@@ -77,7 +77,8 @@ tries `lemonade.attach_ports` (default **13305**, the standalone Lemonade port).
 If neither has a usable instance, the service spawns the staged build on the
 preferred port. Attaching lets COS coexist with a standalone server when the
 Windows mutex would block a second instance. The service only stops a Lemonade
-process it spawned.
+process it spawned. The packaged Mac app does not attach by default, because it can
+neither set up nor download models for a Lemonade it did not start.
 
 The spawn runs on a background thread, so the API answers long before the sidecar is
 ready — a cold start takes several minutes, most of it building the model cache. If

@@ -30,7 +30,7 @@ import tzlocal
 from pydantic import BaseModel, Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from .platforms import MACOS, local_app_data
+from .platforms import MACOS, local_app_data, packaged_mac
 
 if TYPE_CHECKING:
     from .models.profile_routing import RoutingRuntime
@@ -268,7 +268,9 @@ class LemonadeSettings(BaseModel):
     preferred_port: int = 13306
 
     # Fallback ports, probed in order after preferred_port is unavailable.
-    attach_ports: list[int] = Field(default_factory=lambda: [13305])
+    # None in the packaged Mac app: it runs its own copy beside any other, because it
+    # can neither set up nor download models for one it only attached to.
+    attach_ports: list[int] = Field(default_factory=lambda: [] if packaged_mac() else [13305])
     bundle_dir: Path | None = None
     # How long to wait for a spawned `lemond` to answer before giving up.
     #
