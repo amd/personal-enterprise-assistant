@@ -220,6 +220,21 @@ def test_calendar_handles_backfill_and_survive_refetch(tmp_path):
     assert db.execute("SELECT count(*) FROM calendar_events").fetchone()[0] == 2
 
 
+def test_past_onprem_usage_is_reclassified(tmp_path):
+    db = connect(tmp_path / "usage.db")
+    _migrate_below(db, tmp_path, 32)
+    db.executemany(
+        "INSERT INTO token_usage (at, tag, placement, route_to) "
+        "VALUES ('2026-01-01', 'rank', ?, ?)",
+        [("cloud", "amdonprem.model-a"), ("cloud", "amdoai.model-a"), ("local", "model-a")],
+    )
+    migrate(db)
+    rows = db.execute("SELECT route_to, onprem FROM token_usage ORDER BY id")
+    assert [tuple(row) for row in rows] == [
+        ("amdonprem.model-a", 1), ("amdoai.model-a", 0), ("model-a", 0),
+    ]
+
+
 def test_missing_handles_after_upgrade_and_legacy_refresh(tmp_path):
     import json
 

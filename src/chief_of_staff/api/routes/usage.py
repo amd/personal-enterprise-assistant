@@ -73,6 +73,9 @@ LONG_TURN_CALLS = 5
 # scheduled pass is once a morning, and it keeps one payload bounded.
 RUNS_PER_DAY = 4
 
+# Display order. Remote spend first, because it is the spend that costs money.
+LOCATIONS = ("cloud", "onprem", "local")
+
 
 @dataclass
 class _Bucket:
@@ -134,11 +137,11 @@ def _by_day(units: list[UsageUnit], tz: str, days: int) -> list[dict[str, Any]]:
     """
     zone = ZoneInfo(tz)
     buckets: dict[str, dict[str, _Bucket]] = defaultdict(
-        lambda: {"cloud": _Bucket(), "local": _Bucket()}
+        lambda: {location: _Bucket() for location in LOCATIONS}
     )
     for unit in units:
         key = unit.at.astimezone(zone).strftime("%Y-%m-%d")
-        buckets[key][unit.placement].add(unit)
+        buckets[key][unit.location].add(unit)
 
     today = datetime.now(zone).date()
     rows: list[dict[str, Any]] = []
@@ -147,8 +150,7 @@ def _by_day(units: list[UsageUnit], tz: str, days: int) -> list[dict[str, Any]]:
         rows.append(
             {
                 "date": day,
-                "cloud": buckets[day]["cloud"].totals(),
-                "local": buckets[day]["local"].totals(),
+                **{location: bucket.totals() for location, bucket in buckets[day].items()},
             }
         )
     return rows
@@ -328,27 +330,28 @@ def usage(
     since = usage_window(utc_now(), settings.timezone, days).start_at
     units = TokenUsageRepo(conn).units_since(since)
 
-    cloud, local = _Bucket(), _Bucket()
-    per_tag: dict[tuple[str, str], _Bucket] = defaultdict(_Bucket)
+    totals = {location: _Bucket() for location in LOCATIONS}
+    per_tag: dict[tuple[str, str, str], _Bucket] = defaultdict(_Bucket)
     for unit in units:
-        (cloud if unit.placement == "cloud" else local).add(unit)
-        per_tag[(unit.tag, unit.placement)].add(unit)
+        totals[unit.location].add(unit)
+        per_tag[(unit.tag, unit.placement, unit.location)].add(unit)
 
     tag_rows: list[dict[str, Any]] = [
         {
             "tag": tag,
             "placement": placement,
+            "location": location,
             **bucket.totals(),
             "fell_through": bucket.fell_through,
         }
-        for (tag, placement), bucket in per_tag.items()
+        for (tag, placement, location), bucket in per_tag.items()
     ]
     by_tag = sorted(
         tag_rows,
-        # Cloud first, then by input tokens. One list sorted by raw tokens
+        # Remote first, then by input tokens. One list sorted by raw tokens
         # would rank a chatty local model above the cloud call that actually
         # cost money, which is the opposite of the ordering this answers.
-        key=lambda row: (row["placement"] != "cloud", -int(row["input_tokens"])),
+        key=lambda row: (LOCATIONS.index(row["location"]), -int(row["input_tokens"])),
     )
 
     spend = _spend_by_run(units)
@@ -359,8 +362,7 @@ def usage(
         "since": isoformat(since),
         "until": isoformat(utc_now()),
         "timezone": settings.timezone,
-        "cloud": cloud.totals(),
-        "local": local.totals(),
+        **{location: bucket.totals() for location, bucket in totals.items()},
         "by_tag": by_tag,
         "by_day": _by_day(units, settings.timezone, days),
         "runs": _runs(
@@ -370,6 +372,9 @@ def usage(
             limit=days * RUNS_PER_DAY,
         ),
         "by_model": _by_model(log),
-        "cross_check": _cross_check(log, cloud.input_tokens),
+        # Lemonade's log counts every gateway call as cloud, on-prem included.
+        "cross_check": _cross_check(
+            log, totals["cloud"].input_tokens + totals["onprem"].input_tokens,
+        ),
         "call_metrics": _call_metrics(conn, since),
     }

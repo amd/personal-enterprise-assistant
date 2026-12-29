@@ -179,15 +179,16 @@ def _aggregate(conn: sqlite3.Connection, week: Week) -> list[dict[str, str | int
     with guard(conn):
         records = conn.execute(
             """
-            SELECT tag, placement,
+            SELECT tag, CASE WHEN onprem THEN 'On-prem' WHEN placement = 'cloud'
+                             THEN 'Cloud' ELSE 'Local' END AS location,
                    COALESCE(SUM(calls), 0) AS calls,
                    COALESCE(SUM(input_tokens), 0) AS input_tokens,
                    COALESCE(SUM(cached_input_tokens), 0) AS cached_input_tokens,
                    COALESCE(SUM(output_tokens), 0) AS output_tokens
               FROM token_usage
              WHERE at >= ? AND at < ?
-             GROUP BY tag, placement
-             ORDER BY tag, placement
+             GROUP BY tag, placement, onprem
+             ORDER BY tag, placement, onprem
             """,
             (isoformat(week.start_at).removesuffix("Z"), isoformat(week.end_at).removesuffix("Z")),
         ).fetchall()
@@ -212,7 +213,7 @@ def _aggregate(conn: sqlite3.Connection, week: Week) -> list[dict[str, str | int
         rows.append(
             {
                 "Task": label,
-                "Location": str(record["placement"]).capitalize(),
+                "Location": str(record["location"]),
                 "Model calls": int(record["calls"]),
                 "Input": input_tokens,
                 "Cached input": int(record["cached_input_tokens"]),

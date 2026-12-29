@@ -46,6 +46,16 @@ def placement_of(settings: ModelSettings, tag: Tag) -> str:
     return "local" if spec.provider is Provider.LEMONADE else "cloud"
 
 
+def onprem_of(conn: sqlite3.Connection, settings: ModelSettings, tag: Tag) -> bool:
+    """Whether a tag's gateway route is declared on-prem rather than cloud."""
+    from .configured_gateways import is_onprem
+
+    spec = settings.assignments.get(tag)
+    if spec is None or spec.provider is Provider.LEMONADE:
+        return False
+    return is_onprem(conn, spec.provider_name or settings.cloud_provider_name)
+
+
 def completion_recorder(
     conn: sqlite3.Connection,
     settings: ModelSettings,
@@ -97,6 +107,7 @@ def completion_recorder(
             cached_input_tokens=completion.cached_input_tokens,
             output_tokens=completion.output_tokens,
             default_used=completion.default_used,
+            onprem=onprem_of(conn, settings, completion.tag),
         )
         if completion.input_tokens == 0 and completion.output_tokens == 0:
             # Not an error: Lemonade's own log shows `tokens_reported: false`

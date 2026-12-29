@@ -5,18 +5,26 @@
 import hashlib
 import json
 from dataclasses import replace
+from datetime import timedelta
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from langchain_core.messages import AIMessage, HumanMessage
 
+from chief_of_staff.agent.conversation import Conversation
 from chief_of_staff.auth.secrets import SecretStore
-from chief_of_staff.config import Settings
+from chief_of_staff.config import ModelSpec, Provider, Settings, Tag
 from chief_of_staff.deployment import ConnectionSpec, DeploymentProfile
 from chief_of_staff.models import configured_gateways as gateways
+from chief_of_staff.models.provenance import completion_recorder
 from chief_of_staff.models.provider import Registration, _install
+from chief_of_staff.models.router import Completion
 from chief_of_staff.storage.connection_accounts import AccountRepo, binding_for
-from chief_of_staff.storage.db import get_connection
+from chief_of_staff.storage.db import get_connection, transaction
 from chief_of_staff.storage.migrate import migrate
+from chief_of_staff.storage.token_usage_repo import TokenUsageRepo
+from chief_of_staff.time_utils import utc_now
 
 
 def connection(**updates):
@@ -168,3 +176,44 @@ def test_legacy_key_cannot_be_adopted_for_new_named_endpoints(account_setup, mon
     SecretStore().set("old", "synthetic-legacy")
     repo.migrate_legacy(DeploymentProfile(schemaVersion=1, connections=[spec]))
     assert repo.accounts_for("gateway") == []
+
+
+def test_usage_on_an_onprem_route_is_recorded_as_onprem(account_setup, monkeypatch):
+    """Recording happens inside a run's transaction, and chat reports no provider."""
+    settings, db, repo = account_setup
+    spec = named_connection()
+    monkeypatch.setattr(
+        gateways, "load_deployment",
+        lambda: DeploymentProfile(schemaVersion=1, connections=[spec]),
+    )
+    account = activate(repo, spec)
+
+    def assign(tag, provider):
+        settings.models.assignments[tag] = ModelSpec(
+            provider=Provider.CLOUD, model="model-a", provider_name=provider,
+        )
+
+    assign(Tag.SUMMARIZE, gateways.provider_name(account, "internal"))
+    assign(Tag.RANK, gateways.provider_name(account))
+    assign(Tag.EXTRACT, "amdonprem")
+    assign(Tag.CODE_REVIEW, "unknown")
+    assign(Tag.CHAT, gateways.provider_name(account, "internal"))
+    record = completion_recorder(db, settings.models)
+    tags = (Tag.SUMMARIZE, Tag.RANK, Tag.EXTRACT, Tag.CODE_REVIEW, Tag.CLASSIFY)
+    with transaction(db):
+        for tag in tags:
+            record(Completion(text="ok", tag=tag, route_to="model-a", input_tokens=1))
+    reply = AIMessage("ok", usage_metadata={
+        "input_tokens": 1, "output_tokens": 1, "total_tokens": 2,
+    })
+    Conversation._record_usage(
+        SimpleNamespace(_conn=db, _settings=settings, thread_id="chat-1"),
+        [HumanMessage("hello"), reply], "model-a", fell_through=False,
+    )
+
+    units = TokenUsageRepo(db).units_since(utc_now() - timedelta(hours=1))
+    assert {unit.tag: unit.location for unit in units} == {
+        "summarize": "onprem", "rank": "cloud", "extract": "onprem",
+        "code_review": "cloud", "classify": "local", "chat": "onprem",
+    }
+    assert {unit.placement for unit in units if unit.onprem} == {"cloud"}

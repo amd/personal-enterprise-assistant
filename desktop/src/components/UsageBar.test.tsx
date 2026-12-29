@@ -121,3 +121,31 @@ describe("UsageBar observed calls", () => {
     expect(within(dialog).queryByText("0ms")).toBeNull();
   });
 });
+
+describe("UsageBar on-prem usage", () => {
+  const spend = (input_tokens: number) => ({ ...BASE_REPORT.local, units: 1, calls: 1, input_tokens });
+
+  it("draws on-prem as its own share, colour, column and row", async () => {
+    vi.mocked(api.models).mockResolvedValue({ assignments: [{ tag: "chat" }] } as never);
+    const dialog = await openUsage({
+      ...BASE_REPORT, cloud: spend(1), onprem: spend(1), local: spend(1),
+      by_tag: [
+        { ...spend(1), tag: "chat", placement: "cloud", location: "cloud", fell_through: 0 },
+        { ...spend(1), tag: "chat", placement: "cloud", location: "onprem", fell_through: 0 },
+      ],
+    });
+    // Thirds: rounding each share alone would add up to 99%.
+    const bar = screen.getByRole("img", { name: "Token usage: cloud 33%, on-prem 34%, local 33%" });
+    expect([...bar.children].map((e) => /bg-amd-\w+/.exec(e.className)?.[0]))
+      .toEqual([undefined, "bg-amd-teal", "bg-amd-orange"]);
+    expect(within(dialog).getByRole("columnheader", { name: "On-prem" })).toBeTruthy();
+    expect(within(dialog).getByRole("row", { name: "Chat Cloud 1 1" })).toBeTruthy();
+    expect(within(dialog).getByRole("row", { name: "Chat On-prem 1 1" })).toBeTruthy();
+  });
+
+  it("leaves on-prem out until it has been used", async () => {
+    const dialog = await openUsage({ ...BASE_REPORT, onprem: { ...BASE_REPORT.local } });
+    expect(screen.getByRole("img", { name: "Token usage: cloud 100%, local 0%" })).toBeTruthy();
+    expect(within(dialog).queryByText("On-prem")).toBeNull();
+  });
+});

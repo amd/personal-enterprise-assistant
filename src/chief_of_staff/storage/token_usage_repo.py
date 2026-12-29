@@ -51,6 +51,12 @@ class UsageUnit:
     cached_input_tokens: int = 0
     output_tokens: int = 0
     default_used: bool = False
+    onprem: bool = False
+
+    @property
+    def location(self) -> str:
+        """``placement``, with on-prem servers told apart from the cloud."""
+        return "onprem" if self.onprem else self.placement
 
     @property
     def total_tokens(self) -> int:
@@ -86,6 +92,7 @@ class TokenUsageRepo:
         cached_input_tokens: int = 0,
         output_tokens: int = 0,
         default_used: bool = False,
+        onprem: bool = False,
         at: datetime | None = None,
     ) -> None:
         """Append one unit of work.
@@ -99,8 +106,8 @@ class TokenUsageRepo:
                 """
                 INSERT INTO token_usage (
                     at, tag, run_id, thread_id, placement, route_to, calls,
-                    input_tokens, cached_input_tokens, output_tokens, default_used
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    input_tokens, cached_input_tokens, output_tokens, default_used, onprem
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     isoformat(at or utc_now()),
@@ -114,6 +121,7 @@ class TokenUsageRepo:
                     cached_input_tokens,
                     output_tokens,
                     int(default_used),
+                    int(onprem),
                 ),
             )
 
@@ -196,7 +204,8 @@ class TokenUsageRepo:
             rows = self._conn.execute(
                 """
                 SELECT at, tag, run_id, thread_id, placement, route_to, calls,
-                       input_tokens, cached_input_tokens, output_tokens, default_used
+                       input_tokens, cached_input_tokens, output_tokens, default_used,
+                       onprem
                   FROM token_usage
                  WHERE at >= ?
                  ORDER BY at DESC
@@ -220,4 +229,5 @@ def _unit(row: sqlite3.Row) -> UsageUnit:
         cached_input_tokens=int(row["cached_input_tokens"]),
         output_tokens=int(row["output_tokens"]),
         default_used=bool(row["default_used"]),
+        onprem=bool(row["onprem"]),
     )
