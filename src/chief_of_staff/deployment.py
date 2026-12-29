@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from .platforms import local_app_data
+from .platforms import local_app_data, packaged_mac
 
 
 class ProfileError(ValueError):
@@ -376,6 +376,10 @@ def load_deployment() -> DeploymentProfile:
             path = Path(directory) / "ChiefOfStaff" / "deployment.json"
             if path.exists():
                 return read_deployment(path)
+    # A Mac app has no installer to write those folders, so a distributor adds the
+    # file to the app: Contents/Resources, beside the backend folder this runs from.
+    if packaged_mac() and (path := Path(sys.executable).parents[1] / "deployment.json").exists():
+        return read_deployment(path)
     if _requires_installed_profile():
         raise ProfileError(
             "Installed distribution requires deployment.json. Repair or upgrade using your "
