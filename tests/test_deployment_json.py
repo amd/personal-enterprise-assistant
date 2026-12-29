@@ -110,6 +110,24 @@ def test_missing_metadata_with_legacy_wrapper(tmp_path, monkeypatch):
         load_deployment()
 
 
+def test_a_mac_app_carries_its_distributor_s_profile(tmp_path, monkeypatch):
+    monkeypatch.delenv("COS_DEPLOYMENT_JSON", raising=False)
+    monkeypatch.delenv("ProgramData", raising=False)
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr("chief_of_staff.platforms.MACOS", True)
+    monkeypatch.setattr("chief_of_staff.deployment._requires_installed_profile", lambda: False)
+    monkeypatch.setattr("sys.executable", str(tmp_path / "Resources/backend/cos"))
+    document = json.loads((ROOT / "docs/examples/deployment.json").read_text())
+    for folder, name in (("Resources", "app"), ("local/ChiefOfStaff", "user")):
+        document["connections"][0]["id"] = name
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "deployment.json").write_text(json.dumps(document))
+        if name == "app":  # Only a packaged app has one.
+            assert load_deployment().connections[0].id == "outlook"
+            monkeypatch.setattr("sys.frozen", True, raising=False)
+        assert load_deployment().connections[0].id == name
+
+
 def test_schema_snapshot_tracks_runtime():
     from chief_of_staff.deployment import DeploymentProfile
 
